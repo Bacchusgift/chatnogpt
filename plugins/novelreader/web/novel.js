@@ -644,14 +644,15 @@ function novelUpdateOwnEntry(localID, recall, content) {
   return { content: item.text, image_id: item.imageID };
 }
 
-async function novelSend(text, imageID = '') {
+async function novelSend(text, imageID = '', draft = input.value) {
   const m = novelModels.find(x => x.id === state.target.id);
   if (!m) return;
   novelDialogueGeneration++;
   novelDialogueBusy = false;
   hideTyping();
   if (state.cur !== 'novel:' + m.id) novelSelect(m);
-  input.value = ''; autoGrow(); btnSend.disabled = true;
+  if (input.value === draft) { input.value = ''; autoGrow(); }
+  btnSend.disabled = true;
   const ts = Math.floor(Date.now() / 1000);
   const entry = novelRemember(m, { own: true, text, ts, imageID });
   appendOwn(text, ts, null, imageID, entry.localID);

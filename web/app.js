@@ -2660,7 +2660,8 @@ function doSend(payload) {
 
 async function send() {
   if (state.sending) return;
-  const text = input.value.trim();
+  const draft = input.value;
+  const text = draft.trim();
   const attachment = state.attachment;
   if (!text && !attachment) return;
   const room = state.curInfo?.kind === 1;
@@ -2676,7 +2677,7 @@ async function send() {
         throw new Error('发送期间切换了会话，请重新发送');
       }
       if (typeof novelSend !== 'function') { toast('阅读插件未加载'); return; }
-      await novelSend(text, imageID);
+      await novelSend(text, imageID, draft);
       if (attachment === state.attachment) removeAttachment();
     } catch (e) { toast(e.message); }
     finally { state.sending = false; updateSendButton(); }
@@ -2706,7 +2707,7 @@ async function send() {
       if (state.cur !== destConv) loadConvs(true).catch(() => {});
     }
     if (state.cur === destConv) { scrollBottom(true); requestAnimationFrame(() => { if (state.cur === destConv) scrollBottom(true); }); }
-    if (input.value === text) { input.value = ''; autoGrow(); }
+    if (input.value === draft) { input.value = ''; autoGrow(); }
     if (replyTo) clearReplyTo();
     if (attachment === state.attachment) removeAttachment();
   } catch (e) {
