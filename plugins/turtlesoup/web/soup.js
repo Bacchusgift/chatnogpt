@@ -55,7 +55,6 @@
 
   function tsOnConv(id) {
     gs.conv = id; gs.game = null;
-    CNGP.drawer.setPanel(null);
     if (!isSoupCandidate() || curConv() !== id) return;
     tsRefresh();
     gs.timer = setInterval(() => {
@@ -66,12 +65,14 @@
 
   async function tsRefresh() {
     if (!isSoupCandidate() || !curConv()) return;
+    const requestedConv = curConv();
     let soup = false, g = null;
     try {
-      const d = await CNGP.api(API + '/games?conv_id=' + encodeURIComponent(curConv()));
+      const d = await CNGP.api(API + '/games?conv_id=' + encodeURIComponent(requestedConv));
       soup = !!d.soup;
       g = d.game || null;
     } catch (e) { return; }
+    if (curConv() !== requestedConv || gs.conv !== requestedConv) return;
     gs.game = g;
     if (soup) {
       CNGP.drawer.setPanel({ title: '海龟汤', render: el => tsRenderInto(el) });

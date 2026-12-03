@@ -14,7 +14,6 @@
   CNGP.on('conv-opened', detail => {
     clearInterval(gs.timer); gs.timer = null;
     gs.conv = detail && detail.id; gs.view = null;
-    CNGP.drawer.setPanel(null);
     if (!isGroup() || curConv() !== gs.conv) return;
     tsRefresh();
     gs.timer = setInterval(() => {
@@ -31,9 +30,11 @@
 
   async function tsRefresh() {
     if (!isGroup() || !curConv()) return;
+    const requestedConv = curConv();
     let d = null;
-    try { d = await CNGP.api(API + '/games?conv_id=' + encodeURIComponent(curConv())); }
+    try { d = await CNGP.api(API + '/games?conv_id=' + encodeURIComponent(requestedConv)); }
     catch (e) { return; }
+    if (curConv() !== requestedConv || gs.conv !== requestedConv) return;
     if (!d.uc) return;
     gs.view = d.game;
     CNGP.drawer.setPanel({ title: '谁是卧底', render: el => ucRenderInto(el) });

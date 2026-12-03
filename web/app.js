@@ -1390,6 +1390,8 @@ async function selectConv(id) {
     connectWS(id);
     $('#input').focus();
     state.drawerClosedFor = null;
+    state.drawerSpec = null;
+    state.drawerOpen = false;
     renderDrawer();
     window.dispatchEvent(new CustomEvent('cngp:conv-opened', { detail: { id, conv: state.curInfo } }));
   } catch (e) { toast(e.message); }
