@@ -2021,12 +2021,14 @@ function ensurePluginScript(name, src) {
 }
 
 // 历史消息懒加载：滚动到顶部时按游标拉更早的 100 条，前插并保持滚动位置
+let scrollIntent = 0;
 async function loadOlder() {
   if (state.historyLoading || state.historyDone || !state.firstMsg) return;
   if (!state.cur || state.cur.startsWith('novel:')) return;
   state.historyLoading = true;
   const sc = $('#msgScroll');
   const before = sc.scrollHeight;
+  const intent = scrollIntent;
   try {
     const d = await api(`/api/conversations/${state.cur}/messages?before_ts=${state.firstMsg.ts}&before_id=${encodeURIComponent(state.firstMsg.id)}&limit=100`);
     const older = d.messages || [];
@@ -2034,7 +2036,8 @@ async function loadOlder() {
     prependOlder(older);
     state.firstMsg = { ts: older[0].ts, id: older[0].id };
     if (older.length < 100) state.historyDone = true;
-    sc.scrollTop += sc.scrollHeight - before;
+    if (intent === scrollIntent) sc.scrollTop += sc.scrollHeight - before;
+    else scrollBottom(true);
   } catch (e) { toast(e.message); } finally { state.historyLoading = false; }
 }
 
@@ -2666,6 +2669,8 @@ async function send() {
   if (!text && !attachment) return;
   const room = state.curInfo?.kind === 1;
   if (!room && !state.target) { toast('请先在左下角选择一个模型'); return; }
+  scrollIntent++;
+  scrollBottom(true);
   if (state.target?.custom) {
     const targetID = state.target.id;
     const initialConv = state.cur;
