@@ -1551,6 +1551,53 @@ func TestRenderHistory(t *testing.T) {
 	}
 }
 
+// 提示词里“现在”这一行：服务器本地时区，日期、星期、时间都要对。
+func TestBotClockLine(t *testing.T) {
+	at := time.Date(2026, 12, 4, 18, 54, 0, 0, time.Local)
+	if got := botClockLine(at); got != "现在是 2026年12月4日 星期五 18:54。" {
+		t.Fatalf("botClockLine = %q", got)
+	}
+	// 月和日不补零，时分补零；星期日
+	at = time.Date(2027, 1, 3, 9, 5, 0, 0, time.Local)
+	if got := botClockLine(at); got != "现在是 2027年1月3日 星期日 09:05。" {
+		t.Fatalf("botClockLine = %q", got)
+	}
+}
+
+// 模型自己不知道现在几点：每次请求的 system 提示里都带着当天日期和时间（服务器本地时区），
+// 开场白、回复、进群自我介绍都一样。
+func TestBotToldCurrentTime(t *testing.T) {
+	env := newBotEnv(t, nil)
+	tokA, _ := registerUID(t, env.ts, "clock-a", "clock-a")
+	// 把时钟定在“今天”中午：断言的是真实的当天日期，又不受测试在几点运行影响
+	today := time.Now()
+	env.clock = time.Date(today.Year(), today.Month(), today.Day(), 12, 0, 0, 0, time.Local).Unix()
+	want := "现在是 " + today.Format("2006年1月2日") + " " +
+		[...]string{"星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"}[today.Weekday()] + " 12:00"
+
+	_, created := env.createBot(tokA, map[string]any{"name": "报时"})
+	dm := convIDOf(created)
+	doJSON(t, "GET", env.ts.URL+"/api/conversations/"+dm, tokA, nil) // 开场白
+	env.idle()
+	env.send(tokA, dm, "今天几号", "")
+	env.idle()
+	doJSON(t, "POST", env.ts.URL+"/api/rooms", tokA, map[string]any{"title": "报时群", "invite": []string{"报时"}})
+	env.idle()
+
+	reqs := env.llm.requests()
+	if len(reqs) != 3 {
+		t.Fatalf("want a greeting, a reply and an intro request, got %d", len(reqs))
+	}
+	for i, r := range reqs {
+		if len(r.Messages) == 0 || r.Messages[0].Role != "system" {
+			t.Fatalf("request %d: the first message should be the system prompt: %v", i, texts(r))
+		}
+		if !strings.Contains(r.Messages[0].Content, want) {
+			t.Fatalf("request %d: system prompt should tell the model the current time %q:\n%s", i, want, r.Messages[0].Content)
+		}
+	}
+}
+
 func TestHalveHistory(t *testing.T) {
 	h := []llmMessage{{"user", "1"}, {"assistant", "2"}, {"user", "3"}, {"assistant", "4"}, {"user", "5"}}
 	got := halveHistory(h)

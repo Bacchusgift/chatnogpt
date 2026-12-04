@@ -509,30 +509,39 @@ func (e *botEngine) buildPrompt(convID string, bot *Bot, t *botTask, cfg *llmCon
 }
 
 // botSystemPrompt 人设（留空用默认）+ 对话说明。
+// botClockLine 现在是什么时候（服务器本地时区）。模型自己不知道日期和时间，
+// 回答「今天几号」这类问题靠的是这一行。
+func botClockLine(at time.Time) string {
+	weekdays := [...]string{"星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"}
+	return "现在是 " + at.Format("2006年1月2日") + " " + weekdays[at.Weekday()] + " " + at.Format("15:04") + "。"
+}
+
+// botSystemPrompt 人设（留空用默认）+ 对话说明。每次请求都重新拼，所以带着当前时间。
 func botSystemPrompt(bot *Bot, group bool) string {
 	persona := bot.Persona
 	if persona == "" {
 		persona = "你性格友善、轻松，有一点幽默感，有自己的看法；关心对方的感受，说话直截了当。"
 	}
-	var b strings.Builder
+	scope := "正在和别人一对一聊天"
 	if group {
-		fmt.Fprintf(&b, "你叫「%s」，是聊天软件里的一个机器人，正在一个多人群聊里和大家聊天。\n\n%s\n\n请遵守：\n", bot.Name, persona)
-	} else {
-		fmt.Fprintf(&b, "你叫「%s」，是聊天软件里的一个机器人，正在和别人一对一聊天。\n\n%s\n\n请遵守：\n", bot.Name, persona)
+		scope = "正在一个多人群聊里和大家聊天"
 	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "你叫「%s」，是聊天软件里的一个机器人，%s。%s\n\n%s\n\n请遵守：\n",
+		bot.Name, scope, botClockLine(time.Unix(now(), 0)), persona)
 	b.WriteString("1. 这是聊天，不是写文章：像真人发消息那样说话，简短、口语化，通常一到三句；对方明确要长内容时才展开。\n")
 	b.WriteString("2. 只输出你要发送的那段话，用纯文本：不用 Markdown（不要 #、*、- 列表、表格、代码块），不写旁白和动作描写。\n")
 	b.WriteString("3. 用对方使用的语言回答，可以像朋友一样称呼对方。\n")
 	b.WriteString("4. 消息里的「[图片]」表示对方发了一张图片，你看不到图片内容，不要猜测或假装看过。\n")
+	last := 6
 	if group {
 		b.WriteString("5. 群里每个人的消息写成「名字：内容」；「（回应某某的那条消息）」表示它引用回复了某某的那条消息。\n")
 		b.WriteString("6. 一次可能连着看到好几个人发的多条消息：先看清谁在跟你说话，再回应，不必逐条回答。\n")
+		last = 7
 	} else {
 		b.WriteString("5. 这是一对一聊天，对方的消息都是对你说的。\n")
-		b.WriteString("6. 不确定的事就说不确定，不要编造事实。\n")
-		return b.String()
 	}
-	b.WriteString("7. 不确定的事就说不确定，不要编造事实。\n")
+	fmt.Fprintf(&b, "%d. 不确定的事就说不确定，不要编造事实；被问到日期、时间时，以上面给出的“现在”为准。\n", last)
 	return b.String()
 }
 
