@@ -8,6 +8,7 @@ import { XProvider } from '@ant-design/x';
 import xZhCN from '@ant-design/x/locale/zh_CN';
 import './theme/global.css';
 import './theme/app.css';
+import './theme/overlays.css';
 import { App } from './App';
 import { app } from './store/app';
 import { ACCENTS, applyCssVars, buildTheme } from './theme/tokens';

@@ -38,7 +38,12 @@ const hoverSelector = (sel, index = 0) => `hoverel:${sel}:${index}`;
 
 async function run(page, actions = []) {
   for (const action of actions) {
-    const [kind, a, b] = action.split(':');
+    const kind = action.slice(0, action.indexOf(':'));
+    const rest = action.slice(kind.length + 1);
+    const cut = rest.lastIndexOf(':');
+    // 选择器里可能带冒号（伪类），所以输入类的动作按「最后一个冒号」切开
+    const a = kind === 'typecss' && cut > 0 ? rest.slice(0, cut) : kind === 'clickcss' || kind === 'typecss' ? rest : rest.slice(0, cut);
+    const b = kind === 'typecss' && cut > 0 ? rest.slice(cut + 1) : rest.slice(cut + 1);
     if (kind === 'hover') {
       const el = await page.$(`[data-shot="${a}"]`);
       if (!el) throw new Error('找不到元素 ' + a);
@@ -58,6 +63,13 @@ async function run(page, actions = []) {
       await page.waitForSelector(`[data-shot="${a}"]`, { visible: true, timeout: 8000 });
       await page.click(`[data-shot="${a}"]`);
       await page.keyboard.type(b, { delay: 20 });
+    } else if (kind === 'clickcss') {
+      await page.waitForSelector(a, { visible: true, timeout: 8000 });
+      await page.click(a);
+    } else if (kind === 'typecss') {
+      await page.waitForSelector(a, { visible: true, timeout: 8000 });
+      await page.click(a);
+      await page.keyboard.type(b, { delay: 30 });
     } else if (kind === 'key') {
       await page.keyboard.press(a);
     } else {
@@ -76,13 +88,30 @@ const SHOTS = [
   { file: '04-chat-cover', s: 'cover', size: DESKTOP, act: ['hoverel:#msg-h9:0'], wait: 700 },
   { file: '05-chat-hover', s: 'chat', size: DESKTOP, act: ['hoverel:#msg-h9:0', 'hoverel:[data-shot="quote-action"]:0'], wait: 700 },
   { file: '06-bot-chat', s: 'bot', size: DESKTOP, act: ['hoverel:.cx-msg-ai.is-last:0'], wait: 500 },
-  { file: '07-welcome', s: 'welcome', size: DESKTOP, wait: 600 },
-  { file: '08-model-menu', s: 'bot', size: DESKTOP, act: ['click:model-trigger'], wait: 700 },
-  { file: '09-effort-menu', s: 'chat', size: DESKTOP, act: ['click:effort-trigger'], wait: 700 },
-  { file: '10-mention', s: 'mention', size: DESKTOP, act: ['click:sender'], wait: 700 },
-  { file: '11-reply', s: 'reply', size: DESKTOP, wait: 500 },
-  { file: '12-attachment', s: 'attach', size: DESKTOP, wait: 500 },
-  { file: '13-soup-drawer', s: 'drawer', size: DESKTOP, act: ['hoverel:.cx-soup .cx-stack:0'], wait: 700 },
+  { file: '07-bot-thinking', s: 'thinking-bot', size: DESKTOP, wait: 600 },
+  { file: '08-welcome', s: 'welcome', size: DESKTOP, wait: 600 },
+  { file: '09-model-menu', s: 'bot', size: DESKTOP, act: ['click:model-trigger'], wait: 700 },
+  { file: '10-effort-menu', s: 'chat', size: DESKTOP, act: ['click:effort-trigger'], wait: 700 },
+  { file: '11-mention', s: 'mention', size: DESKTOP, act: ['click:sender'], wait: 700 },
+  { file: '12-reply', s: 'reply', size: DESKTOP, wait: 500 },
+  { file: '13-attachment', s: 'attach', size: DESKTOP, wait: 500 },
+  { file: '14-notif-toast', s: 'notif', size: DESKTOP, query: 'toast=已复制', wait: 900 },
+  // ---------- 桌面：弹层 ----------
+  { file: '15-sidebar-menu', s: 'chat', size: DESKTOP, act: ['clickcss:.cx-side-scroll .ant-conversations-item:nth-of-type(2) .ant-conversations-menu-icon'], wait: 600 },
+  { file: '16-new-conv', s: 'new-conv', size: DESKTOP, wait: 700 },
+  { file: '17-create-room', s: 'create-room', size: DESKTOP, wait: 700 },
+  { file: '18-create-room-search', s: 'create-room-search', size: DESKTOP, act: ['typecss:[data-shot="invite"] input:小'], wait: 700 },
+  { file: '19-members', s: 'members', size: DESKTOP, act: ['typecss:.cx-member-search input:大'], wait: 700 },
+  { file: '20-bots', s: 'bots', size: DESKTOP, wait: 600 },
+  { file: '21-bot-new', s: 'bot-new', size: DESKTOP, wait: 700 },
+  { file: '22-bot-edit', s: 'bot-edit', size: DESKTOP, wait: 700 },
+  { file: '23-rename', s: 'rename', size: DESKTOP, wait: 600 },
+  { file: '24-delete', s: 'delete', size: DESKTOP, wait: 700 },
+  { file: '25-search', s: 'search', size: DESKTOP, act: ['typecss:.cx-search input:老码头'], wait: 700 },
+  { file: '26-search-conv', s: 'search-conv', size: DESKTOP, act: ['typecss:.cx-search input:不是'], wait: 700 },
+  { file: '27-plugin-drawer', s: 'drawer', size: DESKTOP, act: ['hoverel:.cx-soup .cx-stack:0'], wait: 700 },
+  { file: '28-plugins', s: 'plugins', size: DESKTOP, wait: 600 },
+  { file: '29-settings', s: 'settings', size: DESKTOP, wait: 700 },
 ];
 
 fs.mkdirSync(outDir, { recursive: true });
@@ -99,14 +128,19 @@ try {
     const errors = [];
     page.on('pageerror', e => errors.push('pageerror: ' + e.message));
     page.on('console', m => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
-    await page.setViewport({ width: shot.size.width, height: shot.size.height, deviceScaleFactor: 1, isMobile: shot.size.mobile, hasTouch: shot.size.mobile });
-    await page.goto(`${BASE}/?s=${shot.s || ''}`, { waitUntil: 'networkidle0' });
-    await new Promise(r => setTimeout(r, 500));
-    await run(page, shot.act || []);
-    await new Promise(r => setTimeout(r, shot.wait ?? 400));
-    await page.screenshot({ path: path.join(outDir, shot.file + '.png') });
-    console.log(shot.file + (errors.length ? '  ⚠ ' + errors.slice(0, 3).join(' | ') : ''));
-    await page.close();
+    try {
+      await page.setViewport({ width: shot.size.width, height: shot.size.height, deviceScaleFactor: 1, isMobile: shot.size.mobile, hasTouch: shot.size.mobile });
+      await page.goto(`${BASE}/?s=${shot.s || ''}${shot.query ? '&' + shot.query : ''}`, { waitUntil: 'networkidle0' });
+      await new Promise(r => setTimeout(r, 500));
+      await run(page, shot.act || []);
+      await new Promise(r => setTimeout(r, shot.wait ?? 400));
+      await page.screenshot({ path: path.join(outDir, shot.file + '.png') });
+      console.log(shot.file + (errors.length ? '  ⚠ ' + errors.slice(0, 3).join(' | ') : ''));
+      await page.close();
+    } catch (err) {
+      console.log(shot.file + '  ✗ ' + String(err.message).split('\n')[0]);
+      await page.close().catch(() => {});
+    }
   }
 } finally {
   await browser.close();

@@ -70,14 +70,28 @@ export function applyScenario(id: string | null) {
       patch.modal = { kind: 'newConv' };
       break;
     case 'create-room':
-      patch.modal = { kind: 'createRoom' };
+      patch.modal = {
+        kind: 'createRoom',
+        draft: { title: '周六剧本杀 · 长夜难明', invite: ['u_laobai', 'u_maidong', 'u_qixi', 'b_merlin'], mode: 'murder-mystery' },
+      };
+      break;
+    case 'create-room-search':
+      patch.modal = { kind: 'createRoom', draft: { title: '外拍小分队', invite: ['u_azhi'], mode: '' } };
       break;
     case 'members':
-      patch.modal = { kind: 'members', convId: 'hotpot' };
+      patch.activeId = 'soup';
+      patch.modal = { kind: 'members', convId: 'soup' };
       break;
     case 'bot-new':
       patch.view = 'bots';
-      patch.modal = { kind: 'botNew' };
+      patch.modal = {
+        kind: 'botNew',
+        draft: {
+          name: '阿团', emoji: '🐼',
+          bio: '群里的日程管家：帮大家凑时间、记地点',
+          persona: '你是阿团，一个热心又有点啰嗦的日程管家。擅长把七嘴八舌的讨论整理成一份清楚的时间表，说话时会用很多感叹号。',
+        },
+      };
       break;
     case 'bot-edit':
       patch.view = 'bots';
@@ -101,8 +115,13 @@ export function applyScenario(id: string | null) {
     case 'plugins':
       patch.view = 'plugins';
       break;
+    case 'settings':
+      patch.effort = 'max';
+      patch.modal = { kind: 'settings' };
+      break;
     case 'notif':
       patch.activeId = 'laobai';
+      patch.targetId = 'u_laobai';
       break;
 
     // ---------- 移动端 ----------

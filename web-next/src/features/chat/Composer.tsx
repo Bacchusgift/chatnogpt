@@ -5,7 +5,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { App, Avatar, Button, Dropdown, Slider, Switch, Tag, Tooltip, Upload, type MenuProps } from 'antd';
+import { App, Button, Dropdown, Slider, Switch, Tag, Tooltip, Upload, type MenuProps } from 'antd';
 import {
   CheckOutlined, CloseOutlined, DownOutlined, FolderOutlined, PaperClipOutlined, PlusOutlined,
   RobotOutlined, RollbackOutlined, SafetyCertificateOutlined, SoundOutlined, TeamOutlined, ThunderboltOutlined,
@@ -15,6 +15,7 @@ import { ACCOUNTS, ME, who } from '../../mock/data';
 import {
   app, createProject, moveConversation, selectTarget, sendMessage, setAttachment, setEffort, type Attachment,
 } from '../../store/app';
+import { PersonAvatar } from '../ui/PersonAvatar';
 
 type SenderRef = React.ComponentRef<typeof Sender>;
 
@@ -40,19 +41,6 @@ function MenuRow({ avatar, name, desc }: { avatar: React.ReactNode; name: React.
         {desc ? <span className="cx-mrow-desc">{desc}</span> : null}
       </span>
     </div>
-  );
-}
-
-export function PersonAvatar({ id, size = 24 }: { id: string; size?: number }) {
-  const w = who(id);
-  if (!w) return <Avatar size={size} />;
-  if (w.isBot) {
-    return <Avatar size={size} className="cx-bot-avatar">{w.emoji}</Avatar>;
-  }
-  return (
-    <Avatar size={size} className="cx-user-avatar" style={{ backgroundColor: w.color }}>
-      {w.nickname.slice(0, 1)}
-    </Avatar>
   );
 }
 

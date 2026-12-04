@@ -1232,38 +1232,6 @@
   color: var(--cngp-t4);
 }
 
-/* ================= 内嵌页（机器人 / 插件） ================= */
-.cx-page {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  padding: 24px 32px 40px;
-}
-.cx-page-head {
-  display: flex;
-  align-items: flex-start;
-  gap: 14px;
-  max-width: 1040px;
-  width: 100%;
-  margin: 0 auto 24px;
-}
-.cx-page-head h1 {
-  margin: 4px 0 2px;
-  font-size: 20px;
-  font-weight: 600;
-  letter-spacing: -0.3px;
-}
-.cx-page-head p {
-  margin: 0;
-  font-size: 13px;
-  color: var(--cngp-t3);
-}
-.cx-page-head > .ant-btn:last-child {
-  margin-left: auto;
-  margin-top: 6px;
-}
-
 /* ================= 手机 ================= */
 @media (max-width: 767px) {
   .cx-head {

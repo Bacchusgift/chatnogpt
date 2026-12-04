@@ -9,7 +9,7 @@ import { EyeOutlined, LockOutlined, ReloadOutlined, StopOutlined } from '@ant-de
 import { ME, SOUP_GAME, who } from '../../mock/data';
 import { app, sendQuoteReply, toggleDrawer } from '../../store/app';
 import { CoverStack, coverTextFor } from '../chat/MessageParts';
-import { PersonAvatar } from '../chat/Composer';
+import { PersonAvatar } from '../ui/PersonAvatar';
 
 const VERDICTS = ['是', '不是', '是也不是', '无关'];
 

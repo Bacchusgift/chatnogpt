@@ -1,0 +1,192 @@
+import { useEffect, useState } from 'react';
+import { App as AntApp, Button, Divider, Input, Modal, Segmented, Slider, Switch, Tag } from 'antd';
+import { DesktopOutlined, UndoOutlined } from '@ant-design/icons';
+import {
+  app, deleteConversation, renameConversation, setArchived, setEffort, type Effort,
+} from '../../store/app';
+import { ACCENTS, type AccentId } from '../../theme/tokens';
+import { ModalTitle, useModal } from '../ui/ModalTitle';
+
+/** 修改会话标题：只影响自己看到的标题。 */
+export function RenameModal() {
+  const open = useModal('rename');
+  const convId = app.use(s => (s.modal?.kind === 'rename' ? s.modal.convId : ''));
+  const conv = app.use(s => s.convs.find(c => c.id === convId));
+  const [value, setValue] = useState('');
+
+  useEffect(() => {
+    if (open && conv) setValue(conv.title);
+  }, [open, conv]);
+
+  const save = () => {
+    const next = value.trim();
+    if (!next) return;
+    renameConversation(conv!.id, next);
+  };
+
+  return (
+    <Modal
+      open={open && !!conv}
+      onCancel={() => app.set({ modal: null })}
+      title={<ModalTitle title="修改会话标题" sub="标题只有你自己看得到。" />}
+      width={440}
+      centered
+      destroyOnHidden
+      mask={{ blur: true }}
+      className="cx-modal"
+      data-shot="rename"
+      footer={
+        <>
+          <Button onClick={() => app.set({ modal: null })}>取消</Button>
+          <Button type="primary" disabled={!value.trim()} onClick={save}>保存标题</Button>
+        </>
+      }
+    >
+      <Input
+        autoFocus
+        size="large"
+        maxLength={60}
+        value={value}
+        onChange={e => setValue(e.target.value)}
+        onFocus={e => e.target.select()}
+        onKeyDown={e => {
+          if (e.key === 'Enter' && !e.nativeEvent.isComposing) save();
+        }}
+      />
+    </Modal>
+  );
+}
+
+/** 删除会话 / 退出群聊 / 退出登录：都用 antd 的确认框。 */
+export function ConfirmHost() {
+  const kind = app.use(s => s.modal?.kind ?? null);
+  const convId = app.use(s => (s.modal && 'convId' in s.modal ? s.modal.convId : ''));
+  const { modal, message } = AntApp.useApp();
+
+  useEffect(() => {
+    if (kind !== 'delete' && kind !== 'logout') return;
+    const s = app.get();
+    const conv = s.convs.find(c => c.id === convId);
+    const isRoom = conv?.kind === 'room';
+    const instance = modal.confirm({
+      title: kind === 'logout' ? '退出登录？' : isRoom ? '退出群聊' : '删除会话',
+      content:
+        kind === 'logout'
+          ? '退出后，这个浏览器里的登录状态会清除；已建立的连接在断开前仍然有效。'
+          : isRoom
+            ? `退出「${conv?.title}」后，将不再收到该群消息；需要重新被邀请才能进入。`
+            : `删除「${conv?.title}」只影响你自己的列表，${conv?.peerId ? '对方仍保留对话。' : ''}确定删除？`,
+      okText: kind === 'logout' ? '退出' : isRoom ? '退出' : '删除',
+      okButtonProps: { danger: true },
+      cancelText: '取消',
+      centered: true,
+      onOk: () => {
+        if (kind === 'logout') {
+          message.info('设计稿没有做登录页：正式迁移时保留现有的登录 / 注册界面');
+          return;
+        }
+        deleteConversation(convId);
+        message.success(isRoom ? '已退出群聊' : '会话已删除');
+      },
+      afterClose: () => app.set({ modal: null }),
+    });
+    return () => instance.destroy();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [kind, convId]);
+
+  return null;
+}
+
+/** 个人设置：通知、提示音、思考伪装、归档列表、安装到桌面。 */
+export function SettingsModal() {
+  const open = useModal('settings');
+  const sound = app.use(s => s.sound);
+  const effort = app.use(s => s.effort);
+  const revealOpacity = app.use(s => s.revealOpacity);
+  const accent = app.use(s => s.accent);
+  const convs = app.use(s => s.convs);
+  const archived = convs.filter(c => c.archived);
+
+  return (
+    <Modal
+      open={open}
+      onCancel={() => app.set({ modal: null })}
+      title={<ModalTitle title="个人设置" sub="设置按账号保存在本机。" />}
+      width={520}
+      centered
+      footer={null}
+      mask={{ blur: true }}
+      className="cx-modal"
+    >
+      <div className="cx-settings">
+        <div className="cx-setting-row">
+          <span className="cx-setting-main">
+            <span className="cx-setting-name">新消息提示音</span>
+            <span className="cx-setting-desc">收到消息时响一声，可以在「思考强度」菜单里随时关掉</span>
+          </span>
+          <Switch checked={sound} onChange={v => app.set({ sound: v })} />
+        </div>
+        <div className="cx-setting-row">
+          <span className="cx-setting-main">
+            <span className="cx-setting-name">思考伪装</span>
+            <span className="cx-setting-desc">最高档下对话显示为技术文稿，鼠标移上去用圆孔看原文</span>
+          </span>
+          <Segmented<string>
+            value={effort}
+            onChange={v => setEffort(v as Effort)}
+            options={[{ label: '关闭', value: 'off' }, { label: '最高', value: 'max' }]}
+          />
+        </div>
+        {effort === 'max' ? (
+          <div className="cx-setting-row is-inner">
+            <span className="cx-setting-name">透视范围可见度</span>
+            <Slider min={0} max={100} step={5} value={revealOpacity} onChange={v => app.set({ revealOpacity: v })} tooltip={{ open: false }} className="cx-setting-slider" />
+            <span className="cngp-tabular cx-setting-value">{revealOpacity}%</span>
+          </div>
+        ) : null}
+
+        <Divider className="cx-form-divider" />
+
+        <div className="cx-setting-row">
+          <span className="cx-setting-main">
+            <span className="cx-setting-name">强调色</span>
+            <span className="cx-setting-desc">设计稿专用：切换后整个界面跟着变，方便比较</span>
+          </span>
+          <Segmented<string>
+            value={accent}
+            onChange={v => app.set({ accent: v as AccentId })}
+            options={(Object.keys(ACCENTS) as AccentId[]).map(id => ({ label: ACCENTS[id].label, value: id }))}
+          />
+        </div>
+
+        <Divider className="cx-form-divider" />
+
+        <div className="cx-setting-row">
+          <span className="cx-setting-main">
+            <span className="cx-setting-name">安装到桌面</span>
+            <span className="cx-setting-desc">独立窗口、常驻托盘，后台也能收到通知</span>
+          </span>
+          <Button icon={<DesktopOutlined />}>安装应用</Button>
+        </div>
+
+        {archived.length ? (
+          <>
+            <Divider className="cx-form-divider" />
+            <div className="cx-label">归档的会话 <span className="cngp-tabular">{archived.length}</span>（30 天后自动清理）</div>
+            <div className="cx-archive-list">
+              {archived.map(c => (
+                <div className="cx-archive-row" key={c.id}>
+                  <span className="cx-archive-name cngp-ellipsis">
+                    {c.title}
+                    {c.peerBotDeleted ? <Tag variant="filled" className="cx-mini-tag is-muted">已删除</Tag> : null}
+                  </span>
+                  <Button size="small" icon={<UndoOutlined />} onClick={() => setArchived(c.id, false)}>恢复</Button>
+                </div>
+              ))}
+            </div>
+          </>
+        ) : null}
+      </div>
+    </Modal>
+  );
+}

@@ -191,6 +191,11 @@ export function buildTheme(accent: string): Theme {
         colorBgContainer: neutral.n2,
         headerBg: 'transparent',
       },
+      Select: {
+        optionActiveBg: 'rgba(255,255,255,0.06)',
+        optionSelectedBg: 'rgba(255,255,255,0.08)',
+        optionSelectedColor: ink.t1,
+      },
       Segmented: {
         trackBg: neutral.n1,
         itemColor: ink.t2,

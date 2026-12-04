@@ -17,9 +17,9 @@ export type Vote = 'up' | 'down';
 
 export type ModalState =
   | { kind: 'newConv' }
-  | { kind: 'createRoom' }
+  | { kind: 'createRoom'; draft?: { title?: string; invite?: string[]; mode?: string } }
   | { kind: 'members'; convId: string }
-  | { kind: 'botNew' }
+  | { kind: 'botNew'; draft?: Partial<Bot> }
   | { kind: 'botEdit'; botId: string }
   | { kind: 'rename'; convId: string }
   | { kind: 'delete'; convId: string }
@@ -200,19 +200,37 @@ export function goHome() {
   app.set({ view: 'chat', activeId: null, mobileSidebar: false, replyTo: null, attachment: null, targetId: null, drawerOpen: false });
 }
 
-/** 输入框里换模型。在私聊里换 = 换到（或新建）和它的那段对话。 */
+/** 输入框里换模型。在私聊里换 = 换到（或新建）和它的那段对话；欢迎页上只是改掉输入框的目标。 */
 export function selectTarget(id: string) {
   const s = app.get();
-  app.set({ targetId: id });
   const cur = activeConv(s);
-  if (cur?.kind === 'room') return;
-  let next = s.convs.find(c => c.kind === 'dm' && c.peerId === id);
-  if (!next) {
-    const w = who(id);
-    next = { id: newId('c'), kind: 'dm', title: w?.nickname ?? '', peerId: id };
-    app.set({ convs: [next, ...s.convs] });
+  if (cur?.kind === 'dm' && cur.peerId !== id) startChatWith(id);
+  else app.set({ targetId: id });
+}
+
+/** 和某个人（或机器人）开始私聊：已经有就打开，没有就建一个。机器人会先开口打招呼。 */
+export function startChatWith(peerId: string): string {
+  const s = app.get();
+  const existing = s.convs.find(c => c.kind === 'dm' && c.peerId === peerId);
+  if (existing) {
+    app.set({ modal: null });
+    openConversation(existing.id);
+    return existing.id;
   }
-  openConversation(next.id);
+  const w = who(peerId);
+  const conv: Conv = { id: newId('c'), kind: 'dm', title: w?.nickname ?? '', peerId };
+  app.set({ convs: [conv, ...s.convs], modal: null });
+  openConversation(conv.id);
+  const bot = s.bots.find(b => b.id === peerId);
+  if (bot && !bot.deleted && !s.holdReplies) playIncoming(conv.id, peerId, greetingFor(bot));
+  return conv.id;
+}
+
+/** 机器人的开场白（真实实现里这句由模型生成，这里用固定文案代替）。 */
+export function greetingFor(bot: Bot) {
+  if (bot.persona.includes('深夜')) return '……你好，我是' + bot.name + ' ' + bot.emoji + '。睡不着的话，可以跟我说说。';
+  const ability = bot.bio.replace(/^[^：:]*[：:]/, '').trim();
+  return '你好，我是' + bot.name + ' ' + bot.emoji + '。' + (ability ? '我可以' + ability + '。' : '想聊什么都行。');
 }
 
 // ---------- 发送与收信 ----------
@@ -466,32 +484,22 @@ export function removeMember(convId: string, userId: string) {
 export function saveBot(input: Omit<Bot, 'id' | 'ownerId'>, id?: string): string {
   const s = app.get();
   if (id) {
-    const botId = id;
     app.set({
-      bots: s.bots.map(b => (b.id === botId ? { ...b, ...input } : b)),
+      bots: s.bots.map(b => (b.id === id ? { ...b, ...input } : b)),
       modal: null,
     });
-    return botId;
+    return id;
   }
-  const botId = newId('b');
-  const bot: Bot = { ...input, id: botId, ownerId: s.me.id };
-  const greet: Msg = {
-    id: newId(), senderId: botId, nickname: bot.name, isBot: true,
-    text: bot.persona.includes('深夜')
-      ? '……你好，我是' + bot.name + ' ' + bot.emoji + '。睡不着的话，可以跟我说说。'
-      : `你好，我是${bot.name} ${bot.emoji}。${bot.bio ? '我可以' + bot.bio.replace(/^.*?[:：]/, '') + '。' : '想聊什么都行。'}`,
-    ts: tick(),
-    thoughtSec: 2,
-  };
-  const conv: Conv = { id: newId('c'), kind: 'dm', title: bot.name, peerId: botId };
+  const bot: Bot = { ...input, id: newId('b'), ownerId: s.me.id };
+  const conv: Conv = { id: newId('c'), kind: 'dm', title: bot.name, peerId: bot.id };
   app.set({
     bots: [...s.bots, bot],
     convs: [conv, ...s.convs],
-    messages: { ...s.messages, [conv.id]: [greet] },
     modal: null,
   });
   openConversation(conv.id);
-  return botId;
+  if (!s.holdReplies) playIncoming(conv.id, bot.id, greetingFor(bot));
+  return bot.id;
 }
 
 /** 删除机器人：它不再回应、从各处列表消失；已有的私聊和历史消息保留（只读）。 */
