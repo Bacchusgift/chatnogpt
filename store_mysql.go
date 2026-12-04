@@ -2,6 +2,7 @@ package main
 
 import (
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -65,6 +66,7 @@ CREATE TABLE IF NOT EXISTS conv_members (
   unread_count INT NOT NULL DEFAULT 0,
   archived_at BIGINT NOT NULL DEFAULT 0,
   deleted_at BIGINT NOT NULL DEFAULT 0,
+  joined_after CHAR(12) NOT NULL DEFAULT '',
   PRIMARY KEY (conv_id, user_id),
   KEY idx_cm_user (user_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
@@ -106,6 +108,18 @@ CREATE TABLE IF NOT EXISTS custom_models (
   chapter_offset BIGINT NOT NULL DEFAULT 0,
   created_at BIGINT NOT NULL,
   KEY idx_cm_owner (owner_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS bots (
+  id CHAR(12) PRIMARY KEY,
+  owner_id CHAR(12) NOT NULL,
+  emoji VARCHAR(32) NOT NULL DEFAULT '',
+  bio VARCHAR(255) NOT NULL DEFAULT '',
+  persona TEXT NULL,
+  is_public TINYINT NOT NULL DEFAULT 0,
+  reply_all TINYINT NOT NULL DEFAULT 0,
+  created_at BIGINT NOT NULL,
+  deleted_at BIGINT NOT NULL DEFAULT 0,
+  KEY idx_bots_owner (owner_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 `
 
@@ -154,6 +168,14 @@ func newDBStore(dsn, dir string) (*dbStore, error) {
 	if _, err := db.Exec("ALTER TABLE messages ADD COLUMN reply_to VARCHAR(12) NOT NULL DEFAULT ''"); err != nil && sqlErrCode(err) != 1060 {
 		return nil, err
 	}
+	if _, err := db.Exec("ALTER TABLE users ADD COLUMN is_bot TINYINT NOT NULL DEFAULT 0"); err != nil && sqlErrCode(err) != 1060 {
+		db.Close()
+		return nil, fmt.Errorf("初始化机器人标记: %w", err)
+	}
+	if _, err := db.Exec("ALTER TABLE conv_members ADD COLUMN joined_after CHAR(12) NOT NULL DEFAULT ''"); err != nil && sqlErrCode(err) != 1060 {
+		db.Close()
+		return nil, fmt.Errorf("初始化成员加入位置: %w", err)
+	}
 	return &dbStore{db: db, dir: dir}, nil
 }
 
@@ -167,7 +189,7 @@ func (s *dbStore) Dir() string { return s.dir }
 
 // Fresh empties every table; used by the test harness between servers.
 func (s *dbStore) Fresh() error {
-	for _, table := range []string{"messages", "conv_members", "convs", "custom_models", "images", "tokens", "users"} {
+	for _, table := range []string{"messages", "conv_members", "convs", "custom_models", "images", "tokens", "bots", "users"} {
 		if _, err := s.db.Exec("DELETE FROM " + table); err != nil {
 			return err
 		}
@@ -242,9 +264,16 @@ func (s *dbStore) insertToken(userID string) (string, error) {
 	return token, nil
 }
 
+// usernameTaken 登录名是否被占用。机器人的名字也算：登录时先按名字找机器人，
+// 真人若取了同名的登录名就再也登不进来。
 func (s *dbStore) usernameTaken(name string) bool {
+	name = strings.ToLower(name)
 	var one int
-	err := s.db.QueryRow("SELECT 1 FROM users WHERE username_lc=? LIMIT 1", name).Scan(&one)
+	if err := s.db.QueryRow("SELECT 1 FROM users WHERE username_lc=? LIMIT 1", name).Scan(&one); err == nil {
+		return true
+	}
+	err := s.db.QueryRow(`SELECT 1 FROM bots b JOIN users u ON u.id=b.id
+		WHERE b.deleted_at=0 AND u.nickname_lc=? LIMIT 1`, name).Scan(&one)
 	return err == nil
 }
 
@@ -265,11 +294,15 @@ var modelNames = []string{
 
 // SuggestModelName returns an unused model-style name for the register form.
 // SearchUsers 按昵称/用户名模糊搜索成员（排除调用者），供群聊邀请选择。
+// SearchUsers 按昵称/用户名模糊搜索成员（排除调用者），供群聊邀请选择。
+// 机器人也在结果里：自己创建的和公开的；别人的私有机器人搜不到。
 func (s *dbStore) SearchUsers(q, excludeUserID string) []UserBrief {
 	pattern := "%" + strings.NewReplacer("\\", "\\\\", "%", "\\%", "_", "\\_").Replace(strings.ToLower(strings.TrimSpace(q))) + "%"
-	rows, err := s.db.Query(`SELECT id, nickname FROM users
-		WHERE id<>? AND (nickname_lc LIKE ? OR username_lc LIKE ?)
-		ORDER BY nickname_lc LIMIT 8`, excludeUserID, pattern, pattern)
+	rows, err := s.db.Query(`SELECT u.id, u.nickname, COALESCE(u.is_bot,0), COALESCE(b.emoji,''), COALESCE(b.bio,'')
+		FROM users u LEFT JOIN bots b ON b.id=u.id AND b.deleted_at=0
+		WHERE u.id<>? AND (u.nickname_lc LIKE ? OR u.username_lc LIKE ?)
+		  AND (COALESCE(u.is_bot,0)=0 OR (b.id IS NOT NULL AND (b.is_public<>0 OR b.owner_id=?)))
+		ORDER BY u.nickname_lc LIMIT 8`, excludeUserID, pattern, pattern, excludeUserID)
 	if err != nil {
 		return []UserBrief{}
 	}
@@ -277,7 +310,9 @@ func (s *dbStore) SearchUsers(q, excludeUserID string) []UserBrief {
 	out := []UserBrief{}
 	for rows.Next() {
 		var u UserBrief
-		if err := rows.Scan(&u.ID, &u.Nickname); err == nil {
+		var isBot int
+		if err := rows.Scan(&u.ID, &u.Nickname, &isBot, &u.Emoji, &u.Bio); err == nil {
+			u.IsBot = isBot != 0
 			out = append(out, u)
 		}
 	}
@@ -357,13 +392,16 @@ func (s *dbStore) Login(name, password string) (*User, string, error) {
 	key := strings.ToLower(strings.TrimSpace(name))
 	var u User
 	var disabled sql.NullString
-	row := s.db.QueryRow(`SELECT id, username, nickname, salt, hash, created_at, COALESCE(disabled_plugins,'') FROM users
+	row := s.db.QueryRow(`SELECT id, username, nickname, salt, hash, created_at, COALESCE(disabled_plugins,''), COALESCE(is_bot,0) FROM users
 		WHERE nickname_lc=? OR username_lc=? LIMIT 1`, key, key)
-	if err := row.Scan(&u.ID, &u.Username, &u.Nickname, &u.Salt, &u.Hash, &u.CreatedAt, &disabled); err != nil {
+	if err := row.Scan(&u.ID, &u.Username, &u.Nickname, &u.Salt, &u.Hash, &u.CreatedAt, &disabled, &u.IsBot); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, "", ErrBadAccount
 		}
 		return nil, "", err
+	}
+	if u.IsBot {
+		return nil, "", ErrIsBot
 	}
 	if !verifyPassword(password, u.Salt, u.Hash) {
 		return nil, "", ErrBadAccount
@@ -379,11 +417,14 @@ func (s *dbStore) Login(name, password string) (*User, string, error) {
 func (s *dbStore) UserByToken(token string) *User {
 	var u User
 	var disabled sql.NullString
-	err := s.db.QueryRow(`SELECT u.id, u.username, u.nickname, u.salt, u.hash, u.created_at, COALESCE(u.disabled_plugins,'')
+	err := s.db.QueryRow(`SELECT u.id, u.username, u.nickname, u.salt, u.hash, u.created_at, COALESCE(u.disabled_plugins,''), COALESCE(u.is_bot,0)
 		FROM tokens t JOIN users u ON u.id=t.user_id WHERE t.token=?`, token).
-		Scan(&u.ID, &u.Username, &u.Nickname, &u.Salt, &u.Hash, &u.CreatedAt, &disabled)
+		Scan(&u.ID, &u.Username, &u.Nickname, &u.Salt, &u.Hash, &u.CreatedAt, &disabled, &u.IsBot)
 	if err != nil {
 		return nil
+	}
+	if u.IsBot {
+		return nil // 机器人没有会话：即使库里被手工塞了 token 也一律视为未登录
 	}
 	u.DisabledPlugins = decodeDisabled(disabled)
 	return &u
@@ -456,19 +497,23 @@ func (s *dbStore) JoinConv(u *User, code, title string) (convBrief, error) {
 	return convBrief{ID: id, Title: local, Code: code, Kind: kind}, nil
 }
 
-// peerOf returns the other member of a 1:1 conversation (empty for groups).
-func (s *dbStore) peerOf(convID, userID string, memberCount int) (string, string) {
+// peerOf returns the other member of a 1:1 conversation (empty for groups),
+// plus whether that peer is a bot and, if so, whether the bot has been deleted.
+func (s *dbStore) peerOf(convID, userID string, memberCount int) (pid, nick string, isBot, botDeleted bool) {
 	if memberCount != 2 {
-		return "", ""
+		return "", "", false, false
 	}
-	var pid, nick string
-	err := s.db.QueryRow(`SELECT cm.user_id, COALESCE(u.nickname,'') FROM conv_members cm
-		LEFT JOIN users u ON u.id=cm.user_id WHERE cm.conv_id=? AND cm.user_id<>? LIMIT 1`,
-		convID, userID).Scan(&pid, &nick)
+	err := s.db.QueryRow(`SELECT cm.user_id, COALESCE(u.nickname,''), COALESCE(u.is_bot,0),
+		CASE WHEN COALESCE(u.is_bot,0)=1 AND (b.id IS NULL OR b.deleted_at<>0) THEN 1 ELSE 0 END
+		FROM conv_members cm
+		LEFT JOIN users u ON u.id=cm.user_id
+		LEFT JOIN bots b ON b.id=cm.user_id
+		WHERE cm.conv_id=? AND cm.user_id<>? LIMIT 1`,
+		convID, userID).Scan(&pid, &nick, &isBot, &botDeleted)
 	if err != nil {
-		return "", ""
+		return "", "", false, false
 	}
-	return pid, nick
+	return pid, nick, isBot, botDeleted
 }
 
 func (s *dbStore) ListConvs(userID string) []convSummary {
@@ -498,7 +543,9 @@ func (s *dbStore) ListConvs(userID string) []convSummary {
 			MemberCount: r.memberCount, CreatedAt: r.createdAt, LastTS: r.lastTS, UnreadCount: r.unreadCount, ArchivedAt: r.archivedAt, ProjectID: r.projectID})
 	}
 	for i := range out {
-		out[i].PeerID, out[i].PeerNickname = s.peerOf(out[i].ID, userID, out[i].MemberCount)
+		var botDeleted bool
+		out[i].PeerID, out[i].PeerNickname, _, botDeleted = s.peerOf(out[i].ID, userID, out[i].MemberCount)
+		out[i].PeerBotDeleted = botDeleted
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].LastTS != out[j].LastTS {
@@ -615,7 +662,7 @@ func (s *dbStore) ConvDetail(convID, userID string) (convOut, error) {
 		return convOut{}, err
 	}
 	out.Title = myTitle
-	memRows, err := s.db.Query(`SELECT cm.user_id, COALESCE(u.nickname,''), cm.joined_at
+	memRows, err := s.db.Query(`SELECT cm.user_id, COALESCE(u.nickname,''), cm.joined_at, COALESCE(u.is_bot,0)
 		FROM conv_members cm LEFT JOIN users u ON u.id=cm.user_id WHERE cm.conv_id=?`, convID)
 	if err != nil {
 		return convOut{}, err
@@ -624,13 +671,13 @@ func (s *dbStore) ConvDetail(convID, userID string) (convOut, error) {
 	out.Members = []publicMember{}
 	for memRows.Next() {
 		var pm publicMember
-		if err := memRows.Scan(&pm.ID, &pm.Nickname, &pm.JoinedAt); err != nil {
+		if err := memRows.Scan(&pm.ID, &pm.Nickname, &pm.JoinedAt, &pm.IsBot); err != nil {
 			return convOut{}, err
 		}
 		out.Members = append(out.Members, pm)
 	}
 	sort.Slice(out.Members, func(i, j int) bool { return out.Members[i].JoinedAt < out.Members[j].JoinedAt })
-	out.PeerID, out.PeerNickname = s.peerOf(convID, userID, out.MemberCount)
+	out.PeerID, out.PeerNickname, out.PeerBot, out.PeerBotDeleted = s.peerOf(convID, userID, out.MemberCount)
 	return out, nil
 }
 
@@ -662,15 +709,23 @@ func (s *dbStore) convWith(aID, bID string, createNew bool) (convBrief, error) {
 			return convBrief{}, err
 		}
 	}
-	var aName, bName string
-	if err := s.db.QueryRow("SELECT nickname FROM users WHERE id=?", aID).Scan(&aName); err != nil {
+	var aBot, bBot int
+	if err := s.db.QueryRow("SELECT COALESCE(is_bot,0) FROM users WHERE id=?", aID).Scan(&aBot); err != nil {
 		return convBrief{}, ErrUserNotFound
 	}
-	if err := s.db.QueryRow("SELECT nickname FROM users WHERE id=?", bID).Scan(&bName); err != nil {
+	if err := s.db.QueryRow("SELECT COALESCE(is_bot,0) FROM users WHERE id=?", bID).Scan(&bBot); err != nil {
 		return convBrief{}, ErrUserNotFound
 	}
 	if aID == bID {
 		return convBrief{}, ErrSelfPeer
+	}
+	if aBot != 0 {
+		return convBrief{}, ErrForbidden // 机器人不会自己发起会话
+	}
+	if bBot != 0 {
+		if err := s.botPickAllowed(aID, bID); err != nil {
+			return convBrief{}, err
+		}
 	}
 	title := conversationTitles[fastrand()%len(conversationTitles)] + " · " + randSuffix(4)
 	id, code, err := s.insertConv(title, aID, 0)
@@ -727,7 +782,10 @@ func (s *dbStore) CanReadImage(id, userID string) (string, bool) {
 // ---- models (other users, shown in the composer's model picker) ----
 
 func (s *dbStore) ListModels(exceptUserID string) []modelInfo {
-	rows, err := s.db.Query("SELECT id, nickname FROM users WHERE id<>? ORDER BY nickname", exceptUserID)
+	rows, err := s.db.Query(`SELECT u.id, u.nickname, COALESCE(u.is_bot,0), COALESCE(b.emoji,''), COALESCE(b.bio,''),
+		b.id, b.owner_id, COALESCE(b.is_public,0)
+		FROM users u LEFT JOIN bots b ON b.id=u.id AND b.deleted_at=0
+		WHERE u.id<>? ORDER BY u.nickname`, exceptUserID)
 	if err != nil {
 		return []modelInfo{}
 	}
@@ -735,9 +793,19 @@ func (s *dbStore) ListModels(exceptUserID string) []modelInfo {
 	out := []modelInfo{}
 	for rows.Next() {
 		var m modelInfo
-		if rows.Scan(&m.ID, &m.Name) == nil {
-			out = append(out, m)
+		var isBot, isPublic int
+		var live, owner sql.NullString
+		if err := rows.Scan(&m.ID, &m.Name, &isBot, &m.Emoji, &m.Bio, &live, &owner, &isPublic); err != nil {
+			continue
 		}
+		if isBot != 0 {
+			// 机器人：已删除的不出现；别人创建的私有机器人也不出现
+			if !live.Valid || (owner.String != exceptUserID && isPublic == 0) {
+				continue
+			}
+			m.IsBot = true
+		}
+		out = append(out, m)
 	}
 	return out
 }
@@ -999,8 +1067,9 @@ func (s *dbStore) CreateRoom(ownerID, title string, inviteNames []string) (convB
 			continue
 		}
 		var id string
-		err := s.db.QueryRow("SELECT id FROM users WHERE nickname_lc=? OR username_lc=? LIMIT 1", name, name).Scan(&id)
-		if err != nil || invited[id] {
+		var isBot int
+		err := s.db.QueryRow("SELECT id, COALESCE(is_bot,0) FROM users WHERE nickname_lc=? OR username_lc=? LIMIT 1", name, name).Scan(&id, &isBot)
+		if err != nil || invited[id] || (isBot != 0 && s.botPickAllowed(ownerID, id) != nil) {
 			missing = append(missing, strings.TrimSpace(raw))
 			continue
 		}
@@ -1038,7 +1107,11 @@ func (s *dbStore) AddRoomMember(convID, actorID, name string) error {
 	}
 	name = strings.ToLower(strings.TrimSpace(name))
 	var id string
-	if err = tx.QueryRow(`SELECT id FROM users WHERE nickname_lc=? OR username_lc=? LIMIT 1`, name, name).Scan(&id); err != nil {
+	var isBot int
+	if err = tx.QueryRow(`SELECT id, COALESCE(is_bot,0) FROM users WHERE nickname_lc=? OR username_lc=? LIMIT 1`, name, name).Scan(&id, &isBot); err != nil {
+		return ErrNotFound
+	}
+	if isBot != 0 && s.botPickAllowed(actorID, id) != nil {
 		return ErrNotFound
 	}
 	var deleted int64
@@ -1049,10 +1122,13 @@ func (s *dbStore) AddRoomMember(convID, actorID, name string) error {
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
+	// 加入之前的消息，机器人不看：记下此刻会话里的最后一条
+	var mark sql.NullString
+	_ = tx.QueryRow("SELECT id FROM messages WHERE conv_id=? ORDER BY ts DESC, id DESC LIMIT 1", convID).Scan(&mark)
 	if err == nil {
-		_, err = tx.Exec(`UPDATE conv_members SET deleted_at=0,archived_at=0,unread_count=0,title=?,joined_at=? WHERE conv_id=? AND user_id=?`, title, now(), convID, id)
+		_, err = tx.Exec(`UPDATE conv_members SET deleted_at=0,archived_at=0,unread_count=0,title=?,joined_at=?,joined_after=? WHERE conv_id=? AND user_id=?`, title, now(), mark.String, convID, id)
 	} else {
-		_, err = tx.Exec(`INSERT INTO conv_members (conv_id,user_id,title,joined_at) VALUES (?,?,?,?)`, convID, id, title, now())
+		_, err = tx.Exec(`INSERT INTO conv_members (conv_id,user_id,title,joined_at,joined_after) VALUES (?,?,?,?,?)`, convID, id, title, now(), mark.String)
 	}
 	if err != nil {
 		return err
@@ -1281,4 +1357,263 @@ func (s *dbStore) SetPluginDisabled(userID, plugin string, disabled bool) error 
 	}
 	_, err = s.db.Exec("UPDATE users SET disabled_plugins=? WHERE id=?", payload, userID)
 	return err
+}
+
+// ---- 机器人 ----
+
+// botCols 机器人档案的查询列（b = bots，u = 对应的 users 行）。
+const botCols = `b.id, b.owner_id, COALESCE(u.nickname,''), COALESCE(b.emoji,''), COALESCE(b.bio,''),
+	COALESCE(b.persona,''), b.is_public, b.reply_all, b.created_at`
+
+func scanBot(row interface{ Scan(dest ...any) error }) (*Bot, error) {
+	var b Bot
+	err := row.Scan(&b.ID, &b.OwnerID, &b.Name, &b.Emoji, &b.Bio, &b.Persona, &b.Public, &b.ReplyAll, &b.CreatedAt)
+	if err != nil {
+		return nil, err
+	}
+	return &b, nil
+}
+
+// botPickAllowed 能不能把 peer 选进会话：真人总可以；机器人须未删除，
+// 并且是自己创建的或公开的。
+func (s *dbStore) botPickAllowed(actorID, peerID string) error {
+	var isBot int
+	err := s.db.QueryRow("SELECT COALESCE(is_bot,0) FROM users WHERE id=?", peerID).Scan(&isBot)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrUserNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if isBot == 0 {
+		return nil
+	}
+	b, ok := s.BotByID(peerID)
+	if !ok || !botUsableBy(b, actorID) {
+		return ErrUserNotFound
+	}
+	return nil
+}
+
+func (s *dbStore) CreateBot(ownerID, name string, p BotProfile) (*Bot, error) {
+	name, err := validateBotName(name)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateBotProfile(&p); err != nil {
+		return nil, err
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	var one int
+	if err := tx.QueryRow("SELECT 1 FROM users WHERE id=? AND COALESCE(is_bot,0)=0", ownerID).Scan(&one); err != nil {
+		return nil, ErrUserNotFound
+	}
+	if s.nicknameTaken(name) || s.usernameTaken(strings.ToLower(name)) {
+		return nil, ErrBotNameTaken
+	}
+	// 没有口令：盐和哈希都是随机值，任何密码都验不过；Login 另外直接拒绝机器人
+	id := newID()
+	u := &User{ID: id, Username: "bot-" + randSuffix(9), Nickname: name, CreatedAt: now(), IsBot: true}
+	u.Salt = base64.StdEncoding.EncodeToString(randomBytes(16))
+	u.Hash = base64.StdEncoding.EncodeToString(randomBytes(32))
+	if _, err := tx.Exec(`INSERT INTO users (id, username, username_lc, nickname, nickname_lc, salt, hash, created_at, is_bot)
+		VALUES (?,?,?,?,?,?,?,?,1)`,
+		u.ID, u.Username, u.Username, u.Nickname, strings.ToLower(u.Nickname), u.Salt, u.Hash, u.CreatedAt); err != nil {
+		if sqlErrCode(err) == 1062 {
+			return nil, ErrBotNameTaken
+		}
+		return nil, err
+	}
+	b := &Bot{ID: id, OwnerID: ownerID, Name: name, Emoji: p.Emoji, Bio: p.Bio, Persona: p.Persona,
+		Public: p.Public, ReplyAll: p.ReplyAll, CreatedAt: u.CreatedAt}
+	if _, err := tx.Exec(`INSERT INTO bots (id, owner_id, emoji, bio, persona, is_public, reply_all, created_at)
+		VALUES (?,?,?,?,?,?,?,?)`,
+		b.ID, b.OwnerID, b.Emoji, b.Bio, nullStr(b.Persona), b.Public, b.ReplyAll, b.CreatedAt); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return b, nil
+}
+
+func (s *dbStore) UpdateBot(botID, actorID string, patch BotPatch) (*Bot, error) {
+	var name string
+	var err error
+	if patch.Name != nil {
+		if name, err = validateBotName(*patch.Name); err != nil {
+			return nil, err
+		}
+	}
+	prof := BotProfile{}
+	if patch.Emoji != nil {
+		prof.Emoji = *patch.Emoji
+	}
+	if patch.Bio != nil {
+		prof.Bio = *patch.Bio
+	}
+	if patch.Persona != nil {
+		prof.Persona = *patch.Persona
+	}
+	if err := validateBotProfile(&prof); err != nil {
+		return nil, err
+	}
+	b, ok := s.BotByID(botID)
+	if !ok || !botUsableBy(b, actorID) {
+		return nil, ErrNotFound
+	}
+	if b.OwnerID != actorID {
+		return nil, ErrNotBotOwner
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	if patch.Name != nil {
+		key := strings.ToLower(name)
+		if key != strings.ToLower(b.Name) {
+			if s.nicknameTaken(name) || s.usernameTaken(key) {
+				return nil, ErrBotNameTaken
+			}
+			if _, err := tx.Exec("UPDATE users SET nickname=?, nickname_lc=? WHERE id=?", name, key, botID); err != nil {
+				if sqlErrCode(err) == 1062 {
+					return nil, ErrBotNameTaken
+				}
+				return nil, err
+			}
+		}
+	}
+	sets, args := []string{}, []any{}
+	if patch.Emoji != nil {
+		sets, args = append(sets, "emoji=?"), append(args, prof.Emoji)
+	}
+	if patch.Bio != nil {
+		sets, args = append(sets, "bio=?"), append(args, prof.Bio)
+	}
+	if patch.Persona != nil {
+		sets, args = append(sets, "persona=?"), append(args, nullStr(prof.Persona))
+	}
+	if patch.Public != nil {
+		sets, args = append(sets, "is_public=?"), append(args, *patch.Public)
+	}
+	if patch.ReplyAll != nil {
+		sets, args = append(sets, "reply_all=?"), append(args, *patch.ReplyAll)
+	}
+	if len(sets) > 0 {
+		args = append(args, botID)
+		if _, err := tx.Exec("UPDATE bots SET "+strings.Join(sets, ", ")+" WHERE id=?", args...); err != nil {
+			return nil, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	out, ok := s.BotByID(botID)
+	if !ok {
+		return nil, ErrNotFound
+	}
+	return out, nil
+}
+
+func (s *dbStore) DeleteBot(botID, actorID string) error {
+	b, ok := s.BotByID(botID)
+	if !ok || !botUsableBy(b, actorID) {
+		return ErrNotFound
+	}
+	if b.OwnerID != actorID {
+		return ErrNotBotOwner
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec("UPDATE bots SET deleted_at=? WHERE id=?", now(), botID); err != nil {
+		return err
+	}
+	// 名字释放：nickname 列原样保留给历史看，只把查重用的 lowercase 列换成不会撞车的占位
+	if _, err := tx.Exec("UPDATE users SET nickname_lc=? WHERE id=?", "@deleted-bot@"+botID, botID); err != nil {
+		return err
+	}
+	// 从所有群聊里退出：成员列表和人数里不再有它（一对一 会话保留）
+	if _, err := tx.Exec(`DELETE cm FROM conv_members cm JOIN convs c ON c.id=cm.conv_id
+		WHERE cm.user_id=? AND c.kind=1`, botID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *dbStore) ListBots(actorID string) []Bot {
+	rows, err := s.db.Query(`SELECT `+botCols+` FROM bots b JOIN users u ON u.id=b.id
+		WHERE b.deleted_at=0 AND (b.is_public<>0 OR b.owner_id=?) ORDER BY b.created_at, b.id`, actorID)
+	if err != nil {
+		return []Bot{}
+	}
+	defer rows.Close()
+	out := []Bot{}
+	for rows.Next() {
+		if b, err := scanBot(rows); err == nil {
+			out = append(out, *b)
+		}
+	}
+	return out
+}
+
+func (s *dbStore) BotByID(id string) (*Bot, bool) {
+	b, err := scanBot(s.db.QueryRow(`SELECT `+botCols+` FROM bots b JOIN users u ON u.id=b.id
+		WHERE b.id=? AND b.deleted_at=0`, id))
+	if err != nil {
+		return nil, false
+	}
+	return b, true
+}
+
+func (s *dbStore) BotByName(name string) (*Bot, bool) {
+	key := strings.ToLower(strings.TrimSpace(name))
+	b, err := scanBot(s.db.QueryRow(`SELECT `+botCols+` FROM bots b JOIN users u ON u.id=b.id
+		WHERE b.deleted_at=0 AND (u.nickname_lc=? OR u.username_lc=?) LIMIT 1`, key, key))
+	if err != nil {
+		return nil, false
+	}
+	return b, true
+}
+
+func (s *dbStore) ConversationBots(convID string) []Bot {
+	rows, err := s.db.Query(`SELECT `+botCols+` FROM conv_members cm
+		JOIN bots b ON b.id=cm.user_id AND b.deleted_at=0
+		JOIN users u ON u.id=cm.user_id WHERE cm.conv_id=? ORDER BY cm.joined_at`, convID)
+	if err != nil {
+		return []Bot{}
+	}
+	defer rows.Close()
+	out := []Bot{}
+	for rows.Next() {
+		if b, err := scanBot(rows); err == nil {
+			out = append(out, *b)
+		}
+	}
+	return out
+}
+
+func (s *dbStore) ConvMemberJoinMark(convID, userID string) (string, bool) {
+	var mark string
+	err := s.db.QueryRow("SELECT joined_after FROM conv_members WHERE conv_id=? AND user_id=?", convID, userID).Scan(&mark)
+	if err != nil {
+		return "", false
+	}
+	return mark, true
+}
+
+func (s *dbStore) MessageSender(convID, msgID string) (string, bool) {
+	var sender string
+	err := s.db.QueryRow("SELECT sender_id FROM messages WHERE conv_id=? AND id=?", convID, msgID).Scan(&sender)
+	if err != nil {
+		return "", false
+	}
+	return sender, true
 }

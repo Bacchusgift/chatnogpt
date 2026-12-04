@@ -41,6 +41,7 @@ func migrateFromJSON(path string, db *sql.DB) error {
 		Convs        map[string]*legacyConv  `json:"convs"`
 		Images       map[string]imageRecord  `json:"images"`
 		CustomModels map[string]*CustomModel `json:"custom_models"`
+		Bots         map[string]*Bot         `json:"bots"`
 	}
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -55,13 +56,34 @@ func migrateFromJSON(path string, db *sql.DB) error {
 	}
 	defer tx.Rollback()
 
+	// 已删除的机器人在文件里不占名字（nickname_lc 留一个占位），迁移时保持一致
+	botDeleted := map[string]bool{}
+	for id, b := range d.Bots {
+		if b != nil && b.DeletedAt != 0 {
+			botDeleted[id] = true
+		}
+	}
 	for _, u := range d.Users {
 		if u == nil {
 			continue
 		}
-		if _, err := tx.Exec(`INSERT INTO users (id, username, username_lc, nickname, nickname_lc, salt, hash, created_at)
-			VALUES (?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE nickname=VALUES(nickname)`,
-			u.ID, u.Username, strings.ToLower(u.Username), u.Nickname, strings.ToLower(u.Nickname), u.Salt, u.Hash, u.CreatedAt); err != nil {
+		nickLC := strings.ToLower(u.Nickname)
+		if botDeleted[u.ID] {
+			nickLC = "@deleted-bot@" + u.ID
+		}
+		if _, err := tx.Exec(`INSERT INTO users (id, username, username_lc, nickname, nickname_lc, salt, hash, created_at, is_bot)
+			VALUES (?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE nickname=VALUES(nickname)`,
+			u.ID, u.Username, strings.ToLower(u.Username), u.Nickname, nickLC, u.Salt, u.Hash, u.CreatedAt, u.IsBot); err != nil {
+			return err
+		}
+	}
+	for _, b := range d.Bots {
+		if b == nil {
+			continue
+		}
+		if _, err := tx.Exec(`INSERT INTO bots (id, owner_id, emoji, bio, persona, is_public, reply_all, created_at, deleted_at)
+			VALUES (?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE owner_id=VALUES(owner_id)`,
+			b.ID, b.OwnerID, b.Emoji, b.Bio, nullStr(b.Persona), b.Public, b.ReplyAll, b.CreatedAt, b.DeletedAt); err != nil {
 			return err
 		}
 	}

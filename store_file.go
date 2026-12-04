@@ -6,6 +6,7 @@ package main
 // database-only capabilities (message search) are unavailable.
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"os"
@@ -31,6 +32,7 @@ type fileData struct {
 	Images       map[string]imageRecord  `json:"images"`
 	Projects     map[string]*Project     `json:"projects,omitempty"`
 	CustomModels map[string]*CustomModel `json:"custom_models,omitempty"`
+	Bots         map[string]*Bot         `json:"bots,omitempty"` // 键 = 机器人账号的 user id
 }
 
 type fileConv struct {
@@ -51,7 +53,7 @@ func newFileStore(dir string) (*fileStore, error) {
 		Users: map[string]*User{}, ByName: map[string]string{}, ByNick: map[string]string{},
 		Tokens: map[string]string{}, ConvByCode: map[string]string{}, Convs: map[string]*fileConv{},
 		Images: map[string]imageRecord{}, CustomModels: map[string]*CustomModel{},
-		Projects: map[string]*Project{},
+		Projects: map[string]*Project{}, Bots: map[string]*Bot{},
 	}}
 	b, err := os.ReadFile(fs.jsonPath())
 	if err == nil {
@@ -67,6 +69,10 @@ func newFileStore(dir string) (*fileStore, error) {
 			delete(fs.d.Users, k)
 			continue
 		}
+		// 已删除的机器人不占用名字：它的名字可以被新账号重新使用
+		if v.IsBot && fs.botLiveLocked(v.ID) == nil {
+			continue
+		}
 		fs.d.ByName[strings.ToLower(v.Username)] = v.ID
 		fs.d.ByNick[strings.ToLower(v.Nickname)] = v.ID
 	}
@@ -78,6 +84,18 @@ func newFileStore(dir string) (*fileStore, error) {
 	}
 	if fs.d.CustomModels == nil {
 		fs.d.CustomModels = map[string]*CustomModel{}
+	}
+	if fs.d.Bots == nil {
+		fs.d.Bots = map[string]*Bot{}
+	}
+	if fs.d.Tokens == nil {
+		fs.d.Tokens = map[string]string{}
+	}
+	if fs.d.ConvByCode == nil {
+		fs.d.ConvByCode = map[string]string{}
+	}
+	if fs.d.Images == nil {
+		fs.d.Images = map[string]imageRecord{}
 	}
 	return fs, nil
 }
@@ -94,7 +112,7 @@ func (s *fileStore) Fresh() error {
 		Users: map[string]*User{}, ByName: map[string]string{}, ByNick: map[string]string{},
 		Tokens: map[string]string{}, ConvByCode: map[string]string{}, Convs: map[string]*fileConv{},
 		Images: map[string]imageRecord{}, CustomModels: map[string]*CustomModel{},
-		Projects: map[string]*Project{},
+		Projects: map[string]*Project{}, Bots: map[string]*Bot{},
 	}
 	s.saveLocked()
 	return nil
@@ -135,9 +153,19 @@ func (s *fileStore) insertToken(userID string) (string, error) {
 	return token, nil
 }
 
+// usernameTaken 登录名是否被占用。机器人的名字也占一个登录名的位置：
+// 登录时先按名字找机器人，真人若取了同名的登录名就再也登不进来。
 func (s *fileStore) usernameTaken(name string) bool {
-	_, ok := s.d.ByName[name]
-	return ok
+	name = strings.ToLower(name)
+	if _, ok := s.d.ByName[name]; ok {
+		return true
+	}
+	for _, b := range s.d.Bots {
+		if b.DeletedAt == 0 && strings.ToLower(s.botNameLocked(b.ID)) == name {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *fileStore) nicknameTaken(name string) bool {
@@ -247,6 +275,8 @@ func (s *fileStore) SetConvDeleted(convID, userID string, deleted bool) error {
 	return nil
 }
 
+// SearchUsers 按昵称/用户名模糊搜索成员（排除调用者），供群聊邀请选择。
+// 机器人也在结果里：自己创建的和公开的；别人的私有机器人搜不到。
 func (s *fileStore) SearchUsers(q, excludeUserID string) []UserBrief {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -256,19 +286,29 @@ func (s *fileStore) SearchUsers(q, excludeUserID string) []UserBrief {
 		if u.ID == excludeUserID {
 			continue
 		}
+		brief := UserBrief{ID: u.ID, Nickname: u.Nickname}
+		if u.IsBot {
+			b := s.botLiveLocked(u.ID)
+			if b == nil || !botUsableBy(b, excludeUserID) {
+				continue
+			}
+			brief.IsBot, brief.Emoji, brief.Bio = true, b.Emoji, b.Bio
+		}
 		if needle == "" ||
 			strings.Contains(strings.ToLower(u.Nickname), needle) ||
 			strings.Contains(strings.ToLower(u.Username), needle) {
-			out = append(out, UserBrief{ID: u.ID, Nickname: u.Nickname})
-		}
-		if len(out) >= 8 {
-			break
+			out = append(out, brief)
 		}
 	}
-	for i := 1; i < len(out); i++ {
-		for j := i; j > 0 && out[j].Nickname < out[j-1].Nickname; j-- {
-			out[j], out[j-1] = out[j-1], out[j]
+	// 先排序再截断，和数据库后端（ORDER BY ... LIMIT 8）一致
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Nickname != out[j].Nickname {
+			return out[i].Nickname < out[j].Nickname
 		}
+		return out[i].ID < out[j].ID
+	})
+	if len(out) > 8 {
+		out = out[:8]
 	}
 	return out
 }
@@ -340,7 +380,13 @@ func (s *fileStore) Login(name, password string) (*User, string, error) {
 		return nil, "", ErrBadAccount
 	}
 	u := s.d.Users[id]
-	if u == nil || !verifyPassword(password, u.Salt, u.Hash) {
+	if u == nil {
+		return nil, "", ErrBadAccount
+	}
+	if u.IsBot {
+		return nil, "", ErrIsBot
+	}
+	if !verifyPassword(password, u.Salt, u.Hash) {
 		return nil, "", ErrBadAccount
 	}
 	token := newToken()
@@ -356,7 +402,11 @@ func (s *fileStore) UserByToken(token string) *User {
 	if !ok {
 		return nil
 	}
-	return s.d.Users[id]
+	u := s.d.Users[id]
+	if u == nil || u.IsBot {
+		return nil // 机器人没有会话：即使库里被手工塞了 token 也一律视为未登录
+	}
+	return u
 }
 
 func (s *fileStore) DropToken(token string) {
@@ -455,10 +505,11 @@ func (s *fileStore) ListConvs(userID string) []convSummary {
 		if peerID != "" && s.d.Users[peerID] != nil {
 			peerNick = s.d.Users[peerID].Nickname
 		}
+		_, peerBotDeleted := s.peerBotFlagsLocked(peerID)
 		out = append(out, convSummary{
 			ID: c.ID, Title: m.Title, Code: c.Code, Kind: c.Kind,
 			MemberCount: len(c.Members), CreatedAt: c.CreatedAt, LastTS: last, UnreadCount: m.UnreadCount, ArchivedAt: m.ArchivedAt,
-			PeerID: peerID, PeerNickname: peerNick, ProjectID: m.ProjectID,
+			PeerID: peerID, PeerNickname: peerNick, ProjectID: m.ProjectID, PeerBotDeleted: peerBotDeleted,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -570,7 +621,8 @@ func (s *fileStore) ConvDetail(convID, userID string) (convOut, error) {
 		if u := s.d.Users[mm.UserID]; u != nil {
 			nick = u.Nickname
 		}
-		members = append(members, publicMember{ID: mm.UserID, Nickname: nick, JoinedAt: mm.JoinedAt})
+		members = append(members, publicMember{ID: mm.UserID, Nickname: nick, JoinedAt: mm.JoinedAt,
+			IsBot: s.d.Users[mm.UserID] != nil && s.d.Users[mm.UserID].IsBot})
 	}
 	sort.Slice(members, func(i, j int) bool { return members[i].JoinedAt < members[j].JoinedAt })
 	peerID, _ := s.peerOf(c, userID)
@@ -578,10 +630,12 @@ func (s *fileStore) ConvDetail(convID, userID string) (convOut, error) {
 	if peerID != "" && s.d.Users[peerID] != nil {
 		peerNick = s.d.Users[peerID].Nickname
 	}
+	peerBot, peerBotDeleted := s.peerBotFlagsLocked(peerID)
 	return convOut{
 		ID: c.ID, Title: m.Title, Code: c.Code, Kind: c.Kind, CreatorID: c.CreatorID,
 		CreatedAt: c.CreatedAt, MemberCount: len(c.Members),
 		PeerID: peerID, PeerNickname: peerNick, Members: members,
+		PeerBot: peerBot, PeerBotDeleted: peerBotDeleted,
 	}, nil
 }
 
@@ -595,6 +649,23 @@ func (s *fileStore) ConvWith(aID, bID string) (convBrief, error) {
 	return s.convWith(aID, bID, false)
 }
 
+// botPickAllowedLocked 能不能把 peer 选进会话：真人总是可以；机器人必须是
+// 未删除的，并且是自己创建的或公开的（需持锁）。
+func (s *fileStore) botPickAllowedLocked(actorID, peerID string) error {
+	u := s.d.Users[peerID]
+	if u == nil {
+		return ErrUserNotFound
+	}
+	if !u.IsBot {
+		return nil
+	}
+	b := s.botLiveLocked(peerID)
+	if b == nil || !botUsableBy(b, actorID) {
+		return ErrUserNotFound
+	}
+	return nil
+}
+
 func (s *fileStore) convWith(aID, bID string, createNew bool) (convBrief, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -603,6 +674,12 @@ func (s *fileStore) convWith(aID, bID string, createNew bool) (convBrief, error)
 	}
 	if aID == bID {
 		return convBrief{}, ErrSelfPeer
+	}
+	if s.d.Users[aID].IsBot {
+		return convBrief{}, ErrForbidden // 机器人不会自己发起会话
+	}
+	if err := s.botPickAllowedLocked(aID, bID); err != nil {
+		return convBrief{}, err
 	}
 	var latest *fileConv
 	if !createNew {
@@ -703,7 +780,15 @@ func (s *fileStore) ListModels(exceptUserID string) []modelInfo {
 		if u.ID == exceptUserID {
 			continue
 		}
-		out = append(out, modelInfo{ID: u.ID, Name: u.Nickname})
+		mi := modelInfo{ID: u.ID, Name: u.Nickname}
+		if u.IsBot {
+			b := s.botLiveLocked(u.ID)
+			if b == nil || !botUsableBy(b, exceptUserID) {
+				continue
+			}
+			mi.IsBot, mi.Emoji, mi.Bio = true, b.Emoji, b.Bio
+		}
+		out = append(out, mi)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
@@ -849,6 +934,8 @@ func (s *fileStore) HistoryMessages(convID, userID string, afterTS, beforeTS int
 
 func (s *fileStore) CreateRoom(ownerID, title string, inviteNames []string) (convBrief, []string, error) {
 	title = clampTitle(title)
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	invited := map[string]bool{ownerID: true}
 	missing := []string{}
 	members := []string{}
@@ -861,15 +948,13 @@ func (s *fileStore) CreateRoom(ownerID, title string, inviteNames []string) (con
 		if !ok {
 			id, ok = s.d.ByName[name]
 		}
-		if !ok || invited[id] {
+		if !ok || invited[id] || s.botPickAllowedLocked(ownerID, id) != nil {
 			missing = append(missing, strings.TrimSpace(raw))
 			continue
 		}
 		invited[id] = true
 		members = append(members, id)
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	c := &fileConv{
 		ID: newID(), Title: title, CreatorID: ownerID, CreatedAt: now(), CreatedNS: s.nextNSLocked(), Kind: 1,
 		Members: map[string]*Member{}, Messages: []*Message{},
@@ -904,13 +989,17 @@ func (s *fileStore) AddRoomMember(convID, actorID, name string) error {
 	if id == "" {
 		id = s.d.ByName[name]
 	}
-	if id == "" {
+	if id == "" || s.botPickAllowedLocked(actorID, id) != nil {
 		return ErrNotFound
 	}
 	if m := c.Members[id]; m != nil && m.DeletedAt == 0 {
 		return errors.New("该成员已在群聊中")
 	}
-	c.Members[id] = &Member{UserID: id, Title: c.Title, JoinedAt: now()}
+	mark := ""
+	if n := len(c.Messages); n > 0 {
+		mark = c.Messages[n-1].ID // 加入之前的消息，机器人不看
+	}
+	c.Members[id] = &Member{UserID: id, Title: c.Title, JoinedAt: now(), JoinedAfter: mark}
 	s.saveLocked()
 	return nil
 }
@@ -1098,4 +1187,245 @@ func (s *fileStore) SetConvProject(convID, userID, projectID string) error {
 	cm.ProjectID = projectID
 	s.saveLocked()
 	return nil
+}
+
+// ---- 机器人 ----
+
+// botLiveLocked 未删除的机器人档案（需持锁）。
+func (s *fileStore) botLiveLocked(id string) *Bot {
+	b := s.d.Bots[id]
+	if b == nil || b.DeletedAt != 0 {
+		return nil
+	}
+	return b
+}
+
+func (s *fileStore) botNameLocked(id string) string {
+	if u := s.d.Users[id]; u != nil {
+		return u.Nickname
+	}
+	return ""
+}
+
+func (s *fileStore) withName(b *Bot) *Bot {
+	out := *b
+	out.Name = s.botNameLocked(b.ID)
+	return &out
+}
+
+// peerBotFlagsLocked 一对一会话的对方是不是机器人、是否已删除（需持锁）。
+func (s *fileStore) peerBotFlagsLocked(peerID string) (isBot, deleted bool) {
+	u := s.d.Users[peerID]
+	if u == nil || !u.IsBot {
+		return false, false
+	}
+	return true, s.botLiveLocked(peerID) == nil
+}
+
+func (s *fileStore) CreateBot(ownerID, name string, p BotProfile) (*Bot, error) {
+	name, err := validateBotName(name)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateBotProfile(&p); err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	owner := s.d.Users[ownerID]
+	if owner == nil || owner.IsBot {
+		return nil, ErrUserNotFound
+	}
+	if s.nicknameTaken(name) || s.usernameTaken(strings.ToLower(name)) {
+		return nil, ErrBotNameTaken
+	}
+	id := newID()
+	// 没有口令：盐和哈希都是随机值，任何密码都验不过；Login 另外直接拒绝机器人
+	u := &User{ID: id, Username: "bot-" + randSuffix(9), Nickname: name, CreatedAt: now(), IsBot: true}
+	u.Salt = base64.StdEncoding.EncodeToString(randomBytes(16))
+	u.Hash = base64.StdEncoding.EncodeToString(randomBytes(32))
+	b := &Bot{ID: id, OwnerID: ownerID, Emoji: p.Emoji, Bio: p.Bio, Persona: p.Persona,
+		Public: p.Public, ReplyAll: p.ReplyAll, CreatedAt: u.CreatedAt}
+	s.d.Users[id] = u
+	s.d.ByName[u.Username] = id
+	s.d.ByNick[strings.ToLower(name)] = id
+	s.d.Bots[id] = b
+	s.saveLocked()
+	return s.withName(b), nil
+}
+
+func (s *fileStore) UpdateBot(botID, actorID string, patch BotPatch) (*Bot, error) {
+	var name string
+	var err error
+	if patch.Name != nil {
+		if name, err = validateBotName(*patch.Name); err != nil {
+			return nil, err
+		}
+	}
+	prof := BotProfile{}
+	if patch.Emoji != nil {
+		prof.Emoji = *patch.Emoji
+	}
+	if patch.Bio != nil {
+		prof.Bio = *patch.Bio
+	}
+	if patch.Persona != nil {
+		prof.Persona = *patch.Persona
+	}
+	if err := validateBotProfile(&prof); err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	b := s.botLiveLocked(botID)
+	if b == nil || !botUsableBy(b, actorID) {
+		return nil, ErrNotFound
+	}
+	if b.OwnerID != actorID {
+		return nil, ErrNotBotOwner
+	}
+	if patch.Name != nil {
+		u := s.d.Users[botID]
+		key := strings.ToLower(name)
+		if key != strings.ToLower(u.Nickname) {
+			if s.nicknameTaken(name) || s.usernameTaken(key) {
+				return nil, ErrBotNameTaken
+			}
+			delete(s.d.ByNick, strings.ToLower(u.Nickname))
+			s.d.ByNick[key] = botID
+			u.Nickname = name
+		}
+	}
+	if patch.Emoji != nil {
+		b.Emoji = prof.Emoji
+	}
+	if patch.Bio != nil {
+		b.Bio = prof.Bio
+	}
+	if patch.Persona != nil {
+		b.Persona = prof.Persona
+	}
+	if patch.Public != nil {
+		b.Public = *patch.Public
+	}
+	if patch.ReplyAll != nil {
+		b.ReplyAll = *patch.ReplyAll
+	}
+	s.saveLocked()
+	return s.withName(b), nil
+}
+
+func (s *fileStore) DeleteBot(botID, actorID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	b := s.botLiveLocked(botID)
+	if b == nil || !botUsableBy(b, actorID) {
+		return ErrNotFound
+	}
+	if b.OwnerID != actorID {
+		return ErrNotBotOwner
+	}
+	b.DeletedAt = now()
+	// 名字释放；一对一 会话和历史消息原样保留，只是它再也不说话
+	delete(s.d.ByNick, strings.ToLower(s.botNameLocked(botID)))
+	// 从所有群聊里退出：成员列表和人数里不再有它
+	for _, c := range s.d.Convs {
+		if c.Kind == 1 {
+			delete(c.Members, botID)
+		}
+	}
+	s.saveLocked()
+	return nil
+}
+
+func (s *fileStore) ListBots(actorID string) []Bot {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := []Bot{}
+	for _, b := range s.d.Bots {
+		if b.DeletedAt == 0 && botUsableBy(b, actorID) {
+			out = append(out, *s.withName(b))
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].CreatedAt != out[j].CreatedAt {
+			return out[i].CreatedAt < out[j].CreatedAt
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out
+}
+
+func (s *fileStore) BotByID(id string) (*Bot, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	b := s.botLiveLocked(id)
+	if b == nil {
+		return nil, false
+	}
+	return s.withName(b), true
+}
+
+func (s *fileStore) BotByName(name string) (*Bot, bool) {
+	key := strings.ToLower(strings.TrimSpace(name))
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	id, ok := s.d.ByNick[key]
+	if !ok {
+		id, ok = s.d.ByName[key]
+	}
+	if !ok {
+		return nil, false
+	}
+	b := s.botLiveLocked(id)
+	if b == nil {
+		return nil, false
+	}
+	return s.withName(b), true
+}
+
+func (s *fileStore) ConversationBots(convID string) []Bot {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := []Bot{}
+	c := s.d.Convs[convID]
+	if c == nil {
+		return out
+	}
+	for id := range c.Members {
+		if b := s.botLiveLocked(id); b != nil {
+			out = append(out, *s.withName(b))
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}
+
+func (s *fileStore) ConvMemberJoinMark(convID, userID string) (string, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c := s.d.Convs[convID]
+	if c == nil {
+		return "", false
+	}
+	m := c.Members[userID]
+	if m == nil || m.DeletedAt != 0 {
+		return "", false
+	}
+	return m.JoinedAfter, true
+}
+
+func (s *fileStore) MessageSender(convID, msgID string) (string, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c := s.d.Convs[convID]
+	if c == nil {
+		return "", false
+	}
+	for i := len(c.Messages) - 1; i >= 0; i-- {
+		if c.Messages[i].ID == msgID {
+			return c.Messages[i].SenderID, true
+		}
+	}
+	return "", false
 }

@@ -2,8 +2,10 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"time"
+	"unicode"
 )
 
 var (
@@ -17,6 +19,11 @@ var (
 	ErrUserNotFound = errors.New("模型不存在")
 	ErrSelfPeer     = errors.New("不能选择自己作为模型")
 	ErrNoDatabase   = errors.New("该功能需要数据库模式：用 -db-dsn 或 CHATNOGPT_DB_DSN 配置后重启")
+
+	ErrBotDisabled  = errors.New("机器人功能未开启")
+	ErrBotNameTaken = errors.New("这个名字已被使用")
+	ErrNotBotOwner  = errors.New("只有创建者可以修改这个机器人")
+	ErrIsBot        = errors.New("机器人不能登录")
 )
 
 type User struct {
@@ -28,7 +35,45 @@ type User struct {
 	CreatedAt int64  `json:"created_at"`
 	// DisabledPlugins 该用户停用的插件名（JSON 存于 users.disabled_plugins）
 	DisabledPlugins []string `json:"disabled_plugins,omitempty"`
+	// IsBot 机器人账号：没有口令、拿不到 token，由服务端的回复器代为发言
+	IsBot bool `json:"is_bot,omitempty"`
 }
+
+// Bot 是机器人的档案。机器人同时是一个 IsBot 的 User：名字、会话、成员、消息、
+// 未读与广播全部复用现有通道，这里只多出“它是谁的、怎么说话”。
+type Bot struct {
+	ID        string `json:"id"`
+	OwnerID   string `json:"owner_id"`
+	Name      string `json:"name"`
+	Emoji     string `json:"emoji,omitempty"`
+	Bio       string `json:"bio,omitempty"`
+	Persona   string `json:"persona,omitempty"`
+	Public    bool   `json:"public"`
+	ReplyAll  bool   `json:"reply_all"`
+	CreatedAt int64  `json:"created_at"`
+	DeletedAt int64  `json:"deleted_at,omitempty"` // 非 0 = 已删除
+}
+
+// BotProfile 是创建机器人时填写的字段（名字单独传）。
+type BotProfile struct {
+	Emoji    string
+	Bio      string
+	Persona  string
+	Public   bool
+	ReplyAll bool
+}
+
+// BotPatch 是修改机器人时的部分字段，nil 表示不改。
+type BotPatch struct {
+	Name     *string
+	Emoji    *string
+	Bio      *string
+	Persona  *string
+	Public   *bool
+	ReplyAll *bool
+}
+
+func botUsableBy(b *Bot, userID string) bool { return b.OwnerID == userID || b.Public }
 
 type Member struct {
 	UserID      string `json:"user_id"`
@@ -38,6 +83,8 @@ type Member struct {
 	UnreadCount int    `json:"unread_count,omitempty"`
 	ArchivedAt  int64  `json:"archived_at,omitempty"`
 	DeletedAt   int64  `json:"deleted_at,omitempty"`
+	// JoinedAfter 加入时会话里最后一条消息的 id：机器人只看这条之后的消息
+	JoinedAfter string `json:"joined_after,omitempty"`
 }
 
 type Project struct {
@@ -99,36 +146,47 @@ type convSummary struct {
 	PeerID       string `json:"peer_id,omitempty"`
 	PeerNickname string `json:"peer_nickname,omitempty"`
 	ProjectID    string `json:"project_id,omitempty"`
+	// PeerBotDeleted 一对一会话的对方是已删除的机器人（前端在名字旁标「已删除」）
+	PeerBotDeleted bool `json:"peer_bot_deleted,omitempty"`
 }
 
 // UserBrief 群成员搜索结果（仅公开字段）。
 type UserBrief struct {
 	ID       string `json:"id"`
 	Nickname string `json:"nickname"`
+	IsBot    bool   `json:"is_bot,omitempty"`
+	Emoji    string `json:"emoji,omitempty"`
+	Bio      string `json:"bio,omitempty"`
 }
 
 type publicMember struct {
 	ID       string `json:"id"`
 	Nickname string `json:"nickname"`
 	JoinedAt int64  `json:"joined_at"`
+	IsBot    bool   `json:"is_bot,omitempty"`
 }
 
 type convOut struct {
-	ID           string         `json:"id"`
-	Title        string         `json:"title"`
-	Code         string         `json:"code"`
-	Kind         int            `json:"kind"`
-	CreatorID    string         `json:"creator_id"`
-	CreatedAt    int64          `json:"created_at"`
-	MemberCount  int            `json:"member_count"`
-	PeerID       string         `json:"peer_id,omitempty"`
-	PeerNickname string         `json:"peer_nickname,omitempty"`
-	Members      []publicMember `json:"members"`
+	ID             string         `json:"id"`
+	Title          string         `json:"title"`
+	Code           string         `json:"code"`
+	Kind           int            `json:"kind"`
+	CreatorID      string         `json:"creator_id"`
+	CreatedAt      int64          `json:"created_at"`
+	MemberCount    int            `json:"member_count"`
+	PeerID         string         `json:"peer_id,omitempty"`
+	PeerNickname   string         `json:"peer_nickname,omitempty"`
+	PeerBot        bool           `json:"peer_bot,omitempty"`
+	PeerBotDeleted bool           `json:"peer_bot_deleted,omitempty"`
+	Members        []publicMember `json:"members"`
 }
 
 type modelInfo struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	IsBot bool   `json:"is_bot,omitempty"`
+	Emoji string `json:"emoji,omitempty"`
+	Bio   string `json:"bio,omitempty"`
 }
 
 type imageRecord struct {
@@ -202,9 +260,71 @@ type Store interface {
 	Fresh() error
 	Close() error
 	Dir() string
+
+	// ---- 机器人 ----
+	// CreateBot 建一个机器人账号（IsBot 的 User）和它的档案。名字全站唯一。
+	CreateBot(ownerID, name string, p BotProfile) (*Bot, error)
+	// UpdateBot 改档案，仅创建者可改；别人看到也返回不存在/无权。
+	UpdateBot(botID, actorID string, patch BotPatch) (*Bot, error)
+	// DeleteBot 软删除：名字释放、退出所有群聊，一对一 会话与历史消息保留。
+	DeleteBot(botID, actorID string) error
+	// ListBots 返回 actor 能使用的机器人（自己创建的 + 公开的），不含已删除。
+	ListBots(actorID string) []Bot
+	// BotByID / BotByName 返回未删除的机器人，不区分是否对该人可见。
+	BotByID(id string) (*Bot, bool)
+	BotByName(name string) (*Bot, bool)
+	// ConversationBots 返回会话里现存的机器人成员。
+	ConversationBots(convID string) []Bot
+	// ConvMemberJoinMark 返回成员加入会话时，会话里最后一条消息的 id
+	// （空串 = 加入时还没有消息；不是现存成员时 ok=false）。
+	ConvMemberJoinMark(convID, userID string) (lastMsgID string, ok bool)
+	// MessageSender 取某条消息的发送者（用于判断引用回复了谁）。
+	MessageSender(convID, msgID string) (senderID string, ok bool)
 }
 
-func now() int64 { return time.Now().Unix() }
+// now 当前时间（秒）。测试会替换它，给消息排出确定的先后顺序。
+var now = func() int64 { return time.Now().Unix() }
+
+const (
+	botMaxNameRunes    = 30
+	botMaxBioRunes     = 60
+	botMaxPersonaRunes = 2000
+	botMaxEmojiRunes   = 8
+)
+
+// validateBotName 机器人名字：1-30 个字符，全站唯一，不能带 @（会与 @ 提及冲突）和控制字符。
+func validateBotName(name string) (string, error) {
+	name = strings.TrimSpace(name)
+	n := len([]rune(name))
+	if n < 1 || n > botMaxNameRunes {
+		return "", fmt.Errorf("名字需为 1-%d 个字符", botMaxNameRunes)
+	}
+	if strings.ContainsAny(name, "@＠") {
+		return "", errors.New("名字里不能有 @")
+	}
+	for _, r := range name {
+		if unicode.IsControl(r) {
+			return "", errors.New("名字里不能有换行或控制字符")
+		}
+	}
+	return name, nil
+}
+
+func validateBotProfile(p *BotProfile) error {
+	p.Emoji = strings.TrimSpace(p.Emoji)
+	if len([]rune(p.Emoji)) > botMaxEmojiRunes {
+		return fmt.Errorf("图标最多 %d 个字符", botMaxEmojiRunes)
+	}
+	p.Bio = strings.TrimSpace(p.Bio)
+	if len([]rune(p.Bio)) > botMaxBioRunes {
+		return fmt.Errorf("介绍需在 %d 字以内", botMaxBioRunes)
+	}
+	p.Persona = strings.TrimSpace(p.Persona)
+	if len([]rune(p.Persona)) > botMaxPersonaRunes {
+		return fmt.Errorf("人设需在 %d 字以内", botMaxPersonaRunes)
+	}
+	return nil
+}
 
 // OpenStore connects the database-backed store (advanced capabilities).
 func OpenStore(dsn, dir string) (Store, error) { return newDBStore(dsn, dir) }
