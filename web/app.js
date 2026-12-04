@@ -2665,6 +2665,7 @@ function doSend(payload) {
 
 async function send() {
   if (state.sending) return;
+  // 发出去的是去掉首尾空白的文本；清空/恢复输入框时要和用户敲的原文逐字比对
   const draft = input.value;
   const text = draft.trim();
   const attachment = state.attachment;
@@ -2719,7 +2720,8 @@ async function send() {
     if (attachment === state.attachment) removeAttachment();
   } catch (e) {
     toast(e.message);
-    if (!input.value.trim()) { input.value = text; autoGrow(); }
+    // 发送失败且输入框已被清空时，放回用户敲的原文（保留首尾空格）
+    if (!input.value.trim()) { input.value = draft; autoGrow(); }
   } finally { state.sending = false; updateSendButton(); }
 }
 
