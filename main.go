@@ -267,6 +267,9 @@ func (s *server) buildRoutes(mux *http.ServeMux) {
 		}
 		players := make([]guessnumber.Player, 0, len(c.Members))
 		for _, m := range c.Members {
+			if m.IsBot {
+				continue // 机器人不会猜数：不把它算作玩家
+			}
 			players = append(players, guessnumber.Player{ID: m.ID, Nickname: m.Nickname})
 		}
 		return players, nil

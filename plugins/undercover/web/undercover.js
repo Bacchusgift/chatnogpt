@@ -117,7 +117,8 @@
   }
 
   function startGame() {
-    const players = (ctx().conv && ctx().conv.members || []).map(m => ({ id: m.id, nickname: m.nickname }));
+    // 机器人不会描述也不会投票：不把它算作玩家
+    const players = (ctx().conv && ctx().conv.members || []).filter(m => !m.is_bot).map(m => ({ id: m.id, nickname: m.nickname }));
     CNGP.api(API + '/games', { body: { conv_id: curConv(), players } })
       .then(d => { gs.view = d.game; CNGP.drawer.refresh(); CNGP.toast('谁是卧底开局！'); })
       .catch(e => CNGP.toast(e.message));
