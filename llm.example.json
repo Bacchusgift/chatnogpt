@@ -1,0 +1,12 @@
+{
+  "base_url": "http://127.0.0.1:8091/v1",
+  "api_key": "",
+  "model": "Qwen3.8-27B-abliterated",
+  "concurrency": 1,
+  "timeout_sec": 120,
+  "extra_body": {
+    "chat_template_kwargs": {
+      "reasoning_effort": "low"
+    }
+  }
+}
