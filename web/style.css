@@ -841,3 +841,52 @@ body.cover-on .msg-real.covered.flash::after {
 
 .modal select { width:100%; box-sizing:border-box; padding:10px; margin:6px 0 12px; background:#1e1e1e; color:#ececec; border:1px solid #555; border-radius:8px; font:inherit; }
 .modal label { color:#bbb; font-size:13px; }
+
+/* ---------- 机器人：消息名字旁的小标签 / 侧栏面板 / 新建弹窗 ---------- */
+.bot-tag {
+  display: inline-block; margin-left: 6px; padding: 0 7px; border-radius: 999px;
+  font-size: 10px; font-weight: 600; letter-spacing: .2px; line-height: 16px; vertical-align: 1px;
+  color: #4ade80; background: rgba(74,222,128,.12);
+}
+.bot-tag.deleted { color: #9b9b9b; background: rgba(255,255,255,.08); }
+.bot-name-btn { color: #fff; font-size: 15.5px; font-weight: 600; text-align: left; border-radius: 6px; min-width: 0; overflow-wrap: anywhere; }
+.bot-name-btn:hover { text-decoration: underline; }
+.bot-meta { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0 0; }
+.bot-meta span { font-size: 12px; color: #9b9b9b; background: rgba(255,255,255,.06); border-radius: 999px; padding: 2px 9px; }
+.pp-card .bot-meta + .pp-desc { margin-top: 10px; }
+.bot-new {
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  min-height: 118px; width: 100%;
+  color: #b8b8b8; font-size: 14px;
+  border: 1px dashed rgba(255,255,255,.2); border-radius: 14px;
+}
+.bot-new:hover { background: rgba(255,255,255,.04); color: #fff; }
+.bot-form-row { display: flex; gap: 8px; }
+.bot-form-row .rmodal-input { min-width: 0; }
+.picker-panel .bot-form-row .bot-emoji-field { width: 58px; flex: none; padding: 11px 4px !important; text-align: center; font-size: 18px; }
+.rmodal.bot-modal { max-height: calc(100vh - 32px); max-height: calc(100dvh - 32px); }
+.bot-modal .rmodal-label { margin: 12px 0 6px; }
+.bot-emoji-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.picker-panel .bot-emoji-row button { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border-radius: 8px; font-size: 16px; line-height: 1; }
+.picker-panel .bot-emoji-row button:hover, .picker-panel .bot-emoji-row button.active { background: rgba(255,255,255,.1); }
+.rmodal textarea.rmodal-input { display: block; min-height: 76px; resize: vertical; line-height: 1.6; font-family: inherit; }
+.rmodal-danger { width: 100%; padding: 10px 0; border: 0; background: none; color: #ff8a8a; font-size: 13.5px; border-radius: 10px; }
+.rmodal-danger:hover { background: rgba(229,72,77,.12); }
+.m-group { padding: 8px 12px 4px; font-size: 11px; font-weight: 700; letter-spacing: .8px; color: #8e8e8e; user-select: none; }
+.m-group:not(:first-child) { margin-top: 6px; border-top: 1px solid rgba(255,255,255,.08); }
+.picker-panel .m-group { padding: 10px 4px 4px; }
+.picker-panel .m-group:first-child { padding-top: 0; }
+.model-item .m-name .m-emoji { margin-right: 5px; }
+/* 成员搜索结果：机器人显示 emoji 头像、标签和介绍 */
+.rmodal-drop-main { min-width: 0; flex: 1; }
+.rmodal-drop-name { display: flex; align-items: center; gap: 0; min-width: 0; }
+.rmodal-drop-name > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rmodal-drop-sub { display: block; font-size: 12px; color: #8e8e8e; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 1px; }
+.picker-panel .rmodal-drop-item { display: flex; width: 100%; padding: 9px 12px; border-radius: 0; }
+.picker-panel .rmodal-drop-item:hover { background: rgba(255,255,255,.07); }
+.picker-panel .rmodal-drop-item + .rmodal-drop-item { border-top: 1px solid rgba(255,255,255,.06); }
+.member-add + .rmodal-drop { margin-top: 6px; }
+/* @ 联想：复用输入框上方的小面板 */
+.mention-pop .simulation-item { display: flex; align-items: center; gap: 6px; }
+.mention-pop .simulation-item > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mention-pop .simulation-item .rmodal-drop-av { width: 22px; height: 22px; font-size: 11px; }
