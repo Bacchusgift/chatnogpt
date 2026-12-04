@@ -1,0 +1,160 @@
+/* ChatNoGPT 全局样式：只放字体、重置、动画关键帧和几条布局工具类。
+   组件外观一律走 ConfigProvider 的 token，不在这里逐个覆盖 antd 类名。 */
+
+:root {
+  color-scheme: dark;
+  --cngp-n0: #0b0b0a;
+  --cngp-n1: #121211;
+  --cngp-n2: #191918;
+  --cngp-n3: #20201f;
+  --cngp-n4: #272726;
+  --cngp-line: rgba(255, 255, 255, 0.07);
+  --cngp-line-strong: rgba(255, 255, 255, 0.13);
+  --cngp-t1: #f1f0ea;
+  --cngp-t2: rgba(241, 240, 234, 0.66);
+  --cngp-t3: rgba(241, 240, 234, 0.46);
+  --cngp-t4: rgba(241, 240, 234, 0.3);
+  --cngp-accent: #e3a55f;
+  --cngp-accent-soft: rgba(227, 165, 95, 0.14);
+  --cngp-accent-line: rgba(227, 165, 95, 0.38);
+  --cngp-font: system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'HarmonyOS Sans SC', 'MiSans',
+    'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans SC', 'Helvetica Neue', Arial, 'Segoe UI Emoji',
+    'Apple Color Emoji', 'Noto Color Emoji', sans-serif;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
+  background: var(--cngp-n1);
+  color: var(--cngp-t1);
+  font-family: var(--cngp-font);
+  font-size: 14px;
+  line-height: 1.6;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+}
+
+::selection {
+  background: var(--cngp-accent-soft);
+}
+
+/* 细滚动条 */
+.cngp-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+}
+.cngp-scroll::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+.cngp-scroll::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+}
+.cngp-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+.cngp-scroll::-webkit-scrollbar-track,
+.cngp-scroll::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+.cngp-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.cngp-ellipsis {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------- 动画关键帧 ---------- */
+
+/* 思考中的三点 */
+@keyframes cngp-dot {
+  0%,
+  60%,
+  100% {
+    transform: translateY(0);
+    opacity: 0.35;
+  }
+  30% {
+    transform: translateY(-3px);
+    opacity: 1;
+  }
+}
+
+/* 「思考中」文字的微光扫过 */
+@keyframes cngp-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+/* 密文层的呼吸光圈 */
+@keyframes cngp-torch {
+  0%,
+  100% {
+    transform: translate(-50%, -50%) scale(1);
+  }
+  50% {
+    transform: translate(-50%, -50%) scale(1.04);
+  }
+}
+
+/* 弹层出现 */
+@keyframes cngp-rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* 打字机光标 */
+@keyframes cngp-blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+/* 搜索命中、引用跳转后的高亮 */
+@keyframes cngp-flash {
+  0% {
+    background: var(--cngp-accent-soft);
+  }
+  100% {
+    background: transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

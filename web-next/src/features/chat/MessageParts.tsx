@@ -1,0 +1,392 @@
+/**
+ * 消息的各个零件：名字标签、打字机、密文与圆孔透视、引用、图片、操作条、表情回应、「思考中」那一行。
+ * 布局壳子用 Ant Design X 的 Bubble，这些零件只负责往 Bubble 的各个插槽里放东西。
+ */
+
+import { useEffect, useRef, useState } from 'react';
+import { App, Button, Image, Input, Popconfirm, Popover, Tag, Tooltip } from 'antd';
+import type { CSSProperties, PointerEvent as ReactPointerEvent, ReactNode } from 'react';
+import { Actions } from '@ant-design/x';
+import {
+  AimOutlined, CopyOutlined, DislikeOutlined, EditOutlined, LikeOutlined, MessageOutlined, ReloadOutlined,
+  RollbackOutlined, SmileOutlined, ThunderboltOutlined, UndoOutlined,
+} from '@ant-design/icons';
+import { COVER_LINES, type Msg } from '../../mock/data';
+import {
+  app, editMessage, recallMessage, sendQuoteReply, setVote, startReply, toggleReaction,
+} from '../../store/app';
+import { typingRateFor } from '../../store/playback';
+
+const cls = (...parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join(' ');
+
+// ---------- 文本工具 ----------
+
+function coverKeyHash(s: string) {
+  let h = 5381;
+  for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0;
+  return h;
+}
+
+/** 按消息 id 确定性地取一段技术文稿：同一条消息在任何一次刷新下密文都一样。 */
+export const coverTextFor = (key: string) => COVER_LINES[coverKeyHash(String(key)) % COVER_LINES.length];
+
+/** 自己发的消息：密文按原文字符数截取，气泡的位置和大小保持不变。 */
+export function ownCoverText(content: string) {
+  const length = Array.from(content).length;
+  if (!length) return '';
+  const source = Array.from(coverTextFor(content) + coverTextFor(content + '-more'));
+  return Array.from({ length }, (_, i) => source[i % source.length]).join('');
+}
+
+// ---------- 打字机 ----------
+
+/** 逐字输出：每次吐 step 个字；句号、感叹号、问号、换行之后多停一下。 */
+export function TypingText({ text, onDone, onTick }: { text: string; onDone: () => void; onTick?: () => void }) {
+  const glyphs = useRef(Array.from(text)).current;
+  const rate = useRef(typingRateFor(text)).current;
+  const [count, setCount] = useState(() => Math.min(rate.step, glyphs.length));
+  const done = useRef(false);
+  const onDoneRef = useRef(onDone);
+  const onTickRef = useRef(onTick);
+  onDoneRef.current = onDone;
+  onTickRef.current = onTick;
+
+  useEffect(() => {
+    if (count >= glyphs.length) {
+      if (!done.current) {
+        done.current = true;
+        onDoneRef.current();
+      }
+      return;
+    }
+    const pause = /[。！？\n]/.test(glyphs[count - 1]) ? rate.interval + 150 : rate.interval;
+    const timer = window.setTimeout(() => {
+      setCount(c => Math.min(glyphs.length, c + rate.step));
+      onTickRef.current?.();
+    }, pause);
+    return () => window.clearTimeout(timer);
+  }, [count, glyphs, rate]);
+
+  return (
+    <>
+      {glyphs.slice(0, count).join('')}
+      <span className="cx-cursor" aria-hidden />
+    </>
+  );
+}
+
+// ---------- 密文 + 圆孔透视 ----------
+
+/** 圆孔直径。 */
+const HOLE = 150;
+
+function torch() {
+  return document.querySelector<HTMLElement>('.cx-torch');
+}
+
+/**
+ * 手电筒：鼠标位置写进 CSS 变量，原文层和密文层用互补的圆形遮罩——孔里只有原文，孔外只有密文。
+ * 原文始终参与排版，所以悬停时内容不会跳动。
+ */
+function useFlashlight() {
+  const ref = useRef<HTMLDivElement>(null);
+  const timer = useRef<number | undefined>(undefined);
+
+  const light = (x: number, y: number) => {
+    const el = ref.current;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    el.style.setProperty('--fx', `${x - r.left}px`);
+    el.style.setProperty('--fy', `${y - r.top}px`);
+    el.classList.add('is-reveal');
+    const node = torch();
+    if (node) {
+      node.style.left = `${x}px`;
+      node.style.top = `${y}px`;
+      node.classList.add('is-on');
+    }
+  };
+  const dark = () => {
+    ref.current?.classList.remove('is-reveal');
+    torch()?.classList.remove('is-on');
+  };
+
+  return {
+    ref,
+    onPointerMove: (e: ReactPointerEvent<HTMLDivElement>) => light(e.clientX, e.clientY),
+    onPointerLeave: () => {
+      window.clearTimeout(timer.current);
+      dark();
+    },
+    onPointerDown: (e: ReactPointerEvent<HTMLDivElement>) => {
+      // 触屏没有悬停：按一下照 1.6 秒
+      if (e.pointerType === 'mouse') return;
+      light(e.clientX, e.clientY);
+      window.clearTimeout(timer.current);
+      timer.current = window.setTimeout(dark, 1600);
+    },
+  };
+}
+
+export function CoverStack({ real, fake, block = true }: { real: ReactNode; fake: ReactNode; block?: boolean }) {
+  const light = useFlashlight();
+  return (
+    <div
+      ref={light.ref}
+      className={cls('cx-stack is-covered', block && 'is-block')}
+      style={{ '--hole': HOLE } as CSSProperties}
+      onPointerMove={light.onPointerMove}
+      onPointerLeave={light.onPointerLeave}
+      onPointerDown={light.onPointerDown}
+    >
+      <div className="cx-real">{real}</div>
+      <div className="cx-cover">{fake}</div>
+    </div>
+  );
+}
+
+/** 透视圆孔外的光圈：固定定位跟随鼠标，不占滚动区的布局。 */
+export function Torch() {
+  return <div className="cx-torch" style={{ '--hole': HOLE } as CSSProperties} aria-hidden />;
+}
+
+// ---------- 名字、已思考、引用、图片 ----------
+
+export function NameRow({ nickname, isBot, stamp }: { nickname: string; isBot?: boolean; stamp?: string }) {
+  const name = (
+    <span className="cx-name-text">
+      {nickname}
+      {isBot ? <Tag variant="filled" className="cx-bot-tag">机器人</Tag> : null}
+    </span>
+  );
+  return (
+    <div className="cx-name">
+      {stamp ? (
+        <Tooltip title={stamp} mouseEnterDelay={0.6}>
+          {name}
+        </Tooltip>
+      ) : (
+        name
+      )}
+    </div>
+  );
+}
+
+/** 「已思考 N 秒」：打字机开始之前就挂上，和推理模型一个样子。 */
+export function ThoughtLine({ sec }: { sec: number }) {
+  return (
+    <div className="cx-thought">
+      <ThunderboltOutlined />
+      <span>已思考 {sec} 秒</span>
+    </div>
+  );
+}
+
+/**
+ * 引用回复：沿用旧版的伪装规则——平时不留任何痕迹，只在悬停操作条的「回应」按钮时浮出被引用的那句。
+ * 点一下跳回原消息。
+ */
+export function QuoteAction({ quoted, onJump }: { quoted: Msg; onJump: () => void }) {
+  return (
+    <Popover
+      trigger={['hover']}
+      placement="bottomLeft"
+      rootClassName="cx-quote-pop"
+      content={
+        <button type="button" className="cx-quote-pop-inner" onClick={onJump}>
+          <span className="cx-quote-pop-bar" />
+          <span className="cx-quote-pop-main">
+            <span className="cx-quote-pop-who">回应 {quoted.nickname}</span>
+            <span className="cx-quote-pop-text">{quoted.image && !quoted.text ? '[图片]' : quoted.text.replace(/\s+/g, ' ').slice(0, 80)}</span>
+          </span>
+          <AimOutlined className="cx-quote-pop-icon" />
+        </button>
+      }
+    >
+      <span className="cx-action-item" role="button" aria-label="查看被引用的消息" data-shot="quote-action">
+        <RollbackOutlined />
+      </span>
+    </Popover>
+  );
+}
+
+export function ImageMsg({ msg, style }: { msg: Msg; style?: CSSProperties }) {
+  if (!msg.image) return null;
+  return (
+    <Image
+      src={msg.image.src}
+      alt={msg.image.alt}
+      width={320}
+      style={{ borderRadius: 12, display: 'block', objectFit: 'cover', aspectRatio: `${msg.image.w} / ${msg.image.h}`, maxHeight: 320, maxWidth: '100%', ...style }}
+      placeholder={false}
+    />
+  );
+}
+
+// ---------- 「思考中 · Ns」 ----------
+
+export function ThinkingRow({ nickname, isBot, since, frozenSec }: { nickname: string; isBot: boolean; since: number; frozenSec?: number }) {
+  const [sec, setSec] = useState(frozenSec ?? 1);
+  useEffect(() => {
+    if (frozenSec) return;
+    const timer = window.setInterval(() => setSec(Math.max(1, Math.round((Date.now() - since) / 1000))), 300);
+    return () => window.clearInterval(timer);
+  }, [since, frozenSec]);
+  return (
+    <div className="cx-thinking" data-shot="thinking">
+      <NameRow nickname={nickname} isBot={isBot} />
+      <div className="cx-thinking-body">
+        <span className="cx-thinking-text">思考中</span>
+        <span className="cx-thinking-dots" aria-hidden>
+          <i />
+          <i />
+          <i />
+        </span>
+        <span className="cx-thinking-sec cngp-tabular">{sec}s</span>
+      </div>
+    </div>
+  );
+}
+
+// ---------- 操作条与表情回应 ----------
+
+const EMOJIS = ['👍', '👎', '❤️', '😄', '😮', '😢'];
+type ActionItem = React.ComponentProps<typeof Actions>['items'][number];
+
+const circleIcon = (inner: ReactNode) => (
+  <span role="img" aria-hidden className="cx-svg-icon">
+    <svg viewBox="0 0 24 24" width="16" height="16" fill="none">
+      <circle cx="12" cy="12" r="8.5" stroke="currentColor" strokeWidth="1.6" />
+      {inner}
+    </svg>
+  </span>
+);
+
+/** 悬停消息才出现的那一排小按钮。verdictMode = 海龟汤主持人视角：插件改写了赞 / 踩并追加两个裁决。 */
+export function MessageActions({ msg, convId, verdictMode, quoted }: { msg: Msg; convId: string; verdictMode: boolean; quoted?: Msg }) {
+  const { message } = App.useApp();
+  const votes = app.use(s => s.votes);
+  const mine = msg.senderId === app.get().me.id;
+
+  const copy = () => {
+    navigator.clipboard?.writeText(msg.text).then(
+      () => message.success('已复制'),
+      () => message.error('复制失败'),
+    );
+  };
+  const reactItems: ActionItem[] = EMOJIS.map(e => ({ key: e, label: e, onItemClick: () => toggleReaction(convId, msg.id, e) }));
+  // 引用了别人：操作条里多一个「回应」按钮，悬停才看到被引用的那句
+  const quoteItem: ActionItem[] = quoted
+    ? [{ key: 'quote', actionRender: <QuoteAction quoted={quoted} onJump={() => app.set({ flashMsgId: quoted.id })} /> }]
+    : [];
+
+  let items: ActionItem[];
+  if (mine) {
+    items = [
+      { key: 'copy', icon: <CopyOutlined />, label: '复制', onItemClick: copy },
+      { key: 'edit', icon: <EditOutlined />, label: '编辑', onItemClick: () => app.set({ editingId: msg.id }) },
+      {
+        key: 'recall',
+        icon: <UndoOutlined />,
+        label: '撤回',
+        actionRender: (
+          <Popconfirm
+            title="撤回这条消息？"
+            description="撤回后消息会放回输入框。"
+            okText="撤回"
+            cancelText="取消"
+            placement="topRight"
+            onConfirm={() => {
+              recallMessage(convId, msg.id);
+              message.success('已撤回，内容已放回输入框');
+            }}
+          >
+            <span className="cx-action-item" role="button" aria-label="撤回">
+              <UndoOutlined />
+            </span>
+          </Popconfirm>
+        ),
+      },
+      ...quoteItem,
+      { key: 'react', icon: <SmileOutlined />, label: '表情回应', subItems: reactItems },
+    ];
+  } else {
+    items = [
+      { key: 'copy', icon: <CopyOutlined />, label: '复制', onItemClick: copy },
+      { key: 'refresh', icon: <ReloadOutlined />, label: '重新生成', onItemClick: () => message.info('这个模型没有生成新的回复') },
+    ];
+    if (verdictMode) {
+      const verdict = (label: string, icon: ReactNode) => ({ key: 'v-' + label, icon, label, onItemClick: () => sendQuoteReply(convId, msg.id, label) });
+      items.push(
+        verdict('是', <LikeOutlined />),
+        verdict('不是', <DislikeOutlined />),
+        verdict('是也不是', circleIcon(<path d="M12 3.5v17" stroke="currentColor" strokeWidth="1.6" />)),
+        verdict('无关', circleIcon(<path d="M5.8 5.8l12.4 12.4" stroke="currentColor" strokeWidth="1.6" />)),
+      );
+    } else {
+      const vote = votes[msg.id] ?? null;
+      items.push({
+        key: 'feedback',
+        actionRender: (
+          <Actions.Feedback
+            value={vote === 'up' ? 'like' : vote === 'down' ? 'dislike' : 'default'}
+            onChange={v => setVote(msg.id, v === 'like' ? 'up' : v === 'dislike' ? 'down' : null)}
+          />
+        ),
+      });
+    }
+    items.push(
+      { key: 'reply', icon: <MessageOutlined />, label: '回复', onItemClick: () => startReply(convId, msg.id) },
+      ...quoteItem,
+      { key: 'react', icon: <SmileOutlined />, label: '表情回应', subItems: reactItems },
+    );
+  }
+
+  return (
+    <Actions
+      items={items}
+      variant="borderless"
+      rootClassName="cx-actions"
+      dropdownProps={{ placement: 'top', trigger: ['click'] }}
+    />
+  );
+}
+
+export function Reactions({ msg, convId }: { msg: Msg; convId: string }) {
+  const me = app.get().me.nickname;
+  const entries = Object.entries(msg.reactions ?? {});
+  if (!entries.length) return null;
+  return (
+    <div className="cx-reactions">
+      {entries.map(([emoji, names]) => {
+        const mine = names.includes(me);
+        return (
+          <Tooltip key={emoji} title={names.join('、')}>
+            <button type="button" className={cls('cx-react-chip', mine && 'is-mine')} onClick={() => toggleReaction(convId, msg.id, emoji)}>
+              <span>{emoji}</span>
+              <span className="cngp-tabular">{names.length}</span>
+            </button>
+          </Tooltip>
+        );
+      })}
+    </div>
+  );
+}
+
+/** 自己的消息：可以原地点开改。 */
+export function OwnEditBox({ msg, convId }: { msg: Msg; convId: string }) {
+  const [value, setValue] = useState(msg.text);
+  const close = () => app.set({ editingId: null });
+  return (
+    <div className="cx-edit" onClick={e => e.stopPropagation()}>
+      <Input.TextArea autoSize={{ minRows: 2, maxRows: 8 }} value={value} maxLength={6000} onChange={e => setValue(e.target.value)} autoFocus />
+      <div className="cx-edit-bar">
+        <span className="cx-edit-hint">编辑后会更新这条消息</span>
+        <Button size="small" onClick={close}>取消</Button>
+        <Button size="small" type="primary" disabled={!value.trim()} onClick={() => { editMessage(convId, msg.id, value.trim()); close(); }}>
+          保存
+        </Button>
+      </div>
+    </div>
+  );
+}

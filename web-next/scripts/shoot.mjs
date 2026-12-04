@@ -1,0 +1,114 @@
+/**
+ * 截图脚本：用本机已装的 Chrome（无头模式）把设计稿的各个界面状态拍下来。
+ *
+ *   node scripts/shoot.mjs [输出目录]
+ *
+ * 环境变量：
+ *   BASE     页面地址，默认 http://127.0.0.1:5173（先 npm run dev）
+ *   ONLY     只拍某几张，逗号分隔的文件名前缀，例如 ONLY=01,13
+ *   VIEW     desktop | mobile，只拍某一种尺寸
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import puppeteer from 'puppeteer-core';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const BASE = process.env.BASE || 'http://127.0.0.1:5173';
+const outDir = path.resolve(process.argv[2] || path.join(here, '..', '.tmp', 'shots'));
+const ONLY = (process.env.ONLY || '').split(',').filter(Boolean);
+const VIEW = process.env.VIEW || '';
+
+const CHROME = [
+  'C:/Program Files/Google/Chrome/Application/chrome.exe',
+  'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
+  'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+].find(p => fs.existsSync(p));
+if (!CHROME) throw new Error('没有找到 Chrome 或 Edge');
+
+const DESKTOP = { width: 1440, height: 900, mobile: false };
+const MOBILE = { width: 390, height: 844, mobile: true };
+
+/** 小动作：按 data-shot 找元素 */
+const hover = (sel, dy = 0) => `hover:${sel}:${dy}`;
+const click = sel => `click:${sel}`;
+const type = (sel, text) => `type:${sel}:${text}`;
+const key = k => `key:${k}`;
+const hoverSelector = (sel, index = 0) => `hoverel:${sel}:${index}`;
+
+async function run(page, actions = []) {
+  for (const action of actions) {
+    const [kind, a, b] = action.split(':');
+    if (kind === 'hover') {
+      const el = await page.$(`[data-shot="${a}"]`);
+      if (!el) throw new Error('找不到元素 ' + a);
+      const box = await el.boundingBox();
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2 + Number(b || 0), { steps: 8 });
+    } else if (kind === 'hoverel') {
+      await page.waitForSelector(a, { visible: true });
+      const els = await page.$$(a);
+      const el = els[Number(b || 0)];
+      if (!el) throw new Error('找不到元素 ' + a);
+      const box = await el.boundingBox();
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 10 });
+    } else if (kind === 'click') {
+      await page.waitForSelector(`[data-shot="${a}"]`, { visible: true, timeout: 8000 });
+      await page.click(`[data-shot="${a}"]`);
+    } else if (kind === 'type') {
+      await page.waitForSelector(`[data-shot="${a}"]`, { visible: true, timeout: 8000 });
+      await page.click(`[data-shot="${a}"]`);
+      await page.keyboard.type(b, { delay: 20 });
+    } else if (kind === 'key') {
+      await page.keyboard.press(a);
+    } else {
+      throw new Error('未知动作 ' + action);
+    }
+    await new Promise(r => setTimeout(r, 350));
+  }
+}
+
+/** 每张截图：文件名、场景（?s=）、尺寸、拍之前的小动作、拍之前额外等的时间。 */
+const SHOTS = [
+  // ---------- 桌面：对话区 ----------
+  { file: '01-chat-main', s: 'chat', size: DESKTOP, wait: 600 },
+  { file: '02-chat-typing', s: 'typing', size: DESKTOP, wait: 900 },
+  { file: '03-chat-thinking', s: 'thinking', size: DESKTOP, wait: 600 },
+  { file: '04-chat-cover', s: 'cover', size: DESKTOP, act: ['hoverel:#msg-h9:0'], wait: 700 },
+  { file: '05-chat-hover', s: 'chat', size: DESKTOP, act: ['hoverel:#msg-h9:0', 'hoverel:[data-shot="quote-action"]:0'], wait: 700 },
+  { file: '06-bot-chat', s: 'bot', size: DESKTOP, act: ['hoverel:.cx-msg-ai.is-last:0'], wait: 500 },
+  { file: '07-welcome', s: 'welcome', size: DESKTOP, wait: 600 },
+  { file: '08-model-menu', s: 'bot', size: DESKTOP, act: ['click:model-trigger'], wait: 700 },
+  { file: '09-effort-menu', s: 'chat', size: DESKTOP, act: ['click:effort-trigger'], wait: 700 },
+  { file: '10-mention', s: 'mention', size: DESKTOP, act: ['click:sender'], wait: 700 },
+  { file: '11-reply', s: 'reply', size: DESKTOP, wait: 500 },
+  { file: '12-attachment', s: 'attach', size: DESKTOP, wait: 500 },
+  { file: '13-soup-drawer', s: 'drawer', size: DESKTOP, act: ['hoverel:.cx-soup .cx-stack:0'], wait: 700 },
+];
+
+fs.mkdirSync(outDir, { recursive: true });
+const browser = await puppeteer.launch({
+  executablePath: CHROME,
+  headless: true,
+  args: ['--hide-scrollbars', '--force-device-scale-factor=1', '--lang=zh-CN', '--disable-extensions', '--no-first-run', '--deny-permission-prompts'],
+});
+try {
+  for (const shot of SHOTS) {
+    if (VIEW && VIEW !== (shot.size.mobile ? 'mobile' : 'desktop')) continue;
+    if (ONLY.length && !ONLY.some(prefix => shot.file.startsWith(prefix))) continue;
+    const page = await browser.newPage();
+    const errors = [];
+    page.on('pageerror', e => errors.push('pageerror: ' + e.message));
+    page.on('console', m => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
+    await page.setViewport({ width: shot.size.width, height: shot.size.height, deviceScaleFactor: 1, isMobile: shot.size.mobile, hasTouch: shot.size.mobile });
+    await page.goto(`${BASE}/?s=${shot.s || ''}`, { waitUntil: 'networkidle0' });
+    await new Promise(r => setTimeout(r, 500));
+    await run(page, shot.act || []);
+    await new Promise(r => setTimeout(r, shot.wait ?? 400));
+    await page.screenshot({ path: path.join(outDir, shot.file + '.png') });
+    console.log(shot.file + (errors.length ? '  ⚠ ' + errors.slice(0, 3).join(' | ') : ''));
+    await page.close();
+  }
+} finally {
+  await browser.close();
+}
+console.log('输出目录：' + outDir);
