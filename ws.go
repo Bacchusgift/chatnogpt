@@ -286,6 +286,32 @@ func (h *hub) removeUser(convID, userID string) {
 	}
 }
 
+// deliverMessage 是消息进入会话的唯一入口：WebSocket 发送、REST 发送和机器人发言
+// 都走这里——先落库，再向会话广播 msg 事件，最后交给机器人回复器判断谁该接话
+// （机器人自己发的消息不会再触发任何机器人）。clientMsgID / replyTo 原样回显给
+// 发送方，用来把乐观渲染的那条气泡换成真实消息。
+func (s *server) deliverMessage(convID, senderID, nickname, content, clientMsgID, imageID, replyTo string) (*Message, error) {
+	m, err := s.store.AddMessageWithImage(convID, senderID, nickname, content, clientMsgID, imageID, replyTo)
+	if err != nil {
+		return nil, err
+	}
+	payload, _ := json.Marshal(map[string]any{
+		"type":          "msg",
+		"id":            m.ID,
+		"conv_id":       convID,
+		"sender_id":     senderID,
+		"nickname":      nickname,
+		"content":       m.Content,
+		"image_id":      m.ImageID,
+		"ts":            m.TS,
+		"client_msg_id": clientMsgID,
+		"reply_to":      replyTo,
+	})
+	s.hub.broadcast(convID, payload, nil)
+	s.bots.onMessage(convID, m)
+	return m, nil
+}
+
 // ---- client ----
 
 type wsClient struct {
@@ -339,23 +365,8 @@ func (cl *wsClient) handleMessage(raw []byte) {
 		if (content == "" && ev.ImageID == "") || len(content) > 6000 {
 			return
 		}
-		m, err := cl.srv.store.AddMessageWithImage(cl.convID, cl.userID, cl.nickname, content, ev.ClientMsgID, ev.ImageID, ev.ReplyTo)
-		if err != nil {
-			return
-		}
-		payload, _ := json.Marshal(map[string]any{
-			"type":          "msg",
-			"id":            m.ID,
-			"conv_id":       cl.convID,
-			"sender_id":     cl.userID,
-			"nickname":      cl.nickname,
-			"content":       m.Content,
-			"image_id":      m.ImageID,
-			"ts":            m.TS,
-			"client_msg_id": ev.ClientMsgID,
-			"reply_to":      ev.ReplyTo,
-		})
-		cl.srv.hub.broadcast(cl.convID, payload, nil)
+		// 落库 → 广播 → （可能的话）让机器人接话，和 REST 发送、机器人发言是同一条路
+		_, _ = cl.srv.deliverMessage(cl.convID, cl.userID, cl.nickname, content, ev.ClientMsgID, ev.ImageID, ev.ReplyTo)
 	case "typing":
 		payload, _ := json.Marshal(map[string]any{
 			"type":      "typing",

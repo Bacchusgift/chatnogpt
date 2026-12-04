@@ -191,13 +191,24 @@ func (s *server) handleJoinConv(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleModels lists the other users — they appear as "models" in the picker.
+// 机器人也在里面（带 is_bot 标记），前端单独分成一组；机器人功能关闭时不出现。
 func (s *server) handleModels(w http.ResponseWriter, r *http.Request) {
 	u := s.authUser(r)
 	if u == nil {
 		writeErr(w, http.StatusUnauthorized, ErrUnauthorized)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"models": s.store.ListModels(u.ID)})
+	models := s.store.ListModels(u.ID)
+	if !s.llm.Enabled() {
+		kept := models[:0]
+		for _, m := range models {
+			if !m.IsBot {
+				kept = append(kept, m)
+			}
+		}
+		models = kept
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"models": models})
 }
 
 func (s *server) handleModelSuggest(w http.ResponseWriter, r *http.Request) {
@@ -215,7 +226,17 @@ func (s *server) handleUsers(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnauthorized, ErrUnauthorized)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"users": s.store.SearchUsers(r.URL.Query().Get("q"), u.ID)})
+	users := s.store.SearchUsers(r.URL.Query().Get("q"), u.ID)
+	if !s.llm.Enabled() {
+		kept := users[:0]
+		for _, x := range users {
+			if !x.IsBot {
+				kept = append(kept, x)
+			}
+		}
+		users = kept
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"users": users})
 }
 
 // handleCoverLines returns the thinking-disguise cover pool (auth required).
@@ -252,6 +273,10 @@ func (s *server) handleConvWith(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
+	if s.botFeatureOff(req.PeerID) {
+		writeErr(w, http.StatusNotFound, ErrBotDisabled)
+		return
+	}
 	brief, err := s.store.ConvWith(u.ID, req.PeerID)
 	if err != nil {
 		writeErr(w, statusOf(err), err)
@@ -275,6 +300,10 @@ func (s *server) handleConvNew(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := readJSON(r, &req); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if s.botFeatureOff(req.PeerID) {
+		writeErr(w, http.StatusNotFound, ErrBotDisabled)
 		return
 	}
 	brief, err := s.store.NewConvWith(u.ID, req.PeerID)
@@ -304,10 +333,17 @@ func (s *server) handleRooms(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	brief, missing, err := s.store.CreateRoom(u.ID, req.Title, req.Invite)
+	// 机器人功能关闭时，名单里的机器人当作“未找到”，不会被拉进新群
+	invite, droppedBots := s.splitDisabledBots(req.Invite)
+	brief, missing, err := s.store.CreateRoom(u.ID, req.Title, invite)
 	if err != nil {
 		writeErr(w, statusOf(err), err)
 		return
+	}
+	missing = append(missing, droppedBots...)
+	// 被拉进群的机器人各说一句自我介绍
+	for _, b := range s.store.ConversationBots(brief.ID) {
+		s.bots.intro(brief.ID, b.ID)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"conversation": brief, "missing": missing})
 }
@@ -528,9 +564,17 @@ func (s *server) handleConvSub(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusBadRequest, err)
 			return
 		}
+		if s.botFeatureOffByName(req.Name) {
+			writeErr(w, http.StatusNotFound, ErrBotDisabled)
+			return
+		}
 		if err := s.store.AddRoomMember(convID, u.ID, req.Name); err != nil {
 			writeErr(w, statusOf(err), err)
 			return
+		}
+		// 加进来的如果是机器人，让它在群里说一句自我介绍
+		if bot, ok := s.store.BotByName(req.Name); ok {
+			s.bots.intro(convID, bot.ID)
 		}
 		detail, err := s.store.ConvDetail(convID, u.ID)
 		if err != nil {
@@ -572,6 +616,8 @@ func (s *server) handleConvSub(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, statusOf(err), err)
 			return
 		}
+		// 创建者第一次点开与自己的机器人的私聊：让机器人先开口打招呼
+		s.bots.maybeGreet(convID, u.ID, detail)
 		writeJSON(w, http.StatusOK, map[string]any{"conversation": detail})
 	case len(parts) == 1 && r.Method == http.MethodPatch:
 		var req struct {
@@ -604,24 +650,12 @@ func (s *server) handleConvSub(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusBadRequest, errors.New("消息内容为空或超过 6000 字"))
 			return
 		}
-		m, err := s.store.AddMessageWithImage(convID, u.ID, u.Nickname, content, req.ClientMsgID, req.ImageID, req.ReplyTo)
+		// 与 WS 通道同源：落库 → 广播 → 机器人接话
+		m, err := s.deliverMessage(convID, u.ID, u.Nickname, content, req.ClientMsgID, req.ImageID, req.ReplyTo)
 		if err != nil {
 			writeErr(w, statusOf(err), err)
 			return
 		}
-		payload, _ := json.Marshal(map[string]any{
-			"type":          "msg",
-			"id":            m.ID,
-			"conv_id":       convID,
-			"sender_id":     u.ID,
-			"nickname":      u.Nickname,
-			"content":       m.Content,
-			"image_id":      m.ImageID,
-			"ts":            m.TS,
-			"client_msg_id": req.ClientMsgID,
-			"reply_to":      req.ReplyTo,
-		})
-		s.hub.broadcast(convID, payload, nil)
 		writeJSON(w, http.StatusOK, map[string]any{"message": m})
 	case len(parts) == 2 && parts[1] == "project" && r.Method == http.MethodPut:
 		log.Println("DEBUG conv project case:", convID, u.ID)

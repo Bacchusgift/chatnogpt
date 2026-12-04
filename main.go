@@ -115,16 +115,29 @@ type server struct {
 	store Store
 	hub   *hub
 	cover *coverStore
+	llm   *llmSettings // 机器人用的模型配置；未配置时机器人功能整体关闭
+	bots  *botEngine
 }
 
 func newServer(st Store) *server {
-	return &server{store: st, hub: newHub(), cover: &coverStore{lines: builtinCoverLines}}
+	return newServerWithLLM(st, nil)
+}
+
+// newServerWithLLM 带上模型配置建服务端；llm 为 nil 表示没有配置 llm.json。
+func newServerWithLLM(st Store, llm *llmSettings) *server {
+	if llm == nil {
+		llm = &llmSettings{}
+	}
+	s := &server{store: st, hub: newHub(), cover: &coverStore{lines: builtinCoverLines}, llm: llm}
+	s.bots = newBotEngine(s)
+	return s
 }
 
 func main() {
 	addr := flag.String("addr", "127.0.0.1:8080", "HTTP listen address")
 	dataDir := flag.String("data", "data", "data directory (images live here)")
 	sitesCfg := flag.String("sites", "sites.json", "optional JSON file mapping hostnames to site dirs (see sites.example.json); empty to disable")
+	llmCfg := flag.String("llm", "llm.json", "bot model config (OpenAI-compatible chat/completions; see llm.example.json); missing file disables bots")
 	open := flag.Bool("open", true, "open the browser automatically on start")
 	dbDsn := flag.String("db-dsn", "", "MariaDB DSN; falls back to CHATNOGPT_DB_DSN env")
 	freshDB := flag.Bool("fresh-db", false, "empty all database tables on start (tests only)")
@@ -177,7 +190,7 @@ func main() {
 		}
 		log.Printf("no database configured - using local file storage (%s)", filepath.Join(*dataDir, "data.json"))
 	}
-	srv := newServer(store)
+	srv := newServerWithLLM(store, loadLLMSettings(*llmCfg))
 	go func() {
 		ticker := time.NewTicker(time.Hour)
 		defer ticker.Stop()
@@ -290,6 +303,8 @@ func (s *server) buildRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/models", s.handleModels)
 	mux.HandleFunc("/api/model-suggest", s.handleModelSuggest)
 	mux.HandleFunc("/api/users", s.handleUsers)
+	mux.HandleFunc("/api/bots", s.handleBots)
+	mux.HandleFunc("/api/bots/", s.handleBotSub)
 	mux.HandleFunc("/api/cover-lines", s.handleCoverLines)
 	mux.HandleFunc("/api/rooms", s.handleRooms)
 	mux.HandleFunc("/api/search", s.handleSearch)
