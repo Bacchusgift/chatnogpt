@@ -74,7 +74,7 @@ export function SoupDrawer({ isMobile }: { isMobile: boolean }) {
             real={<p className="cx-soup-answer">{g.answer}</p>}
             fake={<p className="cx-soup-cipher">{coverTextFor('ts-ans-rainy-hotel')}</p>}
           />
-          <div className="cx-soup-hint"><EyeOutlined /> 把鼠标移上去，用圆孔看原文</div>
+          <div className="cx-soup-hint"><EyeOutlined /> {isMobile ? '按住谜底，圆孔里短暂显示原文' : '把鼠标移上去，用圆孔看原文'}</div>
         </section>
 
         <section className="cx-soup-sec">

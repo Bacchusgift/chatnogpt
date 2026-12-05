@@ -41,7 +41,7 @@ export function App() {
           open={mobileSidebar}
           onClose={() => app.set({ mobileSidebar: false })}
           placement="left"
-          width={304}
+          size={304}
           mask={{ blur: true }}
           closable={false}
           rootClassName="cx-side-drawer"

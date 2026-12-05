@@ -145,6 +145,16 @@ export function applyScenario(id: string | null) {
       patch.notifBanner = false;
       patch.modal = { kind: 'newConv' };
       break;
+    case 'm-welcome':
+      patch.activeId = null;
+      patch.targetId = 'u_laobai';
+      patch.notifBanner = false;
+      break;
+    case 'm-members':
+      patch.notifBanner = false;
+      patch.activeId = 'soup';
+      patch.modal = { kind: 'members', convId: 'soup' };
+      break;
     case 'm-drawer':
       patch.notifBanner = false;
       patch.activeId = 'soup';

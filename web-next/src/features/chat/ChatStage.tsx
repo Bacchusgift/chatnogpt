@@ -42,7 +42,7 @@ function ChatHeader({ isMobile }: { isMobile: boolean }) {
 
   return (
     <header className="cx-head">
-      <div className="cx-head-inner">
+      <div className="cx-head-inner cx-column">
         {isMobile ? (
           <Button type="text" shape="circle" className="cx-head-btn" icon={<MenuOutlined />} aria-label="打开会话列表" data-shot="menu" onClick={() => app.set({ mobileSidebar: true })} />
         ) : null}
@@ -160,7 +160,11 @@ export function ChatStage({ isMobile }: { isMobile: boolean }) {
         {conv ? <ChatHeader isMobile={isMobile} /> : <div className="cx-head" />}
         {conv && messages?.length ? <MessageList key={conv.id} convId={conv.id} /> : <WelcomePage />}
         <div className="cx-composer-zone">
-          {notifBanner ? <NotificationBanner /> : null}
+          {notifBanner ? (
+            <div className="cx-notif-wrap">
+              <NotificationBanner />
+            </div>
+          ) : null}
           <Composer compact={isMobile} />
         </div>
       </div>

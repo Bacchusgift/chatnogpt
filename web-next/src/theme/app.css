@@ -349,12 +349,16 @@
   height: 56px;
   display: flex;
   align-items: center;
-  padding: 0 12px 0 16px;
+}
+/* 顶栏、消息、输入框共用的一条栏：内容宽 760，两侧各留 16 */
+.cx-column {
+  flex: 1;
+  width: 100%;
+  max-width: 792px;
+  margin: 0 auto;
+  padding: 0 16px;
 }
 .cx-head-inner {
-  flex: 1;
-  max-width: 760px;
-  margin: 0 auto;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -413,9 +417,10 @@
   mask-image: linear-gradient(to bottom, transparent 0, #000 18px, #000 calc(100% - 10px), transparent 100%);
 }
 .cx-list-wrap .ant-bubble-list-scroll-content {
-  max-width: 760px;
+  box-sizing: border-box;
+  max-width: 792px;
   margin: 0 auto;
-  padding: 8px 0 12px;
+  padding: 8px 16px 12px;
 }
 .cx-list-wrap .ant-bubble-start:not(.ant-bubble-divider) {
   padding-inline-end: 14%;
@@ -519,10 +524,21 @@
 .cx-msg-ai.is-last .cx-foot-actions {
   opacity: 1;
 }
+/* 触屏没有悬停：只有最后一条常驻操作条，其余的点一下消息才出现 */
 @media (hover: none) {
-  .cx-foot-actions {
+  .cx-msg.is-last-any .cx-foot-actions,
+  .cx-msg:focus .cx-foot-actions,
+  .cx-msg:focus-within .cx-foot-actions {
     opacity: 1;
   }
+}
+.cx-msg.ant-bubble:focus {
+  outline: none;
+}
+.cx-msg.ant-bubble:focus-visible > .ant-bubble-body {
+  outline: 2px solid var(--cngp-line-strong);
+  outline-offset: 4px;
+  border-radius: 8px;
 }
 .cx-actions.ant-actions-list {
   gap: 0;
@@ -813,16 +829,19 @@
 /* ================= 输入框 ================= */
 .cx-composer-zone {
   flex: none;
-  padding: 8px 16px 0;
+  padding-top: 8px;
   display: flex;
   flex-direction: column;
   gap: 8px;
   background: linear-gradient(transparent, var(--cngp-n1) 36%);
 }
-.cx-composer {
+.cx-composer,
+.cx-notif-wrap {
+  box-sizing: border-box;
   width: 100%;
-  max-width: 760px;
+  max-width: 792px;
   margin: 0 auto;
+  padding: 0 16px;
 }
 .cx-composer .ant-suggestion {
   display: block;
@@ -1009,9 +1028,6 @@
 
 /* 通知引导条 */
 .cx-notif.ant-alert {
-  width: 100%;
-  max-width: 760px;
-  margin: 0 auto;
   border-radius: 12px;
   border: 1px solid var(--cngp-line-strong);
   background: var(--cngp-n2);
@@ -1234,11 +1250,16 @@
 
 /* ================= 手机 ================= */
 @media (max-width: 767px) {
-  .cx-head {
-    padding: 0 8px 0 6px;
-  }
   .cx-head-inner {
     gap: 4px;
+  }
+  .cx-column,
+  .cx-composer,
+  .cx-notif-wrap {
+    padding: 0 12px;
+  }
+  .cx-list-wrap .ant-bubble-list-scroll-content {
+    padding: 8px 12px 12px;
   }
   .cx-head-name {
     font-size: 15px;
@@ -1255,9 +1276,6 @@
   }
   .cx-work.has-drawer {
     padding-right: 0;
-  }
-  .cx-composer-zone {
-    padding: 8px 10px 0;
   }
   .cx-sender .ant-sender-content {
     padding: 4px 12px 0;

@@ -40,10 +40,12 @@ async function run(page, actions = []) {
   for (const action of actions) {
     const kind = action.slice(0, action.indexOf(':'));
     const rest = action.slice(kind.length + 1);
+    // 动作格式是「动作:目标:附加参数」。目标可能是带伪类（冒号）的 CSS 选择器，
+    // 所以按「最后一个冒号」切开；clickcss 没有附加参数，整段都是选择器。
     const cut = rest.lastIndexOf(':');
-    // 选择器里可能带冒号（伪类），所以输入类的动作按「最后一个冒号」切开
-    const a = kind === 'typecss' && cut > 0 ? rest.slice(0, cut) : kind === 'clickcss' || kind === 'typecss' ? rest : rest.slice(0, cut);
-    const b = kind === 'typecss' && cut > 0 ? rest.slice(cut + 1) : rest.slice(cut + 1);
+    const split = kind === 'hoverel' || kind === 'type' || kind === 'hover' ? cut : -1;
+    const a = split > 0 ? rest.slice(0, split) : rest;
+    const b = split > 0 ? rest.slice(split + 1) : '';
     if (kind === 'hover') {
       const el = await page.$(`[data-shot="${a}"]`);
       if (!el) throw new Error('找不到元素 ' + a);
@@ -112,6 +114,16 @@ const SHOTS = [
   { file: '27-plugin-drawer', s: 'drawer', size: DESKTOP, act: ['hoverel:.cx-soup .cx-stack:0'], wait: 700 },
   { file: '28-plugins', s: 'plugins', size: DESKTOP, wait: 600 },
   { file: '29-settings', s: 'settings', size: DESKTOP, wait: 700 },
+  // ---------- 手机 ----------
+  { file: '30-m-chat', s: 'm-chat', size: MOBILE, wait: 600 },
+  { file: '31-m-typing', s: 'm-typing', size: MOBILE, wait: 900 },
+  { file: '32-m-sidebar', s: 'm-sidebar', size: MOBILE, wait: 800 },
+  { file: '33-m-mention', s: 'm-mention', size: MOBILE, act: ['click:sender'], wait: 700 },
+  { file: '34-m-model-menu', s: 'bot', size: MOBILE, act: ['click:model-trigger'], wait: 700 },
+  { file: '35-m-new-conv', s: 'm-new-conv', size: MOBILE, wait: 700 },
+  { file: '36-m-plugin-drawer', s: 'm-drawer', size: MOBILE, wait: 800 },
+  { file: '37-m-members', s: 'm-members', size: MOBILE, wait: 700 },
+  { file: '38-m-welcome', s: 'm-welcome', size: MOBILE, wait: 600 },
 ];
 
 fs.mkdirSync(outDir, { recursive: true });

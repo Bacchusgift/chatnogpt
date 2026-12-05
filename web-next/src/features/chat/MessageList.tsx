@@ -125,6 +125,7 @@ export function MessageList({ convId }: { convId: string }) {
 
   const covered = effort === 'max';
   const lastAiId = [...messages].reverse().find(m => m.senderId !== ME.id)?.id;
+  const lastId = messages[messages.length - 1]?.id;
 
   const roles = useMemo<RoleConfig>(() => {
     const typed = (id: string) => onTyped(convId, id);
@@ -135,8 +136,9 @@ export function MessageList({ convId }: { convId: string }) {
         return {
           placement: 'start',
           variant: 'borderless',
+          tabIndex: 0,
           classNames: {
-            root: cls('cx-msg', 'cx-msg-ai', m.id === lastAiId && !liveThinking && 'is-last', m.id === flashMsgId && 'is-flash'),
+            root: cls('cx-msg', 'cx-msg-ai', m.id === lastAiId && !liveThinking && 'is-last', m.id === lastId && 'is-last-any'),
             header: 'cx-msg-header',
             body: 'cx-msg-body',
             content: 'cx-msg-content',
@@ -170,8 +172,9 @@ export function MessageList({ convId }: { convId: string }) {
           variant: 'filled',
           shape: 'default',
           editable: false,
+          tabIndex: 0,
           classNames: {
-            root: cls('cx-msg', 'cx-msg-own', recalled && 'is-recalled', m.id === flashMsgId && 'is-flash'),
+            root: cls('cx-msg', 'cx-msg-own', recalled && 'is-recalled', m.id === lastId && 'is-last-any'),
             header: 'cx-msg-header',
             body: 'cx-msg-own-body',
             footer: 'cx-msg-footer',
@@ -226,7 +229,7 @@ export function MessageList({ convId }: { convId: string }) {
         dividerProps: { plain: true, size: 'small', className: 'cx-divider' },
       }),
     };
-  }, [convId, covered, editingId, flashMsgId, follow, lastAiId, liveThinking, messages, verdictMode]);
+  }, [convId, covered, editingId, follow, lastAiId, lastId, liveThinking, messages, verdictMode]);
 
   return (
     <div className="cx-list-wrap cngp-scroll-target">
