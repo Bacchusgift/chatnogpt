@@ -13,6 +13,7 @@ import { App } from './App';
 import { app } from './store/app';
 import { ACCENTS, applyCssVars, buildTheme } from './theme/tokens';
 import { applyScenario } from './mock/scenarios';
+import './size-probe';
 
 dayjs.locale('zh-cn');
 
