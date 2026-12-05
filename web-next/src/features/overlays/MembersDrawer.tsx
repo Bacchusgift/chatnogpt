@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { App as AntApp, AutoComplete, Avatar, Button, Drawer, Popconfirm, Tag, Typography } from 'antd';
-import { ACCOUNTS, ME, who, type Conv } from '../../mock/data';
+import { ACCOUNTS, botModelName, ME, who, type Conv } from '../../mock/data';
 import { PersonAvatar } from '../ui/PersonAvatar';
 import { BotTag } from '../ui/BotTag';
 import { addMember, app, removeMember } from '../../store/app';
@@ -43,7 +43,7 @@ function MemberRow({ conv, memberId, onRemove }: { conv: Conv; memberId: string;
           ) : null}
         </span>
         <span className="cx-member-sub cngp-ellipsis">
-          {info?.isBot ? (bot?.bio || (bot?.replyAll ? '群聊里每条都回' : '被 @ 或引用时才回')) : info?.username}
+          {info?.isBot ? (bot ? bot.bio || botModelName(bot) : '机器人') : info?.username}
         </span>
       </span>
       {iAmOwner && !isMe ? (

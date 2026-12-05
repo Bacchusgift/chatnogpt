@@ -318,7 +318,7 @@ function scheduleReply(convId: string, text: string) {
   if (!conv) return;
   const others = (conv.kind === 'room' ? conv.memberIds ?? [] : [conv.peerId ?? '']).filter(id => id !== s.me.id);
 
-  // 被 @ 到的人优先；群里的机器人只有被 @ 才冒泡
+  // 被 @ 到的人优先
   const mentioned = others.find(id => {
     const w = who(id);
     return !!w && text.includes('@' + w.nickname);
@@ -336,7 +336,8 @@ function scheduleReply(convId: string, text: string) {
   if (w?.isBot) {
     const bot = s.bots.find(b => b.id === replier);
     if (bot?.deleted) return;
-    if (conv.kind === 'room' && !bot?.replyAll && !mentioned) return;
+    // 群里没被点到的机器人，接不接由它自己决定。那是后端的判断，设计稿里不模拟：没被点到就不出声
+    if (conv.kind === 'room' && !mentioned) return;
   }
 
   const pool = w?.isBot

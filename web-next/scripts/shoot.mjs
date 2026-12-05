@@ -141,6 +141,8 @@ const SHOTS = [
   { file: '45-mobile-bot-panel', s: 'm-bot-panel', size: MOBILE, wait: 800 },
   // 第一次打开别人的团队机器人：对话还是空的，先是一张名片
   { file: '46-bot-welcome', s: 'bot-welcome', size: DESKTOP, wait: 700 },
+  // 「模型」下拉展开：只有站点登记的模型名字，没有填地址和密钥的地方
+  { file: '47-bot-model', s: 'bot-new', size: DESKTOP, act: ['click:bot-model'], wait: 700 },
 ];
 
 fs.mkdirSync(outDir, { recursive: true });

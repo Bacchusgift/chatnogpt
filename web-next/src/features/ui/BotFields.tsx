@@ -3,31 +3,33 @@
  * 所以两处的文案、可见范围的两档、隐私说明永远一致。
  */
 
-import { Input, Segmented } from 'antd';
-import { BOT_VISIBILITY, type Bot } from '../../mock/data';
+import { Input, Segmented, Select } from 'antd';
+import { BOT_MODELS, BOT_VISIBILITY, DEFAULT_BOT_MODEL, type Bot } from '../../mock/data';
 
 // 十个刚好在对话右侧的窄面板里排成一行
 export const BOT_EMOJIS = ['🤖', '🦊', '🐱', '🐼', '🦉', '🐸', '🐳', '🦋', '🌵', '🧙'];
 
-/** 表单里编辑的内容。isPublic 为真就是「团队」。 */
+/** 表单里编辑的内容。isPublic 为真就是「团队」；model 是站点登记表里的一个 id。 */
 export interface BotFormValue {
   emoji: string;
   name: string;
   bio: string;
   persona: string;
+  model: string;
   isPublic: boolean;
-  replyAll: boolean;
 }
 
-export const emptyBotForm = (): BotFormValue => ({ emoji: '', name: '', bio: '', persona: '', isPublic: false, replyAll: false });
+export const emptyBotForm = (): BotFormValue => ({
+  emoji: '', name: '', bio: '', persona: '', model: DEFAULT_BOT_MODEL, isPublic: false,
+});
 
 export const botFormOf = (bot?: Partial<Bot>): BotFormValue => ({
   emoji: bot?.emoji ?? '',
   name: bot?.name ?? '',
   bio: bot?.bio ?? '',
   persona: bot?.persona ?? '',
+  model: bot?.model || DEFAULT_BOT_MODEL,
   isPublic: !!bot?.isPublic,
-  replyAll: !!bot?.replyAll,
 });
 
 /** 保存前整理一遍：去首尾空白，没选图标就用默认的。 */
@@ -37,13 +39,19 @@ export function normalizeBotForm(value: BotFormValue): Omit<Bot, 'id' | 'ownerId
     name: value.name.trim(),
     bio: value.bio.trim(),
     persona: value.persona.trim(),
+    model: value.model || DEFAULT_BOT_MODEL,
     isPublic: value.isPublic,
-    replyAll: value.replyAll,
   };
 }
 
 /** 隐私说明。创建者和非创建者看到的是同一句。 */
 export const BOT_PRIVACY_NOTE = '你和它的对话只属于你自己；创建者看不到别人和它的私聊。';
+
+/**
+ * 它在群里的样子。这不是一个开关：机器人是参与者，没有专属的聊天规则，
+ * 没被点到的时候接不接，由它自己决定。
+ */
+export const BOT_GROUP_NOTE = '被 @ 或被引用时它会回应；没被点到的时候，它自己决定接不接。';
 
 interface Props {
   value: BotFormValue;
@@ -110,6 +118,20 @@ export function BotFormFields({ value, onChange, nameError, autoFocusName }: Pro
         />
       </div>
 
+      {/* 只列站点登记的模型的名字。地址和密钥都在服务端，这里没有也不该有填它们的地方 */}
+      <div className="cx-field">
+        <span className="cx-field-label">模型</span>
+        <Select<string>
+          className="cx-bot-model"
+          value={value.model}
+          onChange={v => set('model', v)}
+          options={BOT_MODELS.map(m => ({ value: m.id, label: m.name }))}
+          popupMatchSelectWidth={false}
+          data-shot="bot-model"
+        />
+        <div className="cx-field-desc">从站点登记好的模型里选一个，默认是本地模型；地址和密钥由站点保管。</div>
+      </div>
+
       <div className="cx-field">
         <span className="cx-field-label">可见范围</span>
         <Segmented<string>
@@ -124,20 +146,7 @@ export function BotFormFields({ value, onChange, nameError, autoFocusName }: Pro
         <div className="cx-field-desc">{value.isPublic ? BOT_VISIBILITY.team.desc : BOT_VISIBILITY.private.desc}</div>
       </div>
 
-      <div className="cx-field">
-        <span className="cx-field-label">群聊里的回应方式</span>
-        <Segmented<string>
-          block
-          value={value.replyAll ? 'all' : 'mention'}
-          onChange={v => set('replyAll', v === 'all')}
-          options={[
-            { label: '被 @ 或引用时才回', value: 'mention' },
-            { label: '每条都回', value: 'all' },
-          ]}
-        />
-        <div className="cx-field-desc">私聊里它每条都回；机器人之间不会互相回应。</div>
-      </div>
-
+      <div className="cx-form-note"><b>在群里</b>{BOT_GROUP_NOTE}</div>
       <div className="cx-privacy-note" data-shot="privacy-note">{BOT_PRIVACY_NOTE}</div>
     </div>
   );

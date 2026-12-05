@@ -1,10 +1,13 @@
 import { Avatar, Badge, Button, Grid, Tooltip } from 'antd';
 import { ArrowLeftOutlined, PlusOutlined, RightOutlined, SettingOutlined } from '@ant-design/icons';
-import { ME, who } from '../../mock/data';
+import { botModelName, ME, who } from '../../mock/data';
 import { app, openView, startChatWith } from '../../store/app';
 import { BotTag } from '../ui/BotTag';
 
-/** 伙伴名册里的一行：大头像、名字、可见范围标签、一句话介绍；不是自己创建的，再带一句谁创建的。 */
+/**
+ * 伙伴名册里的一行：大头像、名字、可见范围标签、用的哪个模型、一句话介绍；
+ * 不是自己创建的，再带一句谁创建的。
+ */
 function RosterRow({ botId }: { botId: string }) {
   const bot = app.use(s => s.bots.find(b => b.id === botId));
   const chat = app.use(s => s.convs.find(c => c.kind === 'dm' && !c.archived && c.peerId === botId));
@@ -21,6 +24,10 @@ function RosterRow({ botId }: { botId: string }) {
           <span className="cx-roster-name">
             {bot.name}
             <BotTag bot={bot} />
+            {/* 它背后用的模型：只有名字，地址和密钥都在服务端 */}
+            <Tooltip title="它背后用的模型">
+              <span className="cx-model-chip" data-shot={'model-' + bot.id}>{botModelName(bot)}</span>
+            </Tooltip>
             {chat?.unread ? <Badge dot color="var(--cngp-accent)" /> : null}
           </span>
           <span className="cx-roster-bio cngp-ellipsis">{bot.bio || '还没有介绍。'}</span>

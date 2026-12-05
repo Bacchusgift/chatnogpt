@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Button, Empty, Input, Modal } from 'antd';
 import { ArrowRightOutlined, PlusOutlined, SearchOutlined } from '@ant-design/icons';
-import { ACCOUNTS, ME, type Bot } from '../../mock/data';
+import { ACCOUNTS, botModelName, ME, type Bot } from '../../mock/data';
 import { app, startChatWith } from '../../store/app';
 import { ModalTitle, useModal } from '../ui/ModalTitle';
 import { PersonAvatar } from '../ui/PersonAvatar';
@@ -38,7 +38,7 @@ export function NewConvModal() {
       usableBots(bots).map(b => ({
         id: b.id,
         name: b.name,
-        sub: b.bio || (b.replyAll ? '群聊里每条都回' : '被 @ 或引用时才回'),
+        sub: b.bio || botModelName(b),
         isBot: true,
         keywords: '',
       })),

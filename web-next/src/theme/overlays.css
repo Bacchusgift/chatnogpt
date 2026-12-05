@@ -259,6 +259,21 @@
   line-height: 1.7;
   color: var(--cngp-t2);
 }
+/* 表单末尾的一句说明（不是一个控件）：它在群里的样子 */
+.cx-form-note {
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--cngp-t3);
+}
+.cx-form-note b {
+  margin-right: 6px;
+  font-weight: 600;
+  color: var(--cngp-t2);
+}
+/* 「模型」下拉：占满一行，选项只有名字 */
+.cx-bot-model.ant-select {
+  width: 100%;
+}
 
 /* ================= 机器人对话右侧的资料与设置面板 ================= */
 .cx-bot-panel .cx-drawer-body.ant-drawer-body {
@@ -672,14 +687,32 @@
 }
 .cx-roster-name {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 2px;
+  row-gap: 3px;
   font-size: 15px;
   font-weight: 600;
   color: var(--cngp-t1);
 }
 .cx-roster-name .ant-badge {
   margin-left: 2px;
+}
+/* 它背后用的模型：一个描边小胶囊，和实心的可见范围标签区分开 */
+.cx-model-chip {
+  flex: none;
+  max-width: 200px;
+  margin-left: 2px;
+  padding: 0 7px;
+  border: 1px solid var(--cngp-line-strong);
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 16px;
+  color: var(--cngp-t3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .cx-roster-bio {
   font-size: 13px;
@@ -778,6 +811,10 @@
   .cx-roster-main {
     gap: 12px;
     padding: 10px 6px 10px 8px;
+  }
+  /* 触屏上没有悬停，齿轮永远出不来；进了对话点顶栏头像就能打开设置，所以这里不占位 */
+  .cx-roster-gear.ant-btn {
+    display: none;
   }
   .cx-bot-panel .cx-drawer-body.ant-drawer-body {
     padding: 4px 16px 20px;

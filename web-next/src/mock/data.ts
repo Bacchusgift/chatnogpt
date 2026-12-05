@@ -37,7 +37,11 @@ export interface Bot {
    * true = 团队（本站的其他成员都能看到它、和它私聊、把它拉进群聊）。
    */
   isPublic: boolean;
-  replyAll: boolean;
+  /**
+   * 它背后用的是哪个模型：站点后台登记表里的一个 id。
+   * 地址和密钥都留在服务端，界面只拿得到名字。
+   */
+  model: string;
   ownerId: string;
   deleted?: boolean;
 }
@@ -47,6 +51,22 @@ export const BOT_VISIBILITY = {
   private: { label: '私人', desc: '只有你看得到、用得到。' },
   team: { label: '团队', desc: '这个站点的其他成员都能看到它、和它私聊、把它拉进群聊。' },
 } as const;
+
+/**
+ * 站点后台登记的、机器人能用的模型。正式实现里这份清单来自服务端，而且只有名字——
+ * 地址和密钥不会下发到浏览器。第一个是默认的本地模型。
+ */
+export const BOT_MODELS = [
+  { id: 'local', name: '本地模型' },
+  { id: 'glm', name: 'GLM-5.3' },
+  { id: 'deepseek', name: 'DeepSeek-V4' },
+] as const;
+export const DEFAULT_BOT_MODEL = BOT_MODELS[0].id;
+
+/** 机器人用的模型叫什么。填的是登记表里已经没有的，就当它用默认的那个。 */
+export function botModelName(bot: Pick<Bot, 'model'>): string {
+  return BOT_MODELS.find(m => m.id === bot.model)?.name ?? BOT_MODELS[0].name;
+}
 
 export interface ImageRef {
   src: string;
@@ -140,29 +160,29 @@ export const BOTS: Bot[] = [
     id: 'b_tang', name: '汤婆婆', emoji: '🦊',
     bio: '海龟汤主持人：出题、守谜底，只回答是 / 不是',
     persona: '你是汤婆婆，一个爱开玩笑但守口如瓶的海龟汤主持人。说话简短，从不主动泄露谜底。',
-    isPublic: true, replyAll: false, ownerId: 'u_me',
+    isPublic: true, model: 'local', ownerId: 'u_me',
   },
   {
     id: 'b_watcher', name: '守夜人', emoji: '🦉',
     bio: '深夜陪聊，语速很慢，记得你说过的事',
     persona: '你是守夜人，只在深夜出现。回答很慢、很短，像一个睡不着的朋友。',
-    isPublic: true, replyAll: true, ownerId: 'u_laobai',
+    isPublic: true, model: 'glm', ownerId: 'u_laobai',
   },
   {
     id: 'b_gua', name: '呱呱', emoji: '🐸',
     bio: '群里的捧场王，被 @ 就冒泡',
     persona: '你是呱呱，群里最爱凑热闹的那一个。每句话最多带一个「呱」。',
-    isPublic: true, replyAll: false, ownerId: 'u_qixi',
+    isPublic: true, model: 'local', ownerId: 'u_qixi',
   },
   {
     id: 'b_merlin', name: '梅林', emoji: '🧙',
     bio: '跑团助手，会掷骰子，也会救场',
     persona: '你是梅林，一个见多识广的跑团助手。擅长即兴编故事，会替卡住的玩家解围。',
-    isPublic: false, replyAll: false, ownerId: 'u_me',
+    isPublic: false, model: 'deepseek', ownerId: 'u_me',
   },
   {
     id: 'b_star', name: '小星', emoji: '🌟',
-    bio: '', persona: '', isPublic: false, replyAll: false, ownerId: 'u_me', deleted: true,
+    bio: '', persona: '', isPublic: false, model: 'local', ownerId: 'u_me', deleted: true,
   },
 ];
 

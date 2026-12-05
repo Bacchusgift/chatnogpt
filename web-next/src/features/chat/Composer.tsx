@@ -11,7 +11,7 @@ import {
   RobotOutlined, RollbackOutlined, SafetyCertificateOutlined, SoundOutlined, TeamOutlined, ThunderboltOutlined,
 } from '@ant-design/icons';
 import { Attachments, Sender, Suggestion } from '@ant-design/x';
-import { ACCOUNTS, ME, who } from '../../mock/data';
+import { ACCOUNTS, botModelName, ME, who } from '../../mock/data';
 import {
   app, createProject, moveConversation, selectTarget, sendMessage, setAttachment, setEffort, type Attachment,
 } from '../../store/app';
@@ -168,7 +168,7 @@ export function Composer({ compact }: { compact: boolean }) {
             <MenuRow
               avatar={<PersonAvatar id={b.id} />}
               name={<>{b.name}<BotTag bot={b} /></>}
-              desc={b.bio || (b.replyAll ? '群聊里每条都回' : '被 @ 或引用时才回')}
+              desc={b.bio || botModelName(b)}
             />
           ),
         })),
