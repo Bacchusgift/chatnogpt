@@ -6,7 +6,7 @@
 import { createStore } from '../lib/store';
 import type { AccentId } from '../theme/tokens';
 import {
-  ACCOUNTS, BOTS, CONVS, ME, MESSAGES, MOCK_NOW, PLUGINS, PROJECTS, who,
+  BOTS, CONVS, ME, MESSAGES, MOCK_NOW, PLUGINS, PROJECTS, who,
   type Bot, type Conv, type ImageRef, type Msg, type PluginMeta, type Project,
 } from '../mock/data';
 import { playIncoming, resetPlayback } from './playback';
@@ -169,8 +169,7 @@ export function openConversation(id: string) {
     replyTo: null,
     attachment: null,
     flashMsgId: null,
-    // 插件面板：当前会话有面板就自动展开，除非用户在这个会话里手动收起过
-    drawerOpen: hasPanel(conv) && s.drawerClosedFor !== id,
+    drawerOpen: panelOpenFor(s, id),
     // 私聊：输入框里的模型就是对方
     targetId: conv?.kind === 'dm' ? conv.peerId ?? null : s.targetId,
     convs: conv?.unread
@@ -184,6 +183,11 @@ export function hasPanel(conv?: Conv | null) {
   return !!conv && conv.mode === 'turtle-soup';
 }
 
+/** 插件面板该不该展开：会话有面板就自动展开，除非用户在这个会话里手动收起过。 */
+function panelOpenFor(s: AppState, convId: string) {
+  return hasPanel(s.convs.find(c => c.id === convId)) && s.drawerClosedFor !== convId;
+}
+
 export function toggleDrawer(open?: boolean) {
   const s = app.get();
   const next = open ?? !s.drawerOpen;
@@ -192,12 +196,6 @@ export function toggleDrawer(open?: boolean) {
 
 export function openView(view: View) {
   app.set({ view, mobileSidebar: false, modal: null });
-}
-
-/** 回到「还没有会话」的欢迎页。 */
-export function goHome() {
-  resetPlayback();
-  app.set({ view: 'chat', activeId: null, mobileSidebar: false, replyTo: null, attachment: null, targetId: null, drawerOpen: false });
 }
 
 /** 输入框里换模型。在私聊里换 = 换到（或新建）和它的那段对话；欢迎页上只是改掉输入框的目标。 */
@@ -379,6 +377,30 @@ export function flashMessage(convId: string, msgId: string) {
   window.setTimeout(() => app.set({ flashMsgId: null }), 2200);
 }
 
+// ---------- 编辑与撤回 ----------
+
+export function editMessage(convId: string, msgId: string, text: string) {
+  app.set(s => ({ messages: patchMsg(s.messages, convId, msgId, m => ({ ...m, text })) }));
+}
+
+/** 撤回：气泡里只剩一句「消息已撤回」，原文放回输入框。 */
+export function recallMessage(convId: string, msgId: string) {
+  const s = app.get();
+  const m = findMsg(s, convId, msgId);
+  if (!m || m.recalled) return;
+  app.set({
+    messages: patchMsg(s.messages, convId, msgId, x => ({ ...x, text: '消息已撤回', image: undefined, replyTo: undefined, reactions: {}, recalled: true })),
+    prefill: s.prefill.trim() ? m.text + '\n' + s.prefill : m.text,
+  });
+}
+
+/** 引用着某条消息直接发出去（海龟汤的裁决按钮就是这么用的）。 */
+export function sendQuoteReply(convId: string, msgId: string, text: string) {
+  const s = app.get();
+  const msg: Msg = { id: newId(), senderId: s.me.id, nickname: s.me.nickname, text, ts: tick(), replyTo: msgId };
+  app.set({ messages: appendMsg(s.messages, convId, msg) });
+}
+
 // ---------- 会话管理 ----------
 
 export function togglePin(id: string) {
@@ -391,9 +413,9 @@ function settleAfterRemoval(goneId: string) {
   if (s.activeId !== goneId) return;
   const next = s.convs.find(c => !c.archived && c.id !== goneId);
   if (next) {
-    app.set({ view: 'chat', activeId: next.id, replyTo: null, attachment: null });
+    app.set({ view: 'chat', activeId: next.id, replyTo: null, attachment: null, drawerOpen: panelOpenFor(s, next.id) });
   } else {
-    app.set({ view: 'chat', activeId: null, replyTo: null, attachment: null });
+    app.set({ view: 'chat', activeId: null, replyTo: null, attachment: null, drawerOpen: false });
   }
 }
 
@@ -527,42 +549,6 @@ export function setEffort(effort: Effort) {
   app.set({ effort });
 }
 
-export function setAccent(accent: AccentId) {
-  app.set({ accent });
-}
-
 export function setPrefill(prefill: string) {
   app.set({ prefill });
-}
-
-/** 账号一览（给选人控件用）：真人在前、机器人（自己创建的 + 公开的）在后。 */
-export function pickableAccounts(bots: Bot[]) {
-  return [
-    ...ACCOUNTS.filter(a => a.id !== ME.id).map(a => ({ id: a.id, name: a.nickname, sub: a.desc, color: a.color, isBot: false })),
-    ...bots.filter(b => !b.deleted && (b.isPublic || b.ownerId === ME.id)).map(b => ({ id: b.id, name: b.name, sub: b.bio, emoji: b.emoji, isBot: true })),
-  ];
-}
-
-// ---------- 编辑与撤回 ----------
-
-export function editMessage(convId: string, msgId: string, text: string) {
-  app.set(s => ({ messages: patchMsg(s.messages, convId, msgId, m => ({ ...m, text })) }));
-}
-
-/** 撤回：气泡里只剩一句「消息已撤回」，原文放回输入框。 */
-export function recallMessage(convId: string, msgId: string) {
-  const s = app.get();
-  const m = findMsg(s, convId, msgId);
-  if (!m || m.recalled) return;
-  app.set({
-    messages: patchMsg(s.messages, convId, msgId, x => ({ ...x, text: '消息已撤回', image: undefined, replyTo: undefined, reactions: {}, recalled: true })),
-    prefill: s.prefill.trim() ? m.text + '\n' + s.prefill : m.text,
-  });
-}
-
-/** 引用着某条消息直接发出去（海龟汤的裁决按钮就是这么用的）。 */
-export function sendQuoteReply(convId: string, msgId: string, text: string) {
-  const s = app.get();
-  const msg: Msg = { id: newId(), senderId: s.me.id, nickname: s.me.nickname, text, ts: tick(), replyTo: msgId };
-  app.set({ messages: appendMsg(s.messages, convId, msg) });
 }

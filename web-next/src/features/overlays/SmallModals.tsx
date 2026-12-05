@@ -91,7 +91,6 @@ export function ConfirmHost() {
       afterClose: () => app.set({ modal: null }),
     });
     return () => instance.destroy();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [kind, convId]);
 
   return null;

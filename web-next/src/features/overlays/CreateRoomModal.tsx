@@ -52,7 +52,6 @@ export function CreateRoomModal() {
     setTitle(draft?.title ?? '');
     setInvite((draft?.invite ?? []).map(value => ({ value, label: nameOf(value) })));
     setMode(draft?.mode ?? '');
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, draft]);
 
   const close = () => app.set({ modal: null });

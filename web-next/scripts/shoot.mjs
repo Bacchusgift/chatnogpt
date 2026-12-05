@@ -114,16 +114,20 @@ const SHOTS = [
   { file: '27-plugin-drawer', s: 'drawer', size: DESKTOP, act: ['hoverel:.cx-soup .cx-stack:0'], wait: 700 },
   { file: '28-plugins', s: 'plugins', size: DESKTOP, wait: 600 },
   { file: '29-settings', s: 'settings', size: DESKTOP, wait: 700 },
-  // ---------- 手机 ----------
-  { file: '30-m-chat', s: 'm-chat', size: MOBILE, wait: 600 },
-  { file: '31-m-typing', s: 'm-typing', size: MOBILE, wait: 900 },
-  { file: '32-m-sidebar', s: 'm-sidebar', size: MOBILE, wait: 800 },
-  { file: '33-m-mention', s: 'm-mention', size: MOBILE, act: ['click:sender'], wait: 700 },
-  { file: '34-m-model-menu', s: 'bot', size: MOBILE, act: ['click:model-trigger'], wait: 700 },
-  { file: '35-m-new-conv', s: 'm-new-conv', size: MOBILE, wait: 700 },
-  { file: '36-m-plugin-drawer', s: 'm-drawer', size: MOBILE, wait: 800 },
-  { file: '37-m-members', s: 'm-members', size: MOBILE, wait: 700 },
-  { file: '38-m-welcome', s: 'm-welcome', size: MOBILE, wait: 600 },
+  // ---------- 桌面：强调色候选（给项目所有者比较用） ----------
+  { file: '30-accent-jade', s: 'accent-jade', size: DESKTOP, wait: 600 },
+  { file: '31-accent-moon', s: 'accent-moon', size: DESKTOP, wait: 600 },
+  { file: '32-account-menu', s: 'chat', size: DESKTOP, act: ['click:account'], wait: 600 },
+  // ---------- 手机（390×844） ----------
+  { file: '33-mobile-chat', s: 'm-chat', size: MOBILE, wait: 600 },
+  { file: '34-mobile-typing', s: 'm-typing', size: MOBILE, wait: 900 },
+  { file: '35-mobile-sidebar', s: 'm-sidebar', size: MOBILE, wait: 800 },
+  { file: '36-mobile-mention', s: 'm-mention', size: MOBILE, act: ['click:sender'], wait: 700 },
+  { file: '37-mobile-model-menu', s: 'bot', size: MOBILE, act: ['click:model-trigger'], wait: 700 },
+  { file: '38-mobile-new-conversation', s: 'm-new-conv', size: MOBILE, wait: 700 },
+  { file: '39-mobile-plugin-drawer', s: 'm-drawer', size: MOBILE, wait: 800 },
+  { file: '40-mobile-members', s: 'm-members', size: MOBILE, wait: 700 },
+  { file: '41-mobile-welcome', s: 'm-welcome', size: MOBILE, wait: 600 },
 ];
 
 fs.mkdirSync(outDir, { recursive: true });

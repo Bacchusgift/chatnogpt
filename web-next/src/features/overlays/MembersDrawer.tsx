@@ -73,7 +73,6 @@ export function MembersDrawer() {
       ...usableBots(bots).filter(b => !memberIds.includes(b.id)).map(b => ({ id: b.id, name: b.name, sub: b.bio })),
     ],
     // memberIds 来自 conv，conv 变了它才会变
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [bots, conv],
   );
   const needle = query.trim().toLowerCase();

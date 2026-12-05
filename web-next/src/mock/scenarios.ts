@@ -124,6 +124,12 @@ export function applyScenario(id: string | null) {
       patch.effort = 'max';
       patch.modal = { kind: 'settings' };
       break;
+    case 'accent-jade':
+      patch.accent = 'jade';
+      break;
+    case 'accent-moon':
+      patch.accent = 'moon';
+      break;
     case 'notif':
       patch.activeId = 'laobai';
       patch.targetId = 'u_laobai';
