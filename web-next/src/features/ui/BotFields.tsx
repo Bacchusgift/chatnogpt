@@ -1,17 +1,18 @@
 /**
- * 机器人资料的表单字段：新建弹窗和对话右侧的资料面板共用同一套，
- * 所以两处的文案、可见范围的两档、隐私说明永远一致。
+ * 机器人资料的表单字段：新建弹窗和对话右侧的设置面板共用同一套，
+ * 所以两处的文案、形象的选择、可见范围的两档、说明永远一致。
  */
 
 import { Input, Segmented, Select } from 'antd';
 import { BOT_MODELS, BOT_VISIBILITY, DEFAULT_BOT_MODEL, type Bot } from '../../mock/data';
+import { BOT_AVATARS, DEFAULT_BOT_AVATAR } from '../../assets/avatars';
+import { BotAvatar } from './BotAvatar';
 
-// 十个刚好在对话右侧的窄面板里排成一行
-export const BOT_EMOJIS = ['🤖', '🦊', '🐱', '🐼', '🦉', '🐸', '🐳', '🦋', '🌵', '🧙'];
+const cls = (...parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join(' ');
 
-/** 表单里编辑的内容。isPublic 为真就是「团队」；model 是站点登记表里的一个 id。 */
+/** 表单里编辑的内容。isPublic 为真就是「团队」；model 是站点登记表里的一个 id；avatar 是预设形象里的一个。 */
 export interface BotFormValue {
-  emoji: string;
+  avatar: string;
   name: string;
   bio: string;
   persona: string;
@@ -20,11 +21,11 @@ export interface BotFormValue {
 }
 
 export const emptyBotForm = (): BotFormValue => ({
-  emoji: '', name: '', bio: '', persona: '', model: DEFAULT_BOT_MODEL, isPublic: false,
+  avatar: DEFAULT_BOT_AVATAR, name: '', bio: '', persona: '', model: DEFAULT_BOT_MODEL, isPublic: false,
 });
 
 export const botFormOf = (bot?: Partial<Bot>): BotFormValue => ({
-  emoji: bot?.emoji ?? '',
+  avatar: bot?.avatar || DEFAULT_BOT_AVATAR,
   name: bot?.name ?? '',
   bio: bot?.bio ?? '',
   persona: bot?.persona ?? '',
@@ -32,10 +33,10 @@ export const botFormOf = (bot?: Partial<Bot>): BotFormValue => ({
   isPublic: !!bot?.isPublic,
 });
 
-/** 保存前整理一遍：去首尾空白，没选图标就用默认的。 */
+/** 保存前整理一遍：去首尾空白，没选形象就用默认的。 */
 export function normalizeBotForm(value: BotFormValue): Omit<Bot, 'id' | 'ownerId'> {
   return {
-    emoji: value.emoji.trim() || '🤖',
+    avatar: value.avatar || DEFAULT_BOT_AVATAR,
     name: value.name.trim(),
     bio: value.bio.trim(),
     persona: value.persona.trim(),
@@ -66,39 +67,35 @@ export function BotFormFields({ value, onChange, nameError, autoFocusName }: Pro
   return (
     <div className="cx-bot-form">
       <div className="cx-field">
-        <span className="cx-field-label">名字</span>
-        <div className="cx-bot-name-row">
-          <Input
-            className="cx-bot-emoji-field"
-            maxLength={8}
-            value={value.emoji}
-            onChange={e => set('emoji', e.target.value)}
-            placeholder="🤖"
-            aria-label="头像"
-          />
-          <Input
-            maxLength={30}
-            autoFocus={autoFocusName}
-            value={value.name}
-            onChange={e => set('name', e.target.value)}
-            placeholder="名字（必填，全站唯一）"
-            status={nameError ? 'error' : undefined}
-          />
-        </div>
-        {nameError ? <div className="cx-field-error">{nameError}</div> : null}
-        <div className="cx-bot-emoji-row">
-          {BOT_EMOJIS.map(e => (
+        <span className="cx-field-label">选一个形象</span>
+        <div className="cx-avatar-pick" role="radiogroup" aria-label="选一个形象" data-shot="avatar-pick">
+          {BOT_AVATARS.map((a, i) => (
             <button
-              key={e}
+              key={a.id}
               type="button"
-              className={value.emoji === e ? 'cx-bot-emoji is-active' : 'cx-bot-emoji'}
-              onClick={() => set('emoji', e)}
-              aria-label={'头像 ' + e}
+              role="radio"
+              aria-checked={value.avatar === a.id}
+              aria-label={'形象 ' + (i + 1)}
+              className={cls('cx-avatar-choice', value.avatar === a.id && 'is-active')}
+              onClick={() => set('avatar', a.id)}
             >
-              {e}
+              <BotAvatar avatar={a.id} />
             </button>
           ))}
         </div>
+      </div>
+
+      <div className="cx-field">
+        <span className="cx-field-label">名字</span>
+        <Input
+          maxLength={30}
+          autoFocus={autoFocusName}
+          value={value.name}
+          onChange={e => set('name', e.target.value)}
+          placeholder="名字（必填，全站唯一）"
+          status={nameError ? 'error' : undefined}
+        />
+        {nameError ? <div className="cx-field-error">{nameError}</div> : null}
       </div>
 
       <div className="cx-field">

@@ -51,6 +51,7 @@
   --cngp-accent: #5b8cff;
   --cngp-accent-soft: rgba(91, 140, 255, 0.14);
   --cngp-accent-line: rgba(91, 140, 255, 0.42);
+  --cngp-accent-text: #86aaff;
   --cngp-bubble-bg: #1d3a86;
   --cngp-bubble-text: #dbe6ff;
   --cngp-halo-core: 91, 140, 255;
@@ -63,6 +64,20 @@
   --cngp-glass-bar: rgba(14, 15, 20, 0.6);
   --cngp-glass-panel: rgba(38, 39, 48, 0.84);
   --cngp-blur: blur(16px);
+
+  /*
+   * 壁纸和盖在它上面的两层。最底下是那张深空壁纸（src/assets/wallpaper-space.webp，自己生成的）；
+   * 侧栏是一块半透明的深蓝黑玻璃（72% 不透明 + 很轻的背景模糊，星星和雾隔着它看得见；手机上的抽屉 80%，见 app.css）；
+   * 聊天区遮得更实（84%），欢迎页和思考时放宽到 76%，让壁纸最亮的那一团透出来——那就是界面上那团光晕的来源。
+   * 不透明度不是随手定的：壁纸每一处能有多亮（scripts/wallpaper.mjs 里卡住）、面板遮多少，合起来保证最暗一档的字压在任何一处都还有 4.5:1。
+   * 退回方案见文件末尾。
+   */
+  --cngp-wallpaper: var(--cngp-wallpaper-src);
+  --cngp-glass-side: rgba(26, 29, 42, 0.72);
+  --cngp-glass-side-drawer: rgba(26, 29, 42, 0.8);
+  --cngp-blur-side: blur(4px) saturate(125%);
+  --cngp-veil: rgba(13, 14, 20, 0.84);
+  --cngp-veil-glow: rgba(13, 14, 20, 0.76);
 }
 
 *,
@@ -206,8 +221,8 @@ body {
 /* ---------- 退回方案 ---------- */
 
 /*
- * 不支持背景模糊的浏览器（或者系统要求减少透明度）：玻璃退回成不透明的面。
- * 模糊是唯一要退回的东西；光晕只是一块普通的渐变背景，哪里都能画。
+ * 不支持背景模糊的浏览器（或者系统要求减少透明度）：玻璃退回成不透明的面，壁纸也不显示了。
+ * 退回的只有「模糊」和「半透明」两样；光晕只是一块普通的渐变背景，哪里都能画。
  */
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   :root {
@@ -215,6 +230,12 @@ body {
     --cngp-glass-bar: var(--cngp-n1);
     --cngp-glass-panel: var(--cngp-n3);
     --cngp-blur: none;
+    --cngp-wallpaper: none;
+    --cngp-glass-side: var(--cngp-n0);
+    --cngp-glass-side-drawer: var(--cngp-n0);
+    --cngp-blur-side: none;
+    --cngp-veil: var(--cngp-n1);
+    --cngp-veil-glow: var(--cngp-n1);
   }
 }
 @media (prefers-reduced-transparency: reduce) {
@@ -223,6 +244,12 @@ body {
     --cngp-glass-bar: var(--cngp-n1);
     --cngp-glass-panel: var(--cngp-n3);
     --cngp-blur: none;
+    --cngp-wallpaper: none;
+    --cngp-glass-side: var(--cngp-n0);
+    --cngp-glass-side-drawer: var(--cngp-n0);
+    --cngp-blur-side: none;
+    --cngp-veil: var(--cngp-n1);
+    --cngp-veil-glow: var(--cngp-n1);
   }
 }
 /* 低端设备（main.tsx 里按核数和内存判断，给 <html> 加 cngp-lite）：同样不用模糊 */
@@ -231,9 +258,15 @@ body {
   --cngp-glass-bar: var(--cngp-n1);
   --cngp-glass-panel: var(--cngp-n3);
   --cngp-blur: none;
+  --cngp-wallpaper: none;
+  --cngp-glass-side: var(--cngp-n0);
+  --cngp-glass-side-drawer: var(--cngp-n0);
+  --cngp-blur-side: none;
+  --cngp-veil: var(--cngp-n1);
+  --cngp-veil-glow: var(--cngp-n1);
 }
-/* 低端设备上光晕也不呼吸（选择器要比 app.css 里的 .cx-chat[data-halo] .cx-halo 更具体才压得住） */
-.cngp-lite .cx-chat[data-halo] .cx-halo {
+/* 低端设备上光晕也不呼吸（选择器要比 app.css 里的 .cx-work[data-halo='…'] .cx-halo 更具体才压得住） */
+.cngp-lite .cx-work[data-halo] .cx-halo {
   animation: none;
 }
 

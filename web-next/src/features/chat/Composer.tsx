@@ -16,6 +16,7 @@ import { ACCOUNTS, ME, who } from '../../mock/data';
 import {
   app, createProject, moveConversation, selectTarget, sendMessage, setAttachment, setEffort, type Attachment, type Effort,
 } from '../../store/app';
+import { BotAvatar } from '../ui/BotAvatar';
 import { PersonAvatar } from '../ui/PersonAvatar';
 import { BotTag } from '../ui/BotTag';
 
@@ -287,7 +288,7 @@ export function Composer({ compact }: { compact: boolean }) {
         {isRoom ? (
           <TeamOutlined className="cx-pill-icon" />
         ) : target?.isBot ? (
-          <span className="cx-pill-emoji">{target.emoji}</span>
+          <BotAvatar avatar={target.avatar ?? ''} size={20} />
         ) : (
           <RobotOutlined className="cx-pill-icon" />
         )}

@@ -89,7 +89,7 @@ export function applyScenario(id: string | null) {
       patch.modal = {
         kind: 'botNew',
         draft: {
-          name: '阿团', emoji: '🐼',
+          name: '阿团', avatar: 'bot-06',
           bio: '群里的日程管家：帮大家凑时间、记地点',
           persona: '你是阿团，一个热心又有点啰嗦的日程管家。擅长把七嘴八舌的讨论整理成一份清楚的时间表，说话时会用很多感叹号。',
         },

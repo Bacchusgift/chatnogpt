@@ -9,54 +9,69 @@ import { Conversations } from '@ant-design/x';
 import {
   app, createProject, isBotChat, moveConversation, openConversation, openView, setArchived, togglePin, toggleProjectOpen,
 } from '../../store/app';
-import type { Conv } from '../../mock/data';
+import { who, type Conv } from '../../mock/data';
 import { ACCENTS } from '../../theme/tokens';
+import { NOTHING_YET, lastLineOf } from '../chat/lastLine';
+import { BotAvatar } from '../ui/BotAvatar';
+import { RoomAvatar } from '../ui/PersonAvatar';
 import { BotTag } from '../ui/BotTag';
+
+/** 侧栏一行的头像多大。机器人和真人用同一个尺寸，行高才一致。 */
+const ROW_AVATAR = 56;
 
 type ConvItem = NonNullable<React.ComponentProps<typeof Conversations>['items']>[number];
 
 /**
- * 侧栏里一段和机器人的对话：头像 + 名字 + 可见范围标签 + 未读点。
- * 它正在思考或正在输出时，头像外面有一圈呼吸的光环。
+ * 侧栏里一行的头像。照「伙伴」参考图的样子：一枚大的圆头像。
+ * 机器人是它的插画形象（正在思考或输出时外圈有一圈呼吸的光环）；真人是昵称首字；群聊是成员小头像拼成的圆。
  */
-function BotConvLabel({ convId, peerId, title, unread, deleted }: { convId: string; peerId: string; title: string; unread?: number; deleted?: boolean }) {
-  const bot = app.use(s => s.bots.find(b => b.id === peerId));
+function ConvAvatar({ conv }: { conv: Conv }) {
+  const peerId = conv.kind === 'dm' ? conv.peerId : undefined;
+  const bot = app.use(s => (peerId ? s.bots.find(b => b.id === peerId) : undefined));
   const live = app.use(s =>
-    (s.thinking?.convId === convId && s.thinking.senderId === peerId) ||
-    !!s.messages[convId]?.some(m => m.senderId === peerId && m.typing),
+    !!peerId &&
+    ((s.thinking?.convId === conv.id && s.thinking.senderId === peerId) || !!s.messages[conv.id]?.some(m => m.senderId === peerId && m.typing)),
   );
+  if (bot) return <BotAvatar avatar={bot.avatar} size={ROW_AVATAR} live={live} muted={conv.peerBotDeleted} />;
+  if (peerId) {
+    const w = who(peerId);
+    if (w) {
+      return (
+        <Avatar size={ROW_AVATAR} className="cx-user-avatar" style={{ backgroundColor: w.color }}>
+          {w.nickname.slice(0, 1)}
+        </Avatar>
+      );
+    }
+  }
+  return <RoomAvatar memberIds={conv.memberIds} size={ROW_AVATAR} />;
+}
+
+/** 一行会话的名字和摘要：名字（粗、白）、右边时间；下一行摘要（灰、一行）、右边未读点。 */
+function ConvLabel({ conv }: { conv: Conv }) {
+  const me = app.use(s => s.me.id);
+  const last = app.use(s => s.messages[conv.id]?.[s.messages[conv.id].length - 1]);
+  const covered = app.use(s => s.effort === 'max');
+  const bot = app.use(s => (conv.kind === 'dm' && conv.peerId ? s.bots.find(b => b.id === conv.peerId) : undefined));
+  const line = last ? lastLineOf(app.get().messages[conv.id], conv, me, covered) : { text: NOTHING_YET, time: '' };
+  const name = bot?.name ?? conv.title;
   return (
-    <span className={live ? 'cx-conv-label is-live' : 'cx-conv-label'}>
-      <Avatar size={20} className="cx-bot-avatar">{bot?.emoji ?? '·'}</Avatar>
-      <span className="cx-conv-name cngp-ellipsis">{bot?.name ?? title}</span>
-      {deleted ? <Tag variant="outlined" className="cx-bot-tag is-private">已删除</Tag> : <BotTag bot={bot} />}
-      {unread ? (
-        <span className="cx-conv-extra">
-          <Badge dot color="var(--cngp-accent)" />
-        </span>
-      ) : null}
+    <span className="cx-conv-label" data-shot={'conv-' + conv.id}>
+      <span className="cx-conv-line">
+        <span className="cx-conv-name cngp-ellipsis">{name}</span>
+        {bot ? (conv.peerBotDeleted ? <Tag variant="outlined" className="cx-bot-tag is-private">已删除</Tag> : <BotTag bot={bot} />) : null}
+        <span className="cx-conv-time cngp-tabular">{line.time}</span>
+      </span>
+      <span className="cx-conv-line">
+        <span className={conv.unread ? 'cx-conv-excerpt is-unread cngp-ellipsis' : 'cx-conv-excerpt cngp-ellipsis'}>{line.text}</span>
+        {conv.unread ? <Badge dot color="var(--cngp-accent)" className="cx-conv-dot" /> : null}
+      </span>
     </span>
   );
 }
 
+/** 机器人和真人的会话是同一种行：大头像 + 名字 + 摘要，行高一致。 */
 function convItem(c: Conv): ConvItem {
-  if (isBotChat(c) && c.peerId) {
-    return { key: c.id, label: <BotConvLabel convId={c.id} peerId={c.peerId} title={c.title} unread={c.unread} deleted={c.peerBotDeleted} /> };
-  }
-  const extra = (
-    <span className="cx-conv-extra">
-      {c.unread ? <Badge dot color="var(--cngp-accent)" offset={[0, 0]} /> : null}
-    </span>
-  );
-  return {
-    key: c.id,
-    label: (
-      <span className="cx-conv-label">
-        <span className="cx-conv-name cngp-ellipsis">{c.title}</span>
-        {extra}
-      </span>
-    ),
-  };
+  return { key: c.id, icon: <ConvAvatar conv={c} />, label: <ConvLabel conv={c} /> };
 }
 
 function convMenu(c: Conv): MenuProps {

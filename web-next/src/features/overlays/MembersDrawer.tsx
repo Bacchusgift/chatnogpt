@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { App as AntApp, AutoComplete, Avatar, Button, Drawer, Popconfirm, Tag, Typography } from 'antd';
 import { ACCOUNTS, botModelName, ME, who, type Conv } from '../../mock/data';
+import { BotAvatar } from '../ui/BotAvatar';
 import { PersonAvatar } from '../ui/PersonAvatar';
 import { BotTag } from '../ui/BotTag';
 import { addMember, app, removeMember } from '../../store/app';
@@ -23,7 +24,7 @@ function MemberRow({ conv, memberId, onRemove }: { conv: Conv; memberId: string;
   return (
     <div className="cx-member">
       {info?.isBot ? (
-        <Avatar size={36} className="cx-bot-avatar">{bot?.emoji ?? '·'}</Avatar>
+        <BotAvatar avatar={bot?.avatar ?? ''} size={36} muted={bot?.deleted} />
       ) : (
         <Avatar size={36} className="cx-user-avatar" style={{ backgroundColor: info?.color }}>
           {info?.nickname.slice(0, 1)}

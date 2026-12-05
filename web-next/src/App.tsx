@@ -36,6 +36,8 @@ export function App() {
 
   return (
     <div className="cx-shell">
+      {/* 最底下那张深空壁纸：侧栏和聊天区都是盖在它上面的半透明的面 */}
+      <div className="cx-wallpaper" aria-hidden />
       {isMobile ? (
         <Drawer
           open={mobileSidebar}
@@ -45,7 +47,7 @@ export function App() {
           mask={{ blur: true }}
           closable={false}
           rootClassName="cx-side-drawer"
-          styles={{ mask: { background: 'rgba(8,8,7,0.55)' }, body: { padding: 0 } }}
+          styles={{ mask: { background: 'rgba(3,4,9,0.4)' }, body: { padding: 0 } }}
         >
           <SidebarBody inDrawer />
         </Drawer>

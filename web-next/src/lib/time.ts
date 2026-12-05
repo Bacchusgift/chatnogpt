@@ -64,3 +64,15 @@ export function greetingWord(ts: number = now() / 1000) {
   if (h < 18) return '下午好';
   return '晚上好';
 }
+
+/** 侧栏里「上一条消息」是什么时候的：刚刚、N 分钟、N 小时、昨天、N 天、N 周，更早就写日期。 */
+export function relativeTime(ts: number) {
+  const diff = Math.max(0, now() / 1000 - ts);
+  if (diff < 60) return '刚刚';
+  if (diff < 3600) return Math.floor(diff / 60) + ' 分钟';
+  if (diff < 86400 && dayjs(ts * 1000).isSame(dayjs(now()), 'day')) return Math.floor(diff / 3600) + ' 小时';
+  if (dayjs(ts * 1000).isSame(dayjs(now()).subtract(1, 'day'), 'day')) return '昨天';
+  if (diff < 7 * 86400) return Math.floor(diff / 86400) + ' 天';
+  if (diff < 30 * 86400) return Math.floor(diff / (7 * 86400)) + ' 周';
+  return dayjs(ts * 1000).format('M月D日');
+}

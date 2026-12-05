@@ -4,17 +4,19 @@
  */
 
 import { useEffect, useState } from 'react';
-import { App as AntApp, Avatar, Button, Drawer, Popconfirm } from 'antd';
+import { App as AntApp, Button, Drawer, Popconfirm } from 'antd';
 import { DeleteOutlined } from '@ant-design/icons';
 import { BOT_VISIBILITY, botModelName, who } from '../../mock/data';
 import { app, deleteBot, saveBot, toggleBotPanel } from '../../store/app';
+import { botAvatarTint } from '../../assets/avatars';
 import {
   BotFormFields, BOT_GROUP_NOTE, BOT_PRIVACY_NOTE, botFormOf, emptyBotForm, normalizeBotForm, type BotFormValue,
 } from '../ui/BotFields';
+import { BotAvatar } from '../ui/BotAvatar';
 import { BotTag } from '../ui/BotTag';
 
 const sameForm = (a: BotFormValue, b: BotFormValue) =>
-  a.emoji === b.emoji && a.name === b.name && a.bio === b.bio && a.persona === b.persona && a.model === b.model && a.isPublic === b.isPublic;
+  a.avatar === b.avatar && a.name === b.name && a.bio === b.bio && a.persona === b.persona && a.model === b.model && a.isPublic === b.isPublic;
 
 export function BotProfilePanel({ isMobile }: { isMobile: boolean }) {
   const open = app.use(s => s.botPanelOpen);
@@ -94,8 +96,8 @@ export function BotProfilePanel({ isMobile }: { isMobile: boolean }) {
     >
       {bot ? (
         <div className="cx-bot-profile" data-shot="bot-profile">
-          <div className="cx-bot-profile-head">
-            <Avatar size={56} className="cx-bot-avatar">{bot.emoji}</Avatar>
+          <div className="cx-bot-profile-head" style={{ '--tint': botAvatarTint(bot.avatar) } as React.CSSProperties}>
+            <BotAvatar avatar={bot.avatar} size={96} />
             <div className="cx-bot-profile-name">
               {bot.name}
               <BotTag bot={bot} withTip={false} />
