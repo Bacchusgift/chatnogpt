@@ -92,23 +92,24 @@ func loadSiteOverrides(path string) {
 	log.Printf("loaded %d site host(s) from %s", n, path)
 }
 
-// frontendForRequest picks the embedded frontend for this request's host.
-func frontendForRequest(r *http.Request) fs.FS {
+// frontendForRequest picks the embedded frontend for this request's host, and
+// reports whether that is the main site (web/, which has the -ui switch)
+// rather than one of the site skins.
+func frontendForRequest(r *http.Request) (fe fs.FS, mainSite bool) {
 	host := strings.ToLower(strings.Split(r.Host, ":")[0])
 	if dir, ok := siteHosts[host]; ok {
 		if sub, err := fs.Sub(siteFiles, dir); err == nil {
-			return sub
+			return sub, false
 		}
 	}
 	if s := r.URL.Query().Get("_site"); s != "" {
 		if dir, ok := siteDirs[s]; ok {
 			if sub, err := fs.Sub(siteFiles, dir); err == nil {
-				return sub
+				return sub, false
 			}
 		}
 	}
-	sub, _ := fs.Sub(webFiles, "web")
-	return sub
+	return webTree, true
 }
 
 type server struct {
@@ -117,6 +118,9 @@ type server struct {
 	cover *coverStore
 	llm   *llmSettings // 机器人用的模型配置；未配置时机器人功能整体关闭
 	bots  *botEngine
+
+	ui        string // 主站用哪套界面：uiLegacy 或 uiNext（-ui）
+	uiPreview bool   // 是否允许用 ?ui=next|legacy 写 Cookie 临时切换（-ui-preview）
 }
 
 func newServer(st Store) *server {
@@ -128,7 +132,7 @@ func newServerWithLLM(st Store, llm *llmSettings) *server {
 	if llm == nil {
 		llm = &llmSettings{}
 	}
-	s := &server{store: st, hub: newHub(), cover: &coverStore{lines: builtinCoverLines}, llm: llm}
+	s := &server{store: st, hub: newHub(), cover: &coverStore{lines: builtinCoverLines}, llm: llm, ui: uiLegacy}
 	s.bots = newBotEngine(s)
 	return s
 }
@@ -142,14 +146,14 @@ func main() {
 	dbDsn := flag.String("db-dsn", "", "MariaDB DSN; falls back to CHATNOGPT_DB_DSN env")
 	freshDB := flag.Bool("fresh-db", false, "empty all database tables on start (tests only)")
 	migrateFrom := flag.String("migrate-from", "", "import a legacy data.json store into the database, then exit")
+	ui := flag.String("ui", uiLegacy, "which main-site frontend to serve: legacy (web/) or next (web/next/)")
+	uiPreview := flag.Bool("ui-preview", false, "let ?ui=next or ?ui=legacy set a cookie that switches the frontend, for side-by-side review")
 	flag.Parse()
+	if *ui != uiLegacy && *ui != uiNext {
+		log.Fatalf("-ui: unknown frontend %q (want %s or %s)", *ui, uiLegacy, uiNext)
+	}
 	loadSiteOverrides(*sitesCfg)
-
-	// Windows may map .js/.css to wrong MIME types via the registry; force them.
-	_ = mime.AddExtensionType(".html", "text/html; charset=utf-8")
-	_ = mime.AddExtensionType(".js", "text/javascript; charset=utf-8")
-	_ = mime.AddExtensionType(".css", "text/css; charset=utf-8")
-	_ = mime.AddExtensionType(".svg", "image/svg+xml")
+	registerMimeTypes()
 
 	var store Store
 	var err error
@@ -191,6 +195,10 @@ func main() {
 		log.Printf("no database configured - using local file storage (%s)", filepath.Join(*dataDir, "data.json"))
 	}
 	srv := newServerWithLLM(store, loadLLMSettings(*llmCfg))
+	srv.ui, srv.uiPreview = *ui, *uiPreview
+	if srv.ui != uiLegacy || srv.uiPreview {
+		log.Printf("main-site frontend: %s (?ui= switch: %t)", srv.ui, srv.uiPreview)
+	}
 	go func() {
 		ticker := time.NewTicker(time.Hour)
 		defer ticker.Stop()
@@ -220,6 +228,18 @@ func isLoopbackAddr(addr string) bool {
 		return false
 	}
 	return host == "127.0.0.1" || host == "localhost" || host == "::1"
+}
+
+// registerMimeTypes pins the content types of what the embedded frontends
+// serve. Windows may map .js/.css to wrong MIME types via the registry, and
+// the registry has no entry for the webfonts the new UI (web/next) ships.
+func registerMimeTypes() {
+	_ = mime.AddExtensionType(".html", "text/html; charset=utf-8")
+	_ = mime.AddExtensionType(".js", "text/javascript; charset=utf-8")
+	_ = mime.AddExtensionType(".css", "text/css; charset=utf-8")
+	_ = mime.AddExtensionType(".svg", "image/svg+xml")
+	_ = mime.AddExtensionType(".woff", "font/woff")
+	_ = mime.AddExtensionType(".woff2", "font/woff2")
 }
 
 func openBrowser(url string) {
@@ -320,17 +340,7 @@ func (s *server) buildRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/conversations/", s.handleConvSub)
 	mux.HandleFunc("/ws", s.handleWS)
 
-	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		fe := frontendForRequest(r)
-		// /s/<code> is the share-link entry: serve the SPA and let app.js run
-		// the join flow, so join URLs look exactly like ChatGPT share links.
-		if strings.HasPrefix(r.URL.Path, "/s/") {
-			serveIndex(w, r, fe)
-			return
-		}
-		w.Header().Set("Cache-Control", "no-cache")
-		http.FileServer(http.FS(fe)).ServeHTTP(w, r)
-	})
+	mux.HandleFunc("/", s.serveFrontend)
 	logRequests(mux)
 }
 
