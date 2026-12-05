@@ -123,9 +123,9 @@ system-ui, -apple-system, "Segoe UI", "PingFang SC", "HarmonyOS Sans SC", "MiSan
 | 新建会话 | `Modal`、`Input`、`Empty` | — | — |
 | 创建群聊室 | `Modal`、`Form`、`Input`、`Select`（标签模式）、`Segmented`（对话模式） | — | — |
 | 群成员 | `Drawer`、`AutoComplete`、`Popconfirm` | — | — |
-| 新建机器人 | `Modal`、`Input`、`Input.TextArea`、`Segmented` | — | `BotFormFields`（表单字段，和右边的资料面板共用一套） |
-| 伙伴资料 / 伙伴设置（对话右侧） | `Drawer`（非模态；手机全屏）、`Avatar`、`Input`、`Input.TextArea`、`Segmented`、`Popconfirm`（删除）、`Button` | — | `BotProfilePanel` |
-| 机器人页（伙伴名册） | `Avatar`、`Tag`、`Badge`、`Button`、`Tooltip` | — | `BotTag`（「私人 / 团队」标签） |
+| 新建机器人 | `Modal`、`Input`、`Input.TextArea`、`Select`（模型）、`Segmented`（可见范围） | — | `BotFormFields`（表单字段，和右边的资料面板共用一套） |
+| 伙伴资料 / 伙伴设置（对话右侧） | `Drawer`（非模态；手机全屏）、`Avatar`、`Input`、`Input.TextArea`、`Select`（模型）、`Segmented`、`Popconfirm`（删除）、`Button` | — | `BotProfilePanel` |
+| 机器人页（伙伴名册） | `Avatar`、`Tag`、`Badge`、`Button`、`Tooltip` | — | `BotTag`（「私人 / 团队」标签）；模型小胶囊 |
 | 修改标题 / 删除 / 退出登录 | `Modal` + `Input`；确认框走 `modal.confirm` | — | — |
 | 搜索 | `Modal`（无标题无按钮的命令面板）、`Input`、`Segmented`（全部 / 当前会话） | — | — |
 | 个人设置 | `Modal`、`Switch`、`Segmented`、`Slider` | — | — |
@@ -184,6 +184,8 @@ system-ui, -apple-system, "Segoe UI", "PingFang SC", "HarmonyOS Sans SC", "MiSan
 | `#botPage`、`#botList`、`.pp-card`（只列自己创建的机器人卡片） | 内嵌页「伙伴名册」：分「我的」「团队的」两组，一行是 48 的头像 + 名字 + 可见范围标签 + 一句话介绍；点一行进入和它的那段对话 |
 | `.bot-name-btn`、`.pp-btn`「进入会话」、`openBotChat` | 点名册的一行（或侧栏、各个选择器里的机器人）→ `startChatWith`：打开「我和它的那一段对话」，有就打开，没有才新建 |
 | `.pp-btn`「设置」、`openBotModal(bot)`「机器人设置」弹窗（改动立即生效） | 对话右侧的「伙伴设置」面板；改完点「保存」才生效 |
+| 卡片上「群里：每条都回 / 被 @ 或引用时才回」（`.bot-meta`）和设置弹窗里的同名分段选择 | 去掉。机器人是参与者，没有专属的聊天规则开关；没被点到时接不接由它自己决定。界面只留一句说明 |
+| （没有对应）所有机器人共用服务器上的同一份模型配置 | 「模型」下拉：只列站点登记的模型的名字，默认「本地模型」；名册每一行、资料面板上都标着它用的是哪个模型。没有、也不该有填地址和密钥的地方 |
 | `.bot-new`「＋ 新建机器人」、`openBotModal(null)` | 名册右上角的「新建机器人」按钮 → 「新建机器人」弹窗 |
 | 聊天区标题里的「· 已删除」（`convTitleText`） | 顶栏的大头像按钮上加一个「已删除」标签；输入框变成只读 |
 | `#pluginPage` | 内嵌页：`Card` + `Switch` / `Collapse` / `Steps` |
@@ -216,6 +218,8 @@ system-ui, -apple-system, "Segoe UI", "PingFang SC", "HarmonyOS Sans SC", "MiSan
 19. **机器人对话的「…」菜单只有三样**：看资料、归档这段对话、删除这段对话。没有「置顶」和「改标题」——侧栏和顶栏显示的一直是机器人自己的名字，这段对话也不参与置顶分组。
 20. **第一次打开别人的团队机器人，它不会先开口**（后端现在就只让创建者自己的机器人打招呼）。所以看到的是一张它的名片，等你先发消息。要不要让团队机器人也主动打个招呼？要的话后端得改一处。
 21. **叫法**：入口、名册标题、侧栏分组都还叫「机器人」，面板标题叫「伙伴设置 / 伙伴资料」。要不要统一改叫「伙伴」？
+22. **机器人可以单独选模型**（旧版所有机器人共用服务器上的同一份配置）。界面是一个只列名字的下拉，默认「本地模型」；名册每一行、资料面板上都标着它用的是哪个模型。这一项后端要加东西，见 MIGRATION.md 4.6。
+23. **去掉了「群聊里的回应方式」开关**（旧版有「被 @ 或引用时才回 / 每条都回」）。按项目所有者定的原则：机器人是参与者，没有专属的聊天规则，没被点到时它自己决定接不接。界面只留一句说明。「自己决定」后端现在还没有，用哪种做法等拍板，见 MIGRATION.md 4.6。
 
 ## 10. 设计稿没覆盖到的界面
 
@@ -228,10 +232,11 @@ system-ui, -apple-system, "Segoe UI", "PingFang SC", "HarmonyOS Sans SC", "MiSan
 - 安装到桌面的流程（PWA 安装提示）。
 - 机器人被删除之后的对话：界面做了（顶栏标「已删除」，输入框只读），没有单独截图。
 - 「团队」范围更细的划分（按部门、按项目）：后端没有这个概念，设计稿没做。
+- 登记模型的地方（现在是改服务器上的 `llm.json`；要不要做网页后台另说）：设计稿只做了「从登记好的里面选」。
 
 ## 11. 截图清单
 
-目录：`C:\Users\Administrator\Pictures\chatnogpt-ui\`。共 46 张：桌面（1440×900）35 张，手机（390×844）11 张。01–32 是桌面，33–42 是手机，43–46 是后来补的伙伴界面。
+目录：`C:\Users\Administrator\Pictures\chatnogpt-ui\`。共 47 张：桌面（1440×900）36 张，手机（390×844）11 张。01–32 是桌面，33–42 是手机，43–47 是后来补的伙伴界面。
 
 | 文件 | 画面 |
 |---|---|
@@ -254,9 +259,9 @@ system-ui, -apple-system, "Segoe UI", "PingFang SC", "HarmonyOS Sans SC", "MiSan
 | `17-create-room.png` | 创建群聊室（已填名字、成员标签、对话模式） |
 | `18-create-room-search.png` | 创建群聊室里搜索成员的下拉 |
 | `19-members.png` | 群成员管理抽屉（添加成员的候选；机器人成员带头像和标签） |
-| `20-bots.png` | 伙伴名册：分「我的」「团队的」；鼠标停在自己创建的那一行上，露出设置按钮 |
-| `21-bot-new.png` | 新建机器人弹窗（已填；可见范围默认「私人」） |
-| `22-bot-edit.png` | 机器人对话 + 右侧的「伙伴设置」面板（创建者：可以直接改资料，左下角是删除） |
+| `20-bots.png` | 伙伴名册：分「我的」「团队的」，每一行标着可见范围和用的是哪个模型；鼠标停在自己创建的那一行上，露出设置按钮 |
+| `21-bot-new.png` | 新建机器人弹窗（已填；模型默认「本地模型」，可见范围默认「私人」） |
+| `22-bot-edit.png` | 机器人对话 + 右侧的「伙伴设置」面板（创建者：可以直接改资料、换模型，左下角是删除） |
 | `23-rename.png` | 修改会话标题 |
 | `24-delete.png` | 删除会话确认 |
 | `25-search.png` | 全局搜索（命令面板，命中高亮） |
@@ -277,10 +282,11 @@ system-ui, -apple-system, "Segoe UI", "PingFang SC", "HarmonyOS Sans SC", "MiSan
 | `40-mobile-members.png` | 手机：群成员管理 |
 | `41-mobile-welcome.png` | 手机：欢迎页 |
 | `42-mobile-cover.png` | 手机：思考伪装·最高，按一下消息用圆孔看原文 |
-| `43-bot-panel-readonly.png` | 机器人对话 + 右侧的「伙伴资料」面板（不是创建者：只能看，看不到人设） |
+| `43-bot-panel-readonly.png` | 机器人对话 + 右侧的「伙伴资料」面板（不是创建者：只能看，能看到它用的是哪个模型，看不到人设） |
 | `44-mobile-bots.png` | 手机：伙伴名册 |
 | `45-mobile-bot-panel.png` | 手机：全屏的「伙伴设置」面板 |
 | `46-bot-welcome.png` | 第一次打开别人的团队机器人：对话还是空的，先是一张它的名片 |
+| `47-bot-model.png` | 「模型」下拉展开：只有站点登记的模型名字，没有填地址和密钥的地方 |
 
 ## 12. 怎么改设计
 
