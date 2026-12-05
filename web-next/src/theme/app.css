@@ -768,6 +768,11 @@
 }
 
 /* ================= 思考伪装：密文 + 圆孔 ================= */
+/* 圆孔半径。必须是带单位的长度，否则 radial-gradient 整条失效、两层文字会叠在一起 */
+:root {
+  --cngp-hole: 140px;
+}
+
 .cx-stack {
   display: grid;
   align-items: start;
@@ -786,12 +791,12 @@
 .cx-stack.is-covered .cx-real {
   visibility: hidden;
 }
-.cx-stack.is-covered.is-reveal .cx-real {
+.cx-stack.is-covered:is(.is-reveal, .is-flash) .cx-real {
   visibility: visible;
   -webkit-mask-image: radial-gradient(circle var(--hole) at var(--fx, 50%) var(--fy, 50%), #000 calc(var(--hole) - 1px), transparent var(--hole));
   mask-image: radial-gradient(circle var(--hole) at var(--fx, 50%) var(--fy, 50%), #000 calc(var(--hole) - 1px), transparent var(--hole));
 }
-.cx-stack.is-covered.is-reveal .cx-cover {
+.cx-stack.is-covered:is(.is-reveal, .is-flash) .cx-cover {
   -webkit-mask-image: radial-gradient(circle var(--hole) at var(--fx, 50%) var(--fy, 50%), transparent calc(var(--hole) - 1px), #000 var(--hole));
   mask-image: radial-gradient(circle var(--hole) at var(--fx, 50%) var(--fy, 50%), transparent calc(var(--hole) - 1px), #000 var(--hole));
 }
@@ -811,8 +816,8 @@
   left: -9999px;
   top: -9999px;
   /* 光圈和圆孔一样大：圆孔半径是 --hole，光圈直径就是它的两倍 */
-  width: calc(var(--hole, 140px) * 2);
-  height: calc(var(--hole, 140px) * 2);
+  width: calc(var(--hole) * 2);
+  height: calc(var(--hole) * 2);
   transform: translate(-50%, -50%);
   border-radius: 50%;
   border: 1px solid var(--cngp-accent-line);
@@ -1277,6 +1282,10 @@
   }
   .cx-work.has-drawer {
     padding-right: 0;
+  }
+  /* 手机屏窄，圆孔小一圈 */
+  :root {
+    --cngp-hole: 104px;
   }
   .cx-sender .ant-sender-content {
     padding: 4px 12px 0;

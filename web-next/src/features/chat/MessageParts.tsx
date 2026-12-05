@@ -77,16 +77,23 @@ export function TypingText({ text, onDone, onTick }: { text: string; onDone: () 
 
 // ---------- 密文 + 圆孔透视 ----------
 
-/** 圆孔直径。带单位写进 CSS 变量：radial-gradient(circle 150px …) 里的半径必须是长度。 */
-const HOLE = '140px';
+/** 圆孔半径（桌面 140px，手机 104px，见 app.css 的 --cngp-hole）。 */
+const HOLE = 'var(--cngp-hole, 140px)';
+
+/** 触屏按一下之后，圆孔亮多久。 */
+const FLASH_MS = 1600;
 
 function torch() {
   return document.querySelector<HTMLElement>('.cx-torch');
 }
 
 /**
- * 手电筒：鼠标位置写进 CSS 变量，原文层和密文层用互补的圆形遮罩——孔里只有原文，孔外只有密文。
+ * 手电筒：光标位置写进 CSS 变量，原文层和密文层用互补的圆形遮罩——孔里只有原文，孔外只有密文。
  * 原文始终参与排版，所以悬停时内容不会跳动。
+ *
+ * 鼠标：移上来照亮，移开熄灭。
+ * 触屏没有悬停：按一下亮 1.6 秒。手指一抬浏览器就会派发 pointerleave，
+ * 所以触屏用另一个类名（is-flash）记着，pointerleave 只收 is-reveal。
  */
 function useFlashlight() {
   const ref = useRef<HTMLDivElement>(null);
@@ -106,7 +113,7 @@ function useFlashlight() {
       node.classList.add('is-on');
     }
   };
-  const dark = () => {
+  const putOut = () => {
     ref.current?.classList.remove('is-reveal');
     torch()?.classList.remove('is-on');
   };
@@ -115,15 +122,19 @@ function useFlashlight() {
     ref,
     onPointerMove: (e: ReactPointerEvent<HTMLDivElement>) => light(e.clientX, e.clientY),
     onPointerLeave: () => {
-      window.clearTimeout(timer.current);
-      dark();
+      if (ref.current?.classList.contains('is-flash')) return;
+      putOut();
     },
     onPointerDown: (e: ReactPointerEvent<HTMLDivElement>) => {
-      // 触屏没有悬停：按一下照 1.6 秒
       if (e.pointerType === 'mouse') return;
+      const el = ref.current;
       light(e.clientX, e.clientY);
+      el?.classList.add('is-flash');
       window.clearTimeout(timer.current);
-      timer.current = window.setTimeout(dark, 1600);
+      timer.current = window.setTimeout(() => {
+        el?.classList.remove('is-flash');
+        putOut();
+      }, FLASH_MS);
     },
   };
 }

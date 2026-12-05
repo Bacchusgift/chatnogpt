@@ -84,6 +84,7 @@ system-ui, -apple-system, "Segoe UI", "PingFang SC", "HarmonyOS Sans SC", "MiSan
 | 描边 | 一律 1px；分隔线 7% 白，轮廓 13% 白 |
 | 阴影 | 浮层 `0 16px 44px rgba(0,0,0,.52)` + 1px 白 6% 的描边阴影；输入框 `0 8px 24px rgba(0,0,0,.22)` |
 | 动效 | 悬停变色 150ms；下拉 / 弹窗出现 150–180ms；抽屉和遮罩 240ms；都走 `ease-out` |
+| 圆孔透视 | 半径桌面 140px、手机 104px；光圈和圆孔一样大，颜色跟强调色，可见度可调 |
 | 弹窗遮罩 | 黑 62% + 背景模糊，弹窗本体不缩放，只淡入上浮 6px |
 
 ## 6. 布局
@@ -206,7 +207,7 @@ system-ui, -apple-system, "Segoe UI", "PingFang SC", "HarmonyOS Sans SC", "MiSan
 
 ## 11. 截图清单
 
-目录：`C:\Users\Administrator\Pictures\chatnogpt-ui\`。32 张桌面（1440×900）在前，9 张手机（390×844）在后。
+目录：`C:\Users\Administrator\Pictures\chatnogpt-ui\`。32 张桌面（1440×900）在前，10 张手机（390×844）在后。
 
 | 文件 | 画面 |
 |---|---|
@@ -251,6 +252,7 @@ system-ui, -apple-system, "Segoe UI", "PingFang SC", "HarmonyOS Sans SC", "MiSan
 | `39-mobile-plugin-drawer.png` | 手机：插件面板全屏 |
 | `40-mobile-members.png` | 手机：群成员管理 |
 | `41-mobile-welcome.png` | 手机：欢迎页 |
+| `42-mobile-cover.png` | 手机：思考伪装·最高，按一下消息用圆孔看原文 |
 
 ## 12. 怎么改设计
 

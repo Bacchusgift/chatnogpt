@@ -41,7 +41,7 @@ async function run(page, actions = []) {
     const kind = action.slice(0, action.indexOf(':'));
     const rest = action.slice(kind.length + 1);
     // 动作格式是「动作:目标:附加参数」。目标可能是带伪类（冒号）的 CSS 选择器，
-    // 所以按「最后一个冒号」切开；clickcss 没有附加参数，整段都是选择器。
+    // 所以按「最后一个冒号」切开；clickcss / tapcss 没有附加参数，整段都是选择器。
     const cut = rest.lastIndexOf(':');
     const split = kind === 'hoverel' || kind === 'type' || kind === 'hover' || kind === 'typecss' ? cut : -1;
     const a = split > 0 ? rest.slice(0, split) : rest;
@@ -72,6 +72,11 @@ async function run(page, actions = []) {
       await page.waitForSelector(a, { visible: true, timeout: 8000 });
       await page.click(a);
       await page.keyboard.type(b, { delay: 30 });
+    } else if (kind === 'tapcss') {
+      // 触屏点一下（手机尺寸下才有效）
+      await page.waitForSelector(a, { timeout: 8000 });
+      const handle = await page.$(a);
+      await handle.tap();
     } else if (kind === 'key') {
       await page.keyboard.press(a);
     } else {
@@ -128,6 +133,7 @@ const SHOTS = [
   { file: '39-mobile-plugin-drawer', s: 'm-drawer', size: MOBILE, wait: 800 },
   { file: '40-mobile-members', s: 'm-members', size: MOBILE, wait: 700 },
   { file: '41-mobile-welcome', s: 'm-welcome', size: MOBILE, wait: 600 },
+  { file: '42-mobile-cover', s: 'cover', size: MOBILE, act: ['tapcss:#msg-h11 .cx-stack'], wait: 300 },
 ];
 
 fs.mkdirSync(outDir, { recursive: true });
