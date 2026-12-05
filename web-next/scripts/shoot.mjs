@@ -98,7 +98,7 @@ const SHOTS = [
   { file: '07-bot-thinking', s: 'thinking-bot', size: DESKTOP, wait: 600 },
   { file: '08-welcome', s: 'welcome', size: DESKTOP, wait: 600 },
   { file: '09-model-menu', s: 'bot', size: DESKTOP, act: ['click:model-trigger'], wait: 700 },
-  { file: '10-effort-menu', s: 'chat', size: DESKTOP, act: ['click:effort-trigger'], wait: 700 },
+  { file: '10-settings-menu', s: 'chat', size: DESKTOP, act: ['click:model-trigger'], wait: 700 },
   { file: '11-mention', s: 'mention', size: DESKTOP, act: ['click:sender'], wait: 700 },
   { file: '12-reply', s: 'reply', size: DESKTOP, wait: 500 },
   { file: '13-attachment', s: 'attach', size: DESKTOP, wait: 500 },
@@ -121,8 +121,7 @@ const SHOTS = [
   { file: '28-plugins', s: 'plugins', size: DESKTOP, wait: 600 },
   { file: '29-settings', s: 'settings', size: DESKTOP, wait: 700 },
   // ---------- 桌面：强调色候选（给项目所有者比较用） ----------
-  { file: '30-accent-jade', s: 'accent-jade', size: DESKTOP, wait: 600 },
-  { file: '31-accent-moon', s: 'accent-moon', size: DESKTOP, wait: 600 },
+  { file: '30-accent-violet', s: 'accent-violet', size: DESKTOP, wait: 600 },
   { file: '32-account-menu', s: 'chat', size: DESKTOP, act: ['click:account'], wait: 600 },
   // ---------- 手机（390×844） ----------
   { file: '33-mobile-chat', s: 'm-chat', size: MOBILE, wait: 600 },
@@ -143,6 +142,13 @@ const SHOTS = [
   { file: '46-bot-welcome', s: 'bot-welcome', size: DESKTOP, wait: 700 },
   // 「模型」下拉展开：只有站点登记的模型名字，没有填地址和密钥的地方
   { file: '47-bot-model', s: 'bot-new', size: DESKTOP, act: ['click:bot-model'], wait: 700 },
+  // ---------- 方向 C 特有：光晕的三种状态，桌面和手机各一套 ----------
+  { file: '48-glow-welcome', s: 'glow-welcome', size: DESKTOP, wait: 900 },
+  { file: '49-glow-thinking', s: 'glow-thinking', size: DESKTOP, wait: 900 },
+  { file: '50-glow-cover', s: 'glow-cover', size: DESKTOP, act: ['hoverel:#msg-h10:0'], wait: 900 },
+  { file: '51-mobile-glow-welcome', s: 'glow-welcome', size: MOBILE, wait: 900 },
+  { file: '52-mobile-glow-thinking', s: 'glow-thinking', size: MOBILE, wait: 900 },
+  { file: '53-mobile-glow-cover', s: 'glow-cover', size: MOBILE, act: ['tapcss:#msg-h10 .cx-stack'], wait: 300 },
 ];
 
 fs.mkdirSync(outDir, { recursive: true });
@@ -162,6 +168,8 @@ try {
     try {
       await page.setViewport({ width: shot.size.width, height: shot.size.height, deviceScaleFactor: 1, isMobile: shot.size.mobile, hasTouch: shot.size.mobile });
       await page.goto(`${BASE}/?s=${shot.s || ''}${shot.query ? '&' + shot.query : ''}`, { waitUntil: 'networkidle0' });
+      // 自带的字体是换入式的（font-display: swap）：等它就绪再拍，免得拍到系统字体
+      await page.evaluate(() => document.fonts.ready);
       await new Promise(r => setTimeout(r, 500));
       await run(page, shot.act || []);
       await new Promise(r => setTimeout(r, shot.wait ?? 400));
