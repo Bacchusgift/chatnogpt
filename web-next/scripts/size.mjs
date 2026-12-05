@@ -4,6 +4,8 @@
  *
  *   node scripts/size.mjs
  *
+ * 环境：ALL=1 时列出每一个包（默认只列前 16 个）。
+ *
  * 做法：各构建一次（带 sourcemap）。总量 = 各 chunk 逐个 gzip 后相加。
  * 分包占比：解析 sourcemap，把压缩后的产物里每个字符归到它的源文件所在的 npm 包，
  * 再按占比去分摊 chunk 的 gzip 体积（各包压缩率不同，所以是估算值）。
@@ -65,6 +67,8 @@ function attribute(code, map) {
 function analyze(dir) {
   const byPackage = new Map();
   let total = 0;
+  let raw = 0;
+  let brotli = 0;
   for (const name of fs.readdirSync(path.join(dir, 'assets'))) {
     if (!name.endsWith('.js.map')) continue;
     const code = fs.readFileSync(path.join(dir, 'assets', name.slice(0, -4)));
@@ -73,13 +77,15 @@ function analyze(dir) {
     const chars = [...perSource.values()].reduce((a, b) => a + b, 0) || 1;
     const gzipSize = gz(code);
     total += gzipSize;
+    raw += code.length;
+    brotli += zlib.brotliCompressSync(code).length;
     for (const [index, count] of perSource) {
       const m = /node_modules\/((?:@[^/]+\/)?[^/]+)/.exec(map.sources[index] ?? '');
       const pkg = m ? m[1] : '(本项目 src)';
       byPackage.set(pkg, (byPackage.get(pkg) ?? 0) + (gzipSize * count) / chars);
     }
   }
-  return { byPackage, total };
+  return { byPackage, total, raw, brotli };
 }
 
 async function buildTo(outDir, define) {
@@ -100,11 +106,16 @@ const fullDir = path.join(root, '.tmp', 'size-full');
 await buildTo(fullDir, { __IMPORT_ALL__: true });
 const full = analyze(fullDir);
 
+// ALL=1 时把每个包都列出来（默认只列前 16 个）
+const TOP = process.env.ALL ? Infinity : 16;
+const ranked = byPackage => [...byPackage.entries()].sort((a, b) => b[1] - a[1]).slice(0, TOP);
+
 console.log(`按需引入（本项目实际用到的）：${kb(onDemand.total)}（gzip）`);
-for (const [pkg, size] of [...onDemand.byPackage.entries()].sort((a, b) => b[1] - a[1]).slice(0, 16)) {
+console.log(`  未压缩 ${kb(onDemand.raw)}；brotli ${kb(onDemand.brotli)}`);
+for (const [pkg, size] of ranked(onDemand.byPackage)) {
   console.log(`  ${pkg.padEnd(26)} ${kb(size)}`);
 }
 console.log(`全量引入 antd + Ant Design X：${kb(full.total)}（gzip）`);
-for (const [pkg, size] of [...full.byPackage.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5)) {
+for (const [pkg, size] of ranked(full.byPackage)) {
   console.log(`  ${pkg.padEnd(26)} ${kb(size)}`);
 }

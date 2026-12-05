@@ -109,7 +109,8 @@ const SHOTS = [
   { file: '17-create-room', s: 'create-room', size: DESKTOP, wait: 700 },
   { file: '18-create-room-search', s: 'create-room-search', size: DESKTOP, act: ['typecss:[data-shot="invite"] input:小'], wait: 700 },
   { file: '19-members', s: 'members', size: DESKTOP, act: ['typecss:.cx-member-search input:大'], wait: 700 },
-  { file: '20-bots', s: 'bots', size: DESKTOP, wait: 600 },
+  // 鼠标停在自己创建的那一行上：露出「资料与设置」的齿轮
+  { file: '20-bots', s: 'bots', size: DESKTOP, act: ['hoverel:[data-shot="bot-b_tang"] .cx-roster-main:0'], wait: 600 },
   { file: '21-bot-new', s: 'bot-new', size: DESKTOP, wait: 700 },
   { file: '22-bot-edit', s: 'bot-edit', size: DESKTOP, wait: 700 },
   { file: '23-rename', s: 'rename', size: DESKTOP, wait: 600 },
@@ -134,6 +135,12 @@ const SHOTS = [
   { file: '40-mobile-members', s: 'm-members', size: MOBILE, wait: 700 },
   { file: '41-mobile-welcome', s: 'm-welcome', size: MOBILE, wait: 600 },
   { file: '42-mobile-cover', s: 'cover', size: MOBILE, act: ['tapcss:#msg-h11 .cx-stack'], wait: 300 },
+  // ---------- 伙伴界面：非创建者看到的资料面板、手机端的名册和设置面板 ----------
+  { file: '43-bot-panel-readonly', s: 'bot-panel-readonly', size: DESKTOP, wait: 700 },
+  { file: '44-mobile-bots', s: 'm-bots', size: MOBILE, wait: 700 },
+  { file: '45-mobile-bot-panel', s: 'm-bot-panel', size: MOBILE, wait: 800 },
+  // 第一次打开别人的团队机器人：对话还是空的，先是一张名片
+  { file: '46-bot-welcome', s: 'bot-welcome', size: DESKTOP, wait: 700 },
 ];
 
 fs.mkdirSync(outDir, { recursive: true });
