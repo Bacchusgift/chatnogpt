@@ -67,7 +67,7 @@ export function BotProfilePanel({ isMobile }: { isMobile: boolean }) {
       onClose={close}
       rootClassName="cx-bot-panel"
       classNames={{ header: 'cx-drawer-head', body: 'cx-drawer-body' }}
-      title={<span className="cx-drawer-title">{editable ? '伙伴设置' : '伙伴资料'}</span>}
+      title={<span className="cx-drawer-title">{editable ? '机器人设置' : '机器人资料'}</span>}
       footer={
         editable ? (
           <div className="cx-bot-panel-foot">
@@ -131,7 +131,7 @@ export function BotProfilePanel({ isMobile }: { isMobile: boolean }) {
                 <span className="cx-bot-fact-value">{botModelName(bot)}</span>
               </div>
               <div className="cx-bot-fact">
-                <span className="cx-bot-fact-label">在群里</span>
+                <span className="cx-bot-fact-label">群聊</span>
                 <span className="cx-bot-fact-value is-muted">{BOT_GROUP_NOTE}</span>
               </div>
               <div className="cx-bot-fact">

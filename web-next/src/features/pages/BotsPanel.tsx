@@ -5,7 +5,7 @@ import { app, openView, startChatWith } from '../../store/app';
 import { BotTag } from '../ui/BotTag';
 
 /**
- * 伙伴名册里的一行：大头像、名字、可见范围标签、用的哪个模型、一句话介绍；
+ * 机器人名册里的一行：大头像、名字、可见范围标签、用的哪个模型、一句话介绍；
  * 不是自己创建的，再带一句谁创建的。
  */
 function RosterRow({ botId }: { botId: string }) {
@@ -35,13 +35,13 @@ function RosterRow({ botId }: { botId: string }) {
         </span>
       </button>
       {mine ? (
-        <Tooltip title="资料与设置">
+        <Tooltip title="机器人设置">
           <Button
             type="text"
             shape="circle"
             className="cx-roster-gear"
             icon={<SettingOutlined />}
-            aria-label="资料与设置"
+            aria-label="机器人设置"
             onClick={() => startChatWith(bot.id, { botPanel: true })}
           />
         </Tooltip>
@@ -70,7 +70,7 @@ function RosterGroup({ title, ids, empty }: { title: string; ids: string[]; empt
 }
 
 /**
- * 机器人页：一本伙伴名册。像即时通讯软件里的联系人列表，不是后台的卡片墙。
+ * 机器人页：一本名册。像即时通讯软件里的联系人列表，不是后台的卡片墙。
  * 「我的」是自己创建的；「团队的」是别人创建、设成了团队可见的。
  */
 export function BotsPanel() {
@@ -108,7 +108,7 @@ export function BotsPanel() {
         <RosterGroup
           title="团队的"
           ids={team}
-          empty={<>还没有团队伙伴。把自己的机器人设成「团队」，其他人就能在这里看到它。</>}
+          empty={<>还没有团队可见的机器人。把自己的机器人设成「团队」，其他人就能在这里看到它。</>}
         />
       </div>
     </div>

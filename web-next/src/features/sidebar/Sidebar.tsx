@@ -9,20 +9,27 @@ import { Conversations } from '@ant-design/x';
 import {
   app, createProject, isBotChat, moveConversation, openConversation, openView, setArchived, togglePin, toggleProjectOpen,
 } from '../../store/app';
-import { ME, type Conv } from '../../mock/data';
+import type { Conv } from '../../mock/data';
 import { ACCENTS } from '../../theme/tokens';
 import { BotTag } from '../ui/BotTag';
 
 type ConvItem = NonNullable<React.ComponentProps<typeof Conversations>['items']>[number];
 
-/** 侧栏里一段和机器人的对话：头像 + 名字 + 可见范围标签 + 未读点。 */
-function BotConvLabel({ peerId, title, unread, deleted }: { peerId: string; title: string; unread?: number; deleted?: boolean }) {
+/**
+ * 侧栏里一段和机器人的对话：头像 + 名字 + 可见范围标签 + 未读点。
+ * 它正在思考或正在输出时，头像外面有一圈呼吸的光环。
+ */
+function BotConvLabel({ convId, peerId, title, unread, deleted }: { convId: string; peerId: string; title: string; unread?: number; deleted?: boolean }) {
   const bot = app.use(s => s.bots.find(b => b.id === peerId));
+  const live = app.use(s =>
+    (s.thinking?.convId === convId && s.thinking.senderId === peerId) ||
+    !!s.messages[convId]?.some(m => m.senderId === peerId && m.typing),
+  );
   return (
-    <span className="cx-conv-label">
+    <span className={live ? 'cx-conv-label is-live' : 'cx-conv-label'}>
       <Avatar size={20} className="cx-bot-avatar">{bot?.emoji ?? '·'}</Avatar>
       <span className="cx-conv-name cngp-ellipsis">{bot?.name ?? title}</span>
-      {deleted ? <Tag variant="filled" className="cx-mini-tag is-muted">已删除</Tag> : <BotTag bot={bot} />}
+      {deleted ? <Tag variant="outlined" className="cx-bot-tag is-private">已删除</Tag> : <BotTag bot={bot} />}
       {unread ? (
         <span className="cx-conv-extra">
           <Badge dot color="var(--cngp-accent)" />
@@ -34,7 +41,7 @@ function BotConvLabel({ peerId, title, unread, deleted }: { peerId: string; titl
 
 function convItem(c: Conv): ConvItem {
   if (isBotChat(c) && c.peerId) {
-    return { key: c.id, label: <BotConvLabel peerId={c.peerId} title={c.title} unread={c.unread} deleted={c.peerBotDeleted} /> };
+    return { key: c.id, label: <BotConvLabel convId={c.id} peerId={c.peerId} title={c.title} unread={c.unread} deleted={c.peerBotDeleted} /> };
   }
   const extra = (
     <span className="cx-conv-extra">
@@ -103,8 +110,8 @@ export function SidebarBody({ inDrawer = false }: { inDrawer?: boolean }) {
   const accent = app.use(s => s.accent);
   const me = app.use(s => s.me);
   const bots = app.use(s => s.bots);
-  // 我能用的机器人：自己创建的 + 团队可见的
-  const botCount = bots.filter(b => !b.deleted && (b.isPublic || b.ownerId === ME.id)).length;
+  // 和机器人的对话里有没读的：底部「机器人」图标上点一个小圆点
+  const botUnread = app.use(s => s.convs.some(c => !c.archived && c.unread && isBotChat(c)));
 
   // 和机器人的对话单独成一组，排在最上面；其余分组里不再出现它们
   const groups = useMemo(() => {
@@ -161,20 +168,10 @@ export function SidebarBody({ inDrawer = false }: { inDrawer?: boolean }) {
         <span className="cx-side-brand-name">ChatNoGPT</span>
       </div>
 
+      {/* 顶部只有一个主入口。搜索、机器人、插件收到底部那一排图标里（见侧栏末尾） */}
       <nav className="cx-side-nav">
         <Button type="text" block className="cx-nav-btn is-primary" icon={<PlusOutlined />} data-shot="nav-new" onClick={() => app.set({ modal: { kind: 'newConv' } })}>
           <span className="cx-nav-label">新建会话</span>
-        </Button>
-        <Button type="text" block className="cx-nav-btn" icon={<RobotOutlined />} data-shot="nav-bots" onClick={() => openView('bots')}>
-          <span className="cx-nav-label">机器人</span>
-          <Tag variant="filled" className="cx-mini-tag is-muted">{botCount}</Tag>
-        </Button>
-        <Button type="text" block className="cx-nav-btn" icon={<SearchOutlined />} data-shot="nav-search" onClick={() => app.set({ modal: { kind: 'search', scope: 'all' } })}>
-          <span className="cx-nav-label">搜索</span>
-          <kbd className="cx-kbd">⌘P</kbd>
-        </Button>
-        <Button type="text" block className="cx-nav-btn" icon={<AppstoreOutlined />} data-shot="nav-plugins" onClick={() => openView('plugins')}>
-          <span className="cx-nav-label">插件</span>
         </Button>
       </nav>
 
@@ -241,6 +238,19 @@ export function SidebarBody({ inDrawer = false }: { inDrawer?: boolean }) {
       </div>
 
       <div className="cx-side-foot">
+        <div className="cx-side-tools" data-shot="side-tools">
+          <Tooltip title="搜索" placement="top">
+            <Button type="text" shape="circle" className="cx-side-tool" aria-label="搜索" data-shot="nav-search" icon={<SearchOutlined />} onClick={() => app.set({ modal: { kind: 'search', scope: 'all' } })} />
+          </Tooltip>
+          <Tooltip title="机器人" placement="top">
+            <Button type="text" shape="circle" className="cx-side-tool" aria-label="机器人" data-shot="nav-bots" icon={<RobotOutlined />} onClick={() => openView('bots')}>
+              {botUnread ? <Badge dot color="var(--cngp-accent)" className="cx-side-tool-dot" /> : null}
+            </Button>
+          </Tooltip>
+          <Tooltip title="插件" placement="top">
+            <Button type="text" shape="circle" className="cx-side-tool" aria-label="插件" data-shot="nav-plugins" icon={<AppstoreOutlined />} onClick={() => openView('plugins')} />
+          </Tooltip>
+        </div>
         <Dropdown menu={accountMenu} trigger={['click']} placement="topRight">
           <button type="button" className="cx-account" data-shot="account">
             <Avatar size={28} className="cx-user-avatar" style={{ backgroundColor: me.color }}>{me.nickname.slice(0, 1)}</Avatar>

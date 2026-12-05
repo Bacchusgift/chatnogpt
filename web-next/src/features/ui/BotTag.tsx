@@ -9,7 +9,7 @@ export function BotTag({ bot, withTip = true }: { bot: Pick<Bot, 'isPublic'> | u
   if (!bot) return null;
   const team = bot.isPublic;
   const tag = (
-    <Tag variant="filled" className={team ? 'cx-bot-tag is-team' : 'cx-bot-tag is-private'}>
+    <Tag variant="outlined" className={team ? 'cx-bot-tag is-team' : 'cx-bot-tag is-private'}>
       {team ? BOT_VISIBILITY.team.label : BOT_VISIBILITY.private.label}
     </Tag>
   );

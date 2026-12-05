@@ -1,6 +1,7 @@
-/* ChatNoGPT 布局与少量自写样式。
+/* ChatNoGPT 布局与少量自写样式。方向 C「深空光晕」。
    规矩：组件外观走 ConfigProvider 的 token；这里只放
-   ① 布局（壳子、侧栏、对话区、输入框区）② 动画零件（思考中、打字机光标、密文透视）③ 插槽内容的排版。 */
+   ① 布局（壳子、侧栏、对话区、输入框区）② 光晕、玻璃、动画零件 ③ 插槽内容的排版。
+   字号只有 12 / 14 / 16 / 20 / 28；圆角只有 8 / 12 / 20 / 胶囊，输入框外壳单独 24。 */
 
 /* ================= 壳子 ================= */
 .cx-shell {
@@ -20,7 +21,7 @@
 
 /* ================= 侧栏 ================= */
 .cx-sidebar {
-  width: 272px;
+  width: 264px;
   flex: none;
   display: flex;
   flex-direction: column;
@@ -37,75 +38,58 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  height: 56px;
+  height: 52px;
   flex: none;
-  padding: 0 16px 0 18px;
+  padding: 0 18px;
 }
 .cx-logo {
-  width: 26px;
-  height: 26px;
+  width: 20px;
+  height: 20px;
   display: grid;
   place-items: center;
   color: var(--cngp-t1);
 }
 .cx-side-brand-name {
   flex: 1;
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 600;
-  letter-spacing: -0.2px;
 }
+
+/* 顶部只有一个主入口 */
 .cx-side-nav {
   flex: none;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 2px 12px 8px;
+  padding: 4px 12px 10px;
 }
-.cx-sidebar .cx-nav-btn.ant-btn {
+.cx-sidebar .cx-nav-btn.is-primary.ant-btn {
   justify-content: flex-start;
   gap: 10px;
   height: 36px;
-  padding: 0 10px;
-  border-radius: 10px;
-  color: var(--cngp-t2);
-  font-size: 14px;
-}
-.cx-sidebar .cx-nav-btn.ant-btn > .ant-btn-icon {
-  color: var(--cngp-t3);
-  font-size: 15px;
-}
-.cx-sidebar .cx-nav-btn.ant-btn:hover {
-  color: var(--cngp-t1) !important;
-  background: rgba(255, 255, 255, 0.06) !important;
-}
-.cx-sidebar .cx-nav-btn.ant-btn:hover > .ant-btn-icon {
+  padding: 0 14px 0 12px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
   color: var(--cngp-t1);
+  font-size: 14px;
+  font-weight: 500;
+  transition: background 0.15s ease-out;
+}
+.cx-sidebar .cx-nav-btn.is-primary.ant-btn > .ant-btn-icon {
+  color: var(--cngp-t2);
+  font-size: 16px;
+}
+.cx-sidebar .cx-nav-btn.is-primary.ant-btn:hover {
+  background: rgba(255, 255, 255, 0.11) !important;
+  color: var(--cngp-t1) !important;
 }
 .cx-nav-label {
   flex: 1;
   text-align: left;
-}
-.cx-sidebar .cx-nav-btn.is-primary.ant-btn {
-  color: var(--cngp-t1);
-}
-.cx-sidebar .cx-nav-btn.is-primary.ant-btn > .ant-btn-icon {
-  color: var(--cngp-t2);
-}
-.cx-kbd {
-  font-family: inherit;
-  font-size: 11px;
-  line-height: 18px;
-  padding: 0 6px;
-  border-radius: 6px;
-  border: 1px solid var(--cngp-line-strong);
-  color: var(--cngp-t3);
 }
 
 .cx-side-scroll {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 4px 12px 12px;
+  padding: 0 12px 12px;
 }
 .cx-side-section {
   display: flex;
@@ -125,24 +109,32 @@
 }
 .cx-side-section-count {
   font-weight: 400;
-  color: var(--cngp-t4);
+  color: var(--cngp-t3);
 }
 .cx-sidebar .cx-side-add.ant-btn {
+  width: 32px;
+  min-width: 32px;
+  height: 32px;
+  margin: 0 -6px 0 0;
   color: var(--cngp-t3);
+}
+.cx-sidebar .cx-side-add.ant-btn > .ant-btn-icon {
+  font-size: 16px;
 }
 .cx-sidebar .cx-side-add.ant-btn:hover {
   color: var(--cngp-t1) !important;
-  background: rgba(255, 255, 255, 0.07) !important;
+  background: rgba(255, 255, 255, 0.08) !important;
 }
 
-/* 会话条目 */
+/* 会话条目：项高 36，圆角 12 */
 .cx-sidebar .ant-conversations-item {
   height: 36px;
   min-height: 36px;
   gap: 8px;
-  padding: 0 8px;
-  border-radius: 10px;
+  padding: 0 10px;
+  border-radius: 12px;
   color: var(--cngp-t2);
+  transition: background 0.15s ease-out, color 0.15s ease-out;
 }
 .cx-sidebar .ant-conversations-item:not(.ant-conversations-item-disabled):hover {
   background: rgba(255, 255, 255, 0.05);
@@ -158,16 +150,15 @@
   color: var(--cngp-t1);
 }
 .cx-sidebar .ant-conversations-menu-icon {
-  font-size: 18px;
+  font-size: 16px;
   color: var(--cngp-t3);
   padding: 4px;
-  border-radius: 6px;
-}
-.cx-sidebar .ant-conversations-item-active .ant-conversations-menu-icon {
+  border-radius: 8px;
   opacity: 0;
+  transition: opacity 0.15s ease-out;
 }
-.cx-sidebar .ant-conversations-item-active:hover .ant-conversations-menu-icon {
-  opacity: 0.6;
+.cx-sidebar .ant-conversations-item:hover .ant-conversations-menu-icon {
+  opacity: 1;
 }
 .cx-sidebar .ant-conversations-menu-icon:hover {
   color: var(--cngp-t1);
@@ -189,46 +180,63 @@
   margin-left: auto;
 }
 .cx-bot-avatar.ant-avatar {
+  position: relative;
   background: var(--cngp-accent-soft);
   color: var(--cngp-t1);
   font-size: 0.8em;
   flex: none;
 }
+/* 机器人正在思考或输出：头像外圈一圈呼吸的光环 */
+.cx-bot-avatar.is-live::after {
+  content: '';
+  position: absolute;
+  inset: -3px;
+  border-radius: 50%;
+  border: 2px solid var(--cngp-accent);
+  animation: cngp-ring 1.6s ease-in-out infinite;
+  pointer-events: none;
+}
 .cx-user-avatar.ant-avatar {
-  color: #10120c;
+  color: #0b1020;
   font-weight: 600;
   flex: none;
 }
+
+/* 小标签：中性的那一种 */
 .cx-mini-tag.ant-tag {
   margin: 0 0 0 6px;
   padding: 0 6px;
-  border-radius: 6px;
-  font-size: 11px;
-  line-height: 16px;
-  color: var(--cngp-t3);
-  background: rgba(255, 255, 255, 0.06);
-}
-.cx-mini-tag.is-muted {
-  color: var(--cngp-t4);
-}
-.cx-mini-tag.is-accent {
-  color: var(--cngp-accent);
-  background: var(--cngp-accent-soft);
-}
-/* 机器人旁的小标签：默认中性色（消息旁的「机器人」、名册里的「私人」）；「团队」才是强调色 */
-.cx-bot-tag.ant-tag {
-  margin: 0 0 0 6px;
-  padding: 0 6px;
+  height: 18px;
   border-radius: 999px;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 16px;
   color: var(--cngp-t3);
   background: rgba(255, 255, 255, 0.07);
-  vertical-align: 1px;
 }
-.cx-bot-tag.is-team.ant-tag {
+.cx-mini-tag.is-muted {
+  /* 「已删除」是要读的信息，用第三档；第四档只留给禁用态 */
+  color: var(--cngp-t3);
+}
+/* 机器人的标签一律是描边：1px 强调色的边、强调色的字、透明底，高 18px，不抢眼 */
+.cx-bot-tag.ant-tag {
+  margin: 0 0 0 6px;
+  padding: 0 6px;
+  height: 18px;
+  border-radius: 999px;
+  font-size: 12px;
+  line-height: 16px;
+  border: 1px solid var(--cngp-accent-line);
+  background: transparent;
   color: var(--cngp-accent);
+  vertical-align: 1px;
+  transition: background 0.15s ease-out;
+}
+.cx-bot-tag.ant-tag:hover {
   background: var(--cngp-accent-soft);
+}
+.cx-bot-tag.is-private.ant-tag {
+  border-color: var(--cngp-line-strong);
+  color: var(--cngp-t3);
 }
 .cx-bot-tag-wrap {
   display: inline-flex;
@@ -245,32 +253,15 @@
   margin-left: -2px;
 }
 
-/* 和机器人的对话：顶栏是它的大头像 + 名字，点一下展开右侧的资料与设置 */
-.cx-bot-head {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-  max-width: 100%;
-  margin: -4px 0 -4px -4px;
-  padding: 4px 10px 4px 4px;
-  border: 0;
-  border-radius: 999px;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-  transition: background 0.15s ease;
-}
-.cx-bot-head:hover,
-.cx-bot-head.is-open {
-  background: rgba(255, 255, 255, 0.06);
-}
-.cx-bot-head-caret {
+/* 下拉的小三角：不用图标字体，4px 的几何三角 */
+.cx-caret {
   flex: none;
-  font-size: 9px;
-  color: var(--cngp-t4);
+  width: 0;
+  height: 0;
+  border-left: 4px solid transparent;
+  border-right: 4px solid transparent;
+  border-top: 5px solid currentColor;
+  opacity: 0.7;
 }
 
 /* 项目分组 */
@@ -292,8 +283,9 @@
   color: var(--cngp-t3) !important;
 }
 .cx-sidebar .cx-proj .ant-collapse-expand-icon {
-  color: var(--cngp-t4) !important;
+  color: var(--cngp-t3) !important;
   padding-inline-start: 2px !important;
+  font-size: 12px;
 }
 .cx-proj-name {
   display: inline-flex;
@@ -311,18 +303,41 @@
 .cx-sidebar .cx-archive-toggle.ant-btn {
   color: var(--cngp-t3);
   font-size: 12px;
-  height: 30px;
-  padding: 0 10px;
+  height: 32px;
+  padding: 0 12px;
 }
 .cx-sidebar .cx-archive-toggle.ant-btn:hover {
   color: var(--cngp-t1) !important;
 }
 
-/* 底部账号 */
+/* 底部：一排 20px 的图标（搜索、机器人、插件），下面是账号 */
 .cx-side-foot {
   flex: none;
-  padding: 10px 12px 12px;
-  border-top: 1px solid var(--cngp-line);
+  padding: 6px 12px 10px;
+}
+.cx-side-tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 4px 6px;
+}
+.cx-side-tool.ant-btn {
+  width: 40px;
+  min-width: 40px;
+  height: 40px;
+  color: var(--cngp-t3);
+}
+.cx-side-tool.ant-btn > .ant-btn-icon {
+  font-size: 20px;
+}
+.cx-side-tool.ant-btn:hover {
+  color: var(--cngp-t1) !important;
+  background: rgba(255, 255, 255, 0.07) !important;
+}
+.cx-side-tool-dot.ant-badge {
+  position: absolute;
+  top: 10px;
+  inset-inline-end: 10px;
 }
 .cx-account {
   display: flex;
@@ -337,7 +352,7 @@
   font: inherit;
   text-align: left;
   cursor: pointer;
-  transition: background 0.15s ease;
+  transition: background 0.15s ease-out;
 }
 .cx-account:hover {
   background: rgba(255, 255, 255, 0.05);
@@ -358,7 +373,7 @@
   color: var(--cngp-t3);
 }
 .cx-account-more {
-  color: var(--cngp-t4);
+  color: var(--cngp-t3);
   font-size: 16px;
 }
 .cx-accent-dot {
@@ -377,7 +392,6 @@
   display: flex;
   position: relative;
   overflow: hidden;
-  transition: padding-right 0.2s ease;
 }
 .cx-work.has-drawer {
   padding-right: 340px;
@@ -386,16 +400,61 @@
   flex: 1;
   min-width: 0;
   min-height: 0;
-  display: flex;
-  flex-direction: column;
-  /* 顶部一点若有若无的提亮，让对话区像一块被照亮的台面 */
-  background: radial-gradient(900px 420px at 50% -10%, rgba(241, 240, 234, 0.045), transparent 62%);
+  position: relative;
+  overflow: hidden;
+  background: var(--cngp-n1);
 }
+
+/*
+ * 光晕：一团，钉在输入框后面（底边正中）。它是有状态的——
+ *   空会话（idle）一团；有人思考时（thinking）亮一些并轻轻呼吸；对话进行中（chat）收暗到只剩一点。
+ * 只是一块渐变背景加透明度过渡，不用 filter: blur，所以哪里都能画、低端机也不掉帧。
+ * 最高档（密文）下思考时光晕用 thinking-cover：亮，但不放到最亮，密文要看得清。
+ */
+.cx-halo {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(46% 32% at 50% calc(100% - 56px), rgba(var(--cngp-halo-core), 0.46) 0%, rgba(var(--cngp-halo-core), 0.16) 48%, transparent 100%),
+    radial-gradient(84% 52% at 50% calc(100% - 40px), rgba(var(--cngp-halo-edge), 0.2) 0%, transparent 72%);
+  opacity: 0.2;
+  transition: opacity 0.26s ease-out, transform 0.26s ease-out;
+  will-change: opacity, transform;
+  /* 最底下那一截（输入框下面的声明所在）收掉，声明读得清 */
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 64px), transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 64px), transparent 100%);
+}
+.cx-chat[data-halo='idle'] .cx-halo {
+  opacity: 1;
+}
+.cx-chat[data-halo='chat'] .cx-halo {
+  opacity: 0.2;
+}
+.cx-chat[data-halo='thinking'] .cx-halo,
+.cx-chat[data-halo='thinking-cover'] .cx-halo {
+  opacity: 1;
+  transform: scale(1.06);
+  animation: cngp-halo 2.4s ease-in-out infinite;
+}
+.cx-chat[data-halo='thinking-cover'] .cx-halo {
+  opacity: 0.72;
+}
+
+/* 顶栏：一条玻璃，浮在内容上面。只有「会话名 + 人数」和一个「…」 */
 .cx-head {
-  flex: none;
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 3;
   height: 56px;
   display: flex;
   align-items: center;
+  background: var(--cngp-glass-bar);
+  -webkit-backdrop-filter: var(--cngp-blur);
+  backdrop-filter: var(--cngp-blur);
 }
 /* 顶栏、消息、输入框共用的一条栏：内容宽 760，两侧各留 16 */
 .cx-column {
@@ -415,17 +474,16 @@
   flex: 1;
   min-width: 0;
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: 8px;
 }
 .cx-head-name {
-  font-size: 16px;
+  font-size: 14px;
   font-weight: 600;
-  letter-spacing: -0.2px;
 }
 .cx-head-meta {
   flex: none;
-  font-size: 13px;
+  font-size: 14px;
   color: var(--cngp-t3);
 }
 .cx-head-actions {
@@ -435,18 +493,55 @@
   gap: 2px;
 }
 .cx-head-btn.ant-btn {
-  color: var(--cngp-t3);
+  width: 36px;
+  min-width: 36px;
+  height: 36px;
+  color: var(--cngp-t2);
+}
+.cx-head-btn.ant-btn > .ant-btn-icon {
+  font-size: 20px;
 }
 .cx-head-btn.ant-btn:hover {
   color: var(--cngp-t1) !important;
-  background: rgba(255, 255, 255, 0.07) !important;
-}
-.cx-head-btn.is-on.ant-btn {
-  color: var(--cngp-t1);
-  background: rgba(255, 255, 255, 0.09);
+  background: rgba(255, 255, 255, 0.08) !important;
 }
 
-/* 消息列表 */
+/* 和机器人的对话：顶栏左边是它的小头像和名字，点一下展开右侧的资料与设置 */
+.cx-bot-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+  margin: -4px 0 -4px -6px;
+  padding: 4px 12px 4px 6px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.15s ease-out;
+}
+.cx-bot-head:hover,
+.cx-bot-head.is-open {
+  background: rgba(255, 255, 255, 0.07);
+}
+.cx-bot-head .cx-caret {
+  color: var(--cngp-t3);
+}
+
+/* 内容区铺满，顶栏和输入框浮在它上面 */
+.cx-stage-body {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+/* 消息列表：上下各给顶栏和输入框留出位置 */
 .cx-list-wrap {
   position: relative;
   flex: 1;
@@ -467,7 +562,7 @@
   box-sizing: border-box;
   max-width: 792px;
   margin: 0 auto;
-  padding: 8px 16px 12px;
+  padding: 68px 16px calc(var(--cx-composer-h, 96px) + 12px);
 }
 .cx-list-wrap .ant-bubble-start:not(.ant-bubble-divider) {
   padding-inline-end: 14%;
@@ -476,46 +571,60 @@
   padding-inline-start: 14%;
 }
 .cx-msg.ant-bubble {
-  padding-block: 10px;
+  padding-block: 8px;
   animation: cngp-rise 0.18s ease-out;
 }
 .cx-msg-own.ant-bubble {
-  padding-block: 6px 10px;
+  padding-block: 6px 8px;
 }
 .cx-msg-header.ant-bubble-header {
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
+  flex-direction: row;
+  align-items: baseline;
+  gap: 6px;
   margin-bottom: 2px;
   min-width: 0;
-}
-.cx-msg-own .cx-msg-header.ant-bubble-header {
-  align-items: flex-end;
 }
 .cx-msg-body.ant-bubble-body {
   min-width: 0;
 }
+
+/* 名字那一行：名字（群里带颜色）、机器人的描边标签、时间（悬停才出现）、「已思考 N 秒」 */
 .cx-name {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: 6px;
   min-height: 20px;
-  font-size: 13px;
-  font-weight: 500;
   color: var(--cngp-t2);
 }
+.cx-name-text {
+  font-size: 14px;
+  font-weight: 500;
+  color: inherit;
+}
+.cx-stamp {
+  font-size: 12px;
+  color: var(--cngp-t3);
+  opacity: 0;
+  transition: opacity 0.15s ease-out;
+}
+.cx-msg:hover .cx-stamp,
+.cx-msg:focus-within .cx-stamp {
+  opacity: 1;
+}
 .cx-thought {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 6px;
-  margin-top: 2px;
+  gap: 4px;
   font-size: 12px;
   line-height: 18px;
   color: var(--cngp-t3);
 }
+.cx-thought .anticon {
+  font-size: 12px;
+}
 .cx-msg .cx-text {
   font-size: 16px;
-  line-height: 1.75;
+  line-height: 1.65;
   white-space: pre-wrap;
   word-break: break-word;
   color: var(--cngp-t1);
@@ -528,25 +637,24 @@
   margin-top: 8px;
 }
 
-/* 别人的消息：平铺无底；自己的消息：右侧气泡 */
+/* 别人的消息：平铺无底；自己的消息：右侧气泡，强调色的深色版做底、浅色版做字——全屏唯一的彩色面 */
 .cx-msg-ai .ant-bubble-content {
   padding: 2px 0 0;
 }
 .cx-msg-own .ant-bubble-content.ant-bubble-content-filled {
-  background: #222221;
-  border: 1px solid rgba(255, 255, 255, 0.05);
-  padding: 10px 16px;
-  border-radius: 18px;
-  transition: background 0.15s ease;
-}
-.cx-msg-own:hover .ant-bubble-content.ant-bubble-content-filled {
-  background: #272726;
+  background: var(--cngp-bubble-bg);
+  border: 0;
+  padding: 9px 16px;
+  border-radius: 20px;
+  color: var(--cngp-bubble-text);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 .cx-msg-own .cx-text {
-  line-height: 1.65;
+  line-height: 1.6;
+  color: var(--cngp-bubble-text);
 }
 
-/* 悬停出现的操作条：占位固定高度，出现时不推挤内容 */
+/* 操作条：一律悬停才出现（键盘聚焦、触屏点一下也算）。占位固定高度，出现时不推挤内容 */
 .cx-msg-footer.ant-bubble-footer {
   margin-block-start: 2px;
 }
@@ -554,7 +662,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 28px;
+  min-height: 24px;
   flex-wrap: wrap;
 }
 .cx-foot.is-end {
@@ -564,16 +672,14 @@
   display: flex;
   align-items: center;
   opacity: 0;
-  transition: opacity 0.15s ease;
+  transition: opacity 0.15s ease-out;
 }
 .cx-msg:hover .cx-foot-actions,
-.cx-msg:focus-within .cx-foot-actions,
-.cx-msg-ai.is-last .cx-foot-actions {
+.cx-msg:focus-within .cx-foot-actions {
   opacity: 1;
 }
-/* 触屏没有悬停：只有最后一条常驻操作条，其余的点一下消息才出现 */
+/* 触屏没有悬停：点一下消息才出现 */
 @media (hover: none) {
-  .cx-msg.is-last-any .cx-foot-actions,
   .cx-msg:focus .cx-foot-actions,
   .cx-msg:focus-within .cx-foot-actions {
     opacity: 1;
@@ -585,44 +691,34 @@
 .cx-msg.ant-bubble:focus-visible > .ant-bubble-body {
   outline: 2px solid var(--cngp-line-strong);
   outline-offset: 4px;
-  border-radius: 8px;
+  border-radius: 12px;
 }
+/* 图标 16px，一格里放一个，格和格中心相距 28px。图标是图形不是文字，颜色压到 52% 的白（约 4.4:1），不抢正文 */
 .cx-actions.ant-actions-list {
   gap: 0;
 }
-.cx-foot .ant-actions-item {
-  height: 28px;
-  min-width: 28px;
-  padding: 0 6px;
-  border-radius: 8px;
-  color: var(--cngp-t3);
-  font-size: 16px;
-  cursor: pointer;
-  transition: color 0.15s ease, background 0.15s ease;
-}
-.cx-foot .ant-actions-item:hover {
-  color: var(--cngp-t1);
-  background: rgba(255, 255, 255, 0.08);
-}
-.cx-foot .ant-actions-feedback-item-like + .ant-actions-feedback-item-dislike {
-  margin-left: 2px;
-}
+.cx-foot .ant-actions-item,
 .cx-foot .cx-action-item {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   height: 28px;
   min-width: 28px;
-  padding: 0 6px;
+  padding: 0;
   border-radius: 8px;
-  color: var(--cngp-t3);
+  color: rgba(236, 238, 242, 0.52);
   font-size: 16px;
   cursor: pointer;
-  transition: color 0.15s ease, background 0.15s ease;
+  transition: color 0.15s ease-out, background 0.15s ease-out;
 }
+.cx-foot .ant-actions-item:hover,
 .cx-foot .cx-action-item:hover {
   color: var(--cngp-t1);
   background: rgba(255, 255, 255, 0.08);
+}
+/* 赞过或踩过：那个图标用强调色 */
+.cx-foot .is-voted {
+  color: var(--cngp-accent);
 }
 .cx-foot-actions .cx-reactions {
   margin-left: 4px;
@@ -642,8 +738,8 @@
 }
 .cx-msg.is-flash > .ant-bubble-content,
 .cx-msg.is-flash .cx-stack {
-  border-radius: 8px;
-  animation: cngp-flash 2.2s ease;
+  border-radius: 12px;
+  animation: cngp-flash 2.2s ease-out;
 }
 
 /* 表情回应 */
@@ -660,7 +756,7 @@
   font: inherit;
   font-size: 12px;
   cursor: pointer;
-  transition: background 0.15s ease, border-color 0.15s ease;
+  transition: background 0.15s ease-out, border-color 0.15s ease-out;
 }
 .cx-react-chip:hover {
   background: rgba(255, 255, 255, 0.08);
@@ -680,7 +776,8 @@
   padding: 0;
   background: var(--cngp-n3);
   border: 1px solid var(--cngp-line-strong);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  border-radius: 12px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.32), 0 12px 32px -8px rgba(0, 0, 0, 0.56);
 }
 .cx-quote-pop .ant-popover-inner-content {
   padding: 0;
@@ -721,21 +818,24 @@
 .cx-quote-pop-icon {
   align-self: center;
   font-size: 12px;
-  color: var(--cngp-t4);
+  color: var(--cngp-t3);
 }
 
-/* 时间分割线 */
+/* 跨天的一行居中小字，不画横线 */
 .cx-list .cx-divider.ant-divider {
-  margin: 14px 0 6px;
+  justify-content: center;
+  margin: 12px 0 4px;
 }
+/* antd 6 的分割线是两个 .ant-divider-rail 子元素，不是伪元素 */
 .cx-list-wrap .cx-list .cx-divider.ant-divider::before,
-.cx-list-wrap .cx-list .cx-divider.ant-divider::after {
+.cx-list-wrap .cx-list .cx-divider.ant-divider::after,
+.cx-list-wrap .cx-list .cx-divider .ant-divider-rail {
   display: none;
 }
 .cx-list .cx-divider .ant-divider-inner-text {
-  padding: 2px 10px;
+  padding: 2px 8px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.05);
+  background: transparent;
   font-size: 12px;
   line-height: 18px;
   color: var(--cngp-t3);
@@ -745,56 +845,95 @@
   padding-block: 0;
 }
 
-/* 「思考中 · Ns」 */
+/* 开启系统通知的引导：消息流末尾的一行小字 */
+.cx-msg-sys.ant-bubble {
+  padding-block: 4px 8px;
+  padding-inline-end: 0;
+}
+.cx-msg-sys .ant-bubble-content {
+  width: 100%;
+}
+.cx-sysrow {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 24px;
+  color: var(--cngp-t3);
+}
+.cx-sysrow > .anticon {
+  font-size: 16px;
+}
+.cx-sysrow .ant-btn-link {
+  height: 24px;
+  padding: 0 4px;
+  font-size: 12px;
+}
+.cx-sysrow .ant-btn-text:not(.ant-btn-link) {
+  width: 32px;
+  min-width: 32px;
+  height: 32px;
+  margin: -4px 0;
+  color: var(--cngp-t3);
+}
+
+/* 「思考中 · Ns」：一个会呼吸的小圆点（不是三个点）+ 秒数 + 一行正在做什么 */
 .cx-msg-thinking .ant-bubble-content {
   padding-top: 2px;
+}
+.cx-thinking {
+  padding-block: 2px;
 }
 .cx-thinking-body {
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 28px;
-  font-size: 16px;
+  min-height: 24px;
+}
+.cx-thinking-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--cngp-accent);
+  box-shadow: 0 0 12px rgba(var(--cngp-halo-core), 0.85);
+  animation: cngp-pulse 1.4s ease-in-out infinite;
 }
 .cx-thinking-text {
+  font-size: 14px;
   font-weight: 600;
-  background: linear-gradient(90deg, var(--cngp-t4) 20%, var(--cngp-t1) 50%, var(--cngp-t4) 80%);
-  background-size: 200% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  animation: cngp-shimmer 1.6s linear infinite;
-}
-.cx-thinking-dots {
-  display: inline-flex;
-  gap: 3px;
-}
-.cx-thinking-dots i {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--cngp-t2);
-  animation: cngp-dot 1.2s infinite;
-}
-.cx-thinking-dots i:nth-child(2) {
-  animation-delay: 0.15s;
-}
-.cx-thinking-dots i:nth-child(3) {
-  animation-delay: 0.3s;
+  color: var(--cngp-t1);
 }
 .cx-thinking-sec {
-  font-size: 13px;
+  font-size: 14px;
   color: var(--cngp-t3);
 }
+.cx-thinking-step {
+  margin-left: 4px;
+  font-size: 12px;
+  color: var(--cngp-t2);
+}
+.cngp-lite .cx-thinking-dot {
+  animation: none;
+}
 
-/* 回到底部 */
+/* 回到底部：一枚玻璃圆钮，浮在输入框上方 */
 .cx-to-bottom.ant-btn {
   position: absolute;
   left: 50%;
-  bottom: 12px;
+  bottom: calc(var(--cx-composer-h, 96px) + 12px);
   transform: translateX(-50%);
+  width: 36px;
+  height: 36px;
   color: var(--cngp-t2);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4), 0 0 0 1px var(--cngp-line);
+  background: var(--cngp-glass-bg);
+  -webkit-backdrop-filter: var(--cngp-blur);
+  backdrop-filter: var(--cngp-blur);
+  box-shadow: 0 0 0 1px var(--cngp-line-strong), 0 1px 2px rgba(0, 0, 0, 0.24), 0 8px 24px -8px rgba(0, 0, 0, 0.6);
+}
+.cx-to-bottom.ant-btn > .ant-btn-icon {
+  font-size: 16px;
 }
 
 /* 编辑自己的消息 */
@@ -835,6 +974,10 @@
 .cx-stack.is-covered .cx-cover {
   display: block;
 }
+/* 密文比正文淡一档，一眼看得出现在是伪装状态；68% 的白在光晕上也不低于 4.5:1 */
+.cx-stack.is-covered .cx-cover .cx-text {
+  color: var(--cngp-t2);
+}
 .cx-stack.is-covered .cx-real {
   visibility: hidden;
 }
@@ -851,122 +994,214 @@
   width: min(320px, 100%);
   aspect-ratio: 16 / 10;
   margin-top: 8px;
-  border-radius: 12px;
+  border-radius: 20px;
   background: rgba(255, 255, 255, 0.06);
   display: grid;
   place-items: center;
   font-size: 14px;
   color: var(--cngp-t3);
 }
+/* 光圈：和圆孔一样大，颜色跟强调色；和「思考中」的小圆点是同一种光 */
 .cx-torch {
   position: fixed;
   left: -9999px;
   top: -9999px;
-  /* 光圈和圆孔一样大：圆孔半径是 --hole，光圈直径就是它的两倍 */
   width: calc(var(--hole) * 2);
   height: calc(var(--hole) * 2);
   transform: translate(-50%, -50%);
   border-radius: 50%;
   border: 1px solid var(--cngp-accent-line);
-  box-shadow: 0 0 28px var(--cngp-accent-soft), inset 0 0 34px rgba(0, 0, 0, 0);
+  box-shadow: 0 0 28px rgba(var(--cngp-halo-core), 0.22), inset 0 0 0 1px rgba(var(--cngp-halo-core), 0.08);
   pointer-events: none;
   z-index: 2000;
   opacity: 0;
-  transition: opacity 0.18s ease;
+  transition: opacity 0.18s ease-out;
 }
 .cx-torch.is-on {
   opacity: var(--reveal-alpha, 1);
   animation: cngp-torch 2.4s ease-in-out infinite;
 }
+.cngp-lite .cx-torch.is-on {
+  animation: none;
+}
 
 /* ================= 输入框 ================= */
+/*
+ * 输入框浮在内容上面，所以它多高，消息列表底部就留多少（--cx-composer-h 由 ChatStage 写进来）。
+ */
 .cx-composer-zone {
-  flex: none;
-  padding-top: 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  background: linear-gradient(transparent, var(--cngp-n1) 36%);
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 2;
+  padding-top: 24px;
+  pointer-events: none;
 }
-.cx-composer,
-.cx-notif-wrap {
+.cx-composer {
   box-sizing: border-box;
   width: 100%;
   max-width: 792px;
   margin: 0 auto;
   padding: 0 16px;
+  pointer-events: auto;
 }
 .cx-composer .ant-suggestion {
   display: block;
 }
-.cx-sender-wrap {
-  display: block;
-}
+/* 玻璃：半透明的面 + 背景模糊 + 1px 光环 + 顶部内高光 + 贴地和环境的阴影 */
 .cx-sender.ant-sender {
-  background: var(--cngp-n2);
-  border-color: var(--cngp-line-strong);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
-  transition: border-color 0.18s ease, box-shadow 0.18s ease;
+  background: var(--cngp-glass-bg);
+  -webkit-backdrop-filter: var(--cngp-blur);
+  backdrop-filter: var(--cngp-blur);
+  border: 0;
+  border-radius: 24px;
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.12),
+    0 1px 2px rgba(0, 0, 0, 0.24),
+    0 12px 32px -8px rgba(0, 0, 0, 0.5),
+    var(--cngp-highlight);
+  transition: box-shadow 0.18s ease-out;
 }
 .cx-sender.ant-sender:focus-within {
-  border-color: rgba(255, 255, 255, 0.2);
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.3);
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.2),
+    0 1px 2px rgba(0, 0, 0, 0.24),
+    0 16px 40px -8px rgba(0, 0, 0, 0.55),
+    var(--cngp-highlight);
 }
 .cx-sender .ant-sender-content {
   flex-wrap: wrap;
-  gap: 6px 8px;
-  padding: 6px 14px 2px;
+  gap: 4px;
+  padding: 10px 10px 10px 12px;
+}
+.cx-sender .ant-sender-prefix,
+.cx-sender .ant-sender-actions-list {
+  flex: none;
+  align-self: flex-end;
+  display: inline-flex;
+  align-items: center;
+}
+.cx-sender .ant-sender-actions-list {
+  gap: 4px;
 }
 .cx-sender .ant-sender-input {
-  padding: 8px 0 6px;
-  font-size: 15px;
-}
-/* 输入区下面的一条工具栏：左边工具，右边模型和发送 */
-.cx-sender .ant-sender-footer {
-  padding: 0 10px 10px;
-}
-.cx-bar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.cx-bar-left,
-.cx-bar-right {
-  display: flex;
-  align-items: center;
-  gap: 2px;
+  flex: 1 1 0;
+  width: auto;
   min-width: 0;
+  padding: 8px 2px;
+  font-size: 16px;
+  line-height: 1.6;
 }
-.cx-bar-right {
-  margin-left: auto;
-  gap: 6px;
-}
-.cx-bar-left .ant-attachment,
-.cx-bar-left .ant-attachment-placeholder,
-.cx-bar-left .ant-upload-drag {
+/* 「+」：20px 的图标，36px 的圆钮 */
+.cx-sender .ant-sender-prefix .ant-attachment,
+.cx-sender .ant-sender-prefix .ant-attachment-placeholder,
+.cx-sender .ant-sender-prefix .ant-upload-drag {
   display: inline-flex;
   width: auto;
   border: 0;
   background: transparent;
   padding: 0;
 }
+.cx-sender .ant-sender-prefix .ant-attachment-placeholder {
+  height: 36px;
+  align-items: center;
+}
+.cx-sender .ant-sender-prefix .ant-attachment-list:not(:has(.ant-file-card)) {
+  display: none;
+}
+.cx-plus.ant-btn {
+  width: 36px;
+  min-width: 36px;
+  height: 36px;
+  color: var(--cngp-t2);
+}
+.cx-plus.ant-btn > .ant-btn-icon {
+  font-size: 20px;
+}
+.cx-plus.ant-btn:disabled {
+  color: var(--cngp-t4);
+}
+/* 「模型」胶囊：三样东西里的第二样 */
+.cx-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 220px;
+  height: 32px;
+  padding: 0 10px 0 9px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--cngp-t2);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+  transition: background 0.15s ease-out, color 0.15s ease-out;
+}
+.cx-pill:hover,
+.cx-pill[aria-expanded='true'] {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--cngp-t1);
+}
+.cx-pill-icon.anticon {
+  font-size: 16px;
+  color: var(--cngp-t3);
+}
+.cx-pill-emoji {
+  font-size: 14px;
+  line-height: 1;
+}
+.cx-pill-flag.anticon {
+  font-size: 16px;
+  color: var(--cngp-accent);
+}
+.cx-pill .cx-caret {
+  color: var(--cngp-t3);
+}
+/* 发送键：36px 的圆钮。空的时候是灰的，有字以后是强调色 */
+.cx-send.ant-btn {
+  width: 36px;
+  min-width: 36px;
+  height: 36px;
+  padding: 0;
+  box-shadow: none;
+}
+.cx-send.ant-btn > .ant-btn-icon {
+  font-size: 20px;
+}
+.cx-send.ant-btn-primary {
+  background: var(--cngp-accent);
+  color: #0b1020;
+}
+.cx-send.ant-btn-primary:not(:disabled):hover {
+  background: var(--cngp-accent);
+  color: #0b1020;
+  filter: brightness(1.08);
+}
+.cx-send.ant-btn:disabled {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--cngp-t4);
+}
+.cx-sender .ant-sender-header {
+  padding: 12px 14px 0;
+}
 .cx-sender-head {
-  flex: 0 0 100%;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding-bottom: 8px;
+  padding-bottom: 10px;
   border-bottom: 1px solid var(--cngp-line);
 }
 .cx-reply-bar {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 34px;
+  min-height: 32px;
   padding: 4px 4px 4px 10px;
-  border-radius: 10px;
+  border-radius: 12px;
   background: rgba(255, 255, 255, 0.05);
-  font-size: 13px;
+  font-size: 12px;
   color: var(--cngp-t2);
 }
 .cx-reply-bar b {
@@ -978,67 +1213,18 @@
   color: var(--cngp-t3);
 }
 .cx-reply-icon {
+  font-size: 16px;
   color: var(--cngp-t3);
-}
-.cx-tool-wrap {
-  display: inline-flex;
-}
-.cx-tool.ant-btn {
-  height: 32px;
-  padding: 0 8px;
-  gap: 4px;
-  border-radius: 8px;
-  color: var(--cngp-t2);
-  font-size: 13px;
-}
-.cx-tool.ant-btn > .ant-btn-icon {
-  color: var(--cngp-t3);
-  font-size: 15px;
-}
-.cx-tool.ant-btn:hover {
-  color: var(--cngp-t1) !important;
-  background: rgba(255, 255, 255, 0.07) !important;
-}
-.cx-tool.ant-btn:hover > .ant-btn-icon {
-  color: var(--cngp-t1);
-}
-.cx-tool.is-on.ant-btn,
-.cx-tool.is-on.ant-btn > .ant-btn-icon {
-  color: var(--cngp-accent) !important;
-}
-.cx-caret {
-  font-size: 9px;
-  color: var(--cngp-t4);
-}
-.cx-model-trigger.ant-btn {
-  height: 32px;
-  max-width: 220px;
-  padding: 0 8px;
-  gap: 6px;
-  border-radius: 8px;
-  color: var(--cngp-t1);
-  font-size: 14px;
-  font-weight: 500;
-}
-.cx-model-icon.anticon {
-  color: var(--cngp-t3);
-  font-size: 14px;
-}
-.cx-model-emoji {
-  font-size: 15px;
-  line-height: 1;
-}
-.cx-sender .ant-sender-actions-btn.ant-btn-primary {
-  width: 32px;
-  min-width: 32px;
-  height: 32px;
-  box-shadow: none;
 }
 .cx-disclaimer {
   margin: 8px 0 10px;
   text-align: center;
   font-size: 12px;
-  color: var(--cngp-t3);
+  /* 它正好在光晕最亮的地方，所以用第二档，不用第三档 */
+  color: var(--cngp-t2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   padding-bottom: env(safe-area-inset-bottom, 0);
 }
 .cx-drop-hint {
@@ -1050,10 +1236,13 @@
   justify-content: center;
   gap: 8px;
   border: 1px dashed var(--cngp-accent-line);
-  border-radius: 18px;
-  background: rgba(18, 18, 17, 0.92);
+  border-radius: 24px;
+  background: rgba(14, 15, 20, 0.92);
   font-size: 14px;
   color: var(--cngp-t1);
+}
+.cx-drop-hint .anticon {
+  font-size: 20px;
 }
 .cx-att .ant-attachment-list {
   margin: 0;
@@ -1066,7 +1255,7 @@
 .cx-att .ant-file-card-image {
   width: 136px;
   height: 96px;
-  border-radius: 10px;
+  border-radius: 12px;
 }
 .cx-att .ant-file-card-image-img img {
   object-fit: cover;
@@ -1074,27 +1263,13 @@
 .cx-att .ant-file-card-list-remove {
   top: 6px;
   right: 6px;
-  width: 22px;
-  height: 22px;
-  background: rgba(8, 8, 7, 0.72);
+  width: 32px;
+  height: 32px;
+  background: rgba(14, 15, 20, 0.78);
 }
 
-/* 通知引导条 */
-.cx-notif.ant-alert {
-  border-radius: 12px;
-  border: 1px solid var(--cngp-line-strong);
-  background: var(--cngp-n2);
-  color: var(--cngp-t1);
-  padding: 8px 8px 8px 14px;
-}
-.cx-notif.ant-alert .ant-alert-icon {
-  color: var(--cngp-t3);
-}
-.cx-notif .ant-alert-action {
-  margin-inline-start: auto;
-}
-
-/* 欢迎页 */
+/* ================= 欢迎页 ================= */
+/* 一句按时段变化的问候（28px）+ 一行说明 + 三行「图标加一句话」的开场白。下面留出输入框的位置 */
 .cx-welcome {
   flex: 1;
   min-height: 0;
@@ -1102,51 +1277,32 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 32px;
-  padding: 24px 24px 5vh;
+  gap: 24px;
+  padding: 56px 24px calc(var(--cx-composer-h, 96px) + 5vh);
+  text-align: center;
 }
 .cx-welcome .cx-welcome-main.ant-welcome {
-  flex-direction: row;
-  align-items: flex-start;
-  gap: 16px;
-  text-align: left;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  text-align: center;
   background: transparent;
-}
-.cx-welcome-logo {
-  width: 48px;
-  height: 48px;
-  display: grid;
-  place-items: center;
-  border-radius: 14px;
-  background: var(--cngp-n2);
-  border: 1px solid var(--cngp-line-strong);
-  color: var(--cngp-t1);
 }
 .cx-welcome .ant-welcome-title {
   margin: 0;
   font-size: 28px;
-  font-weight: 600;
+  font-weight: 550;
   line-height: 1.25;
-  letter-spacing: -0.5px;
+  letter-spacing: -0.4px;
   color: var(--cngp-t1);
 }
 .cx-welcome .ant-welcome-description {
-  margin-top: 6px;
+  margin-top: 0;
   font-size: 14px;
   color: var(--cngp-t3);
 }
-/* 和机器人的对话还是空的：一张它的名片（居中竖排：头像、名字、介绍） */
-.cx-welcome.is-bot .cx-welcome-main.ant-welcome {
-  flex-direction: column;
-  align-items: center;
-  gap: 12px;
-  text-align: center;
-}
-.cx-welcome.is-bot .ant-welcome-icon {
+.cx-welcome .ant-welcome-icon {
   height: auto;
-}
-.cx-welcome.is-bot .ant-welcome-title {
-  font-size: 24px;
 }
 .cx-welcome-name {
   display: inline-flex;
@@ -1155,33 +1311,65 @@
 }
 .cx-welcome-hint {
   max-width: 520px;
-  margin: -6px 0 0;
-  font-size: 13px;
+  margin: -14px 0 0;
+  font-size: 14px;
   line-height: 1.7;
-  text-align: center;
   color: var(--cngp-t3);
 }
-.cx-prompts.ant-prompts {
-  max-width: 680px;
+.cx-prompt-list {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  width: min(540px, 100%);
+  gap: 2px;
 }
-.cx-prompts .ant-prompts-item {
-  border-radius: 14px;
-  border-color: var(--cngp-line);
-  background: var(--cngp-n2);
+.cx-prompt {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 44px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--cngp-t1);
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.15s ease-out;
 }
-.cx-prompts .ant-prompts-item:hover {
-  border-color: var(--cngp-line-strong);
+.cx-prompt:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+.cx-prompt-icon {
+  flex: none;
+  width: 16px;
+  display: grid;
+  place-items: center;
+  color: var(--cngp-t3);
+  font-size: 16px;
+}
+.cx-prompt-desc {
+  margin-left: auto;
+  padding-left: 16px;
+  font-size: 12px;
+  color: var(--cngp-t3);
+}
+.cx-welcome .cx-sysrow {
+  margin-top: -8px;
 }
 
-/* @ 联想 */
+/* ================= @ 联想 ================= */
 .cx-mention-popup .ant-cascader-menu {
   height: auto;
   max-height: 304px;
   overflow-y: auto;
 }
 .cx-mention-popup .ant-cascader-item {
-  padding: 7px 12px;
-  min-height: 38px;
+  padding: 6px 10px;
+  min-height: 36px;
+  border-radius: 8px;
 }
 .cx-mention-popup .ant-cascader-item-active:not(.ant-cascader-item-disabled),
 .cx-mention-popup .ant-cascader-menu-item-active:not(.ant-cascader-menu-item-disabled) {
@@ -1222,7 +1410,7 @@
 }
 .cx-soup-sec {
   padding: 14px;
-  border-radius: 12px;
+  border-radius: 20px;
   border: 1px solid var(--cngp-line);
   background: rgba(255, 255, 255, 0.025);
 }
@@ -1245,7 +1433,7 @@
 .cx-soup-cipher {
   margin: 0;
   font-size: 14px;
-  line-height: 1.75;
+  line-height: 1.65;
   white-space: pre-wrap;
   color: var(--cngp-t1);
 }
@@ -1258,7 +1446,10 @@
   gap: 6px;
   margin-top: 10px;
   font-size: 12px;
-  color: var(--cngp-t4);
+  color: var(--cngp-t3);
+}
+.cx-soup-hint .anticon {
+  font-size: 16px;
 }
 .cx-soup-tally {
   display: grid;
@@ -1271,13 +1462,13 @@
   align-items: center;
   gap: 2px;
   padding: 8px 4px;
-  border-radius: 10px;
+  border-radius: 12px;
   background: rgba(255, 255, 255, 0.04);
   font-size: 12px;
   color: var(--cngp-t3);
 }
 .cx-soup-tally-item span {
-  font-size: 18px;
+  font-size: 20px;
   font-weight: 600;
   color: var(--cngp-t1);
 }
@@ -1288,7 +1479,7 @@
 }
 .cx-soup-q {
   padding: 10px 12px;
-  border-radius: 10px;
+  border-radius: 12px;
   background: rgba(255, 255, 255, 0.04);
 }
 .cx-soup-q-text {
@@ -1317,49 +1508,39 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 13px;
+  font-size: 14px;
   color: var(--cngp-t2);
 }
 .cx-soup-tip {
   margin: 0;
   font-size: 12px;
   line-height: 1.7;
-  color: var(--cngp-t4);
+  color: var(--cngp-t3);
 }
 
 /* ================= 手机 ================= */
 @media (max-width: 767px) {
+  .cx-column,
+  .cx-composer {
+    padding: 0 12px;
+  }
   .cx-head-inner {
     gap: 4px;
   }
+  .cx-head-title {
+    justify-content: center;
+  }
   .cx-bot-head {
-    gap: 8px;
-    padding: 4px 8px 4px 3px;
-    margin: -4px 0 -4px -3px;
-  }
-  .cx-bot-head .cx-head-name {
-    font-size: 15px;
-  }
-  .cx-column,
-  .cx-composer,
-  .cx-notif-wrap {
-    padding: 0 12px;
+    margin: -4px auto -4px 0;
   }
   .cx-list-wrap .ant-bubble-list-scroll-content {
-    padding: 8px 12px 12px;
-  }
-  .cx-head-name {
-    font-size: 15px;
+    padding: 60px 12px calc(var(--cx-composer-h, 92px) + 10px);
   }
   .cx-list-wrap .ant-bubble-start:not(.ant-bubble-divider) {
     padding-inline-end: 8%;
   }
   .cx-list-wrap .ant-bubble-end:not(.ant-bubble-divider) {
     padding-inline-start: 22%;
-  }
-  .cx-msg .cx-text {
-    font-size: 15px;
-    line-height: 1.7;
   }
   .cx-work.has-drawer {
     padding-right: 0;
@@ -1368,46 +1549,40 @@
   :root {
     --cngp-hole: 104px;
   }
-  .cx-sender .ant-sender-content {
-    padding: 4px 12px 0;
+  /* 手机上胶囊只留名字，短一点 */
+  .cx-pill {
+    max-width: 128px;
+    padding: 0 8px 0 10px;
   }
-  .cx-sender .ant-sender-footer {
-    padding: 0 8px 8px;
-  }
-  .cx-model-trigger.ant-btn {
-    max-width: 150px;
-  }
-  .cx-page {
-    padding: 16px 16px 32px;
+  .cx-pill-icon.anticon,
+  .cx-pill-emoji {
+    display: none;
   }
   .cx-welcome {
-    padding: 24px 16px 4vh;
+    padding: 56px 16px calc(var(--cx-composer-h, 92px) + 4vh);
   }
-  .cx-welcome .ant-welcome-title {
-    font-size: 24px;
-  }
-  .cx-welcome .cx-welcome-main.ant-welcome {
-    flex-direction: column;
+  .cx-prompt-desc {
+    display: none;
   }
 }
 
-/* ================= 输入框上方的下拉面板 ================= */
+/* ================= 输入框上方、胶囊点开的面板 ================= */
 .cx-pop {
   background: var(--cngp-n3);
   border: 1px solid var(--cngp-line-strong);
-  border-radius: 14px;
+  border-radius: 12px;
   padding: 4px;
-  box-shadow: 0 16px 44px rgba(0, 0, 0, 0.52), 0 2px 8px rgba(0, 0, 0, 0.3);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.32), 0 16px 40px -8px rgba(0, 0, 0, 0.6);
   animation: cngp-rise 0.15s ease-out;
 }
 .cx-pop .ant-dropdown-menu {
-  max-height: 52vh;
+  max-height: min(52vh, 460px);
   overflow-y: auto;
   background: transparent;
   box-shadow: none;
 }
 .cx-pop .ant-dropdown-menu-item-group-title {
-  padding: 8px 12px 4px;
+  padding: 8px 12px 2px;
   font-size: 12px;
   font-weight: 500;
   letter-spacing: 0.04em;
@@ -1416,17 +1591,20 @@
 .cx-pop .ant-dropdown-menu-item {
   width: 100%;
   margin: 1px 0;
-  border-radius: 10px;
+  border-radius: 8px;
   color: var(--cngp-t1);
 }
 .cx-pop .ant-dropdown-menu-item:hover,
 .cx-pop .ant-dropdown-menu-item-selected {
-  background: rgba(255, 255, 255, 0.07) !important;
+  background: rgba(255, 255, 255, 0.08) !important;
   color: var(--cngp-t1) !important;
 }
 .cx-pop .ant-dropdown-menu-item-divider {
   margin: 4px 8px;
   border-color: var(--cngp-line);
+}
+.cx-pop-settings .ant-dropdown-menu {
+  max-height: min(56vh, 500px);
 }
 .cx-mrow {
   display: flex;
@@ -1461,22 +1639,60 @@
   font-size: 16px;
   color: var(--cngp-t2);
 }
-.cx-menu-check.anticon {
+.cx-mrow-extra {
+  margin-left: auto;
+  padding-left: 12px;
   font-size: 12px;
-  color: var(--cngp-t1);
+  color: var(--cngp-t3);
 }
+.cx-menu-check.anticon {
+  font-size: 16px;
+  color: var(--cngp-accent);
+}
+/* 面板下半截：思考强度、透视光圈可见度、提示音 */
 .cx-pop-foot {
-  margin: 4px 8px 4px;
-  padding: 10px 4px 2px;
+  margin: 4px 6px 4px;
+  padding: 8px 6px 4px;
   border-top: 1px solid var(--cngp-line);
 }
 .cx-pop-foot-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  min-height: 32px;
   font-size: 12px;
   color: var(--cngp-t2);
 }
+.cx-pop-foot-row > span > .anticon {
+  margin-right: 6px;
+  font-size: 16px;
+  color: var(--cngp-t3);
+  vertical-align: -3px;
+}
 .cx-pop-foot-row + .cx-pop-foot-row {
-  margin-top: 8px;
+  margin-top: 4px;
+}
+.cx-pop-foot-note,
+.cx-pop-foot-slider > span:first-child {
+  font-size: 12px;
+  color: var(--cngp-t3);
+}
+.cx-pop-foot-note {
+  margin: -2px 0 4px;
+}
+.cx-pop-foot-slider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 2px 4px;
+}
+.cx-pop-foot-slider .ant-slider {
+  flex: 1;
+  margin: 8px 4px;
+}
+.cx-pop-foot-slider > span:last-child {
+  min-width: 40px;
+  text-align: right;
+  font-size: 12px;
+  color: var(--cngp-t3);
 }

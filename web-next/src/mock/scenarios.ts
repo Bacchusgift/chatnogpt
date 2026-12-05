@@ -145,11 +145,8 @@ export function applyScenario(id: string | null) {
       patch.effort = 'max';
       patch.modal = { kind: 'settings' };
       break;
-    case 'accent-jade':
-      patch.accent = 'jade';
-      break;
-    case 'accent-moon':
-      patch.accent = 'moon';
+    case 'accent-violet':
+      patch.accent = 'violet';
       break;
     case 'notif':
       patch.activeId = 'laobai';
@@ -201,6 +198,28 @@ export function applyScenario(id: string | null) {
       patch.activeId = 'bot_tang';
       patch.targetId = 'b_tang';
       patch.botPanelOpen = true;
+      break;
+
+    // ---------- 方向 C 特有的三种画面：光晕在三种状态下的样子（桌面和手机共用） ----------
+    case 'glow-welcome':
+      // 空会话：一团光晕
+      patch.activeId = null;
+      patch.targetId = 'u_laobai';
+      patch.notifBanner = false;
+      break;
+    case 'glow-thinking':
+      // 机器人在思考：光晕亮一些；顶栏和侧栏里它的头像有一圈呼吸的光环
+      patch.activeId = 'bot_tang';
+      patch.targetId = 'b_tang';
+      patch.thinking = { convId: 'bot_tang', senderId: 'b_tang', nickname: '汤婆婆', isBot: true, since: Date.now() - 5000, frozenSec: 5 };
+      patch.notifBanner = false;
+      break;
+    case 'glow-cover':
+      // 最高档的密文 + 有人在思考：密文压在光晕上，圆孔里是原文
+      patch.effort = 'max';
+      patch.messages = { ...s.messages, hotpot: s.messages.hotpot.filter(m => m.id !== 'h11') };
+      patch.thinking = { convId: 'hotpot', senderId: 'u_daxiong', nickname: '大熊', isBot: false, since: Date.now() - 4000, frozenSec: 4 };
+      patch.notifBanner = false;
       break;
 
     default:

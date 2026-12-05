@@ -4,7 +4,8 @@
  * 别人的消息 → 左侧平铺的 AI 回复样式（role: ai）
  * 自己的消息 → 右侧气泡（role: user）
  * 「思考中 · Ns」→ 临时挂在最后的一行（role: thinking）
- * 时间分割线 → role: divider
+ * 跨天的小字 → role: divider
+ * 开启系统通知的引导 → 消息流末尾的一行小字（role: sys），不再压在输入框正上方
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -12,11 +13,12 @@ import { Button } from 'antd';
 import { ArrowDownOutlined } from '@ant-design/icons';
 import { Bubble } from '@ant-design/x';
 import { ME, type Msg } from '../../mock/data';
-import { dividerLabel, fullStamp, needDivider } from '../../lib/time';
+import { dayLabel, fmtClock, needDayDivider } from '../../lib/time';
+import { nameColorMap } from '../../theme/names';
 import { app, type Thinking } from '../../store/app';
 import { onTyped } from '../../store/playback';
 import {
-  CoverStack, ImageMsg, MessageActions, NameRow, OwnEditBox, Reactions, ThoughtLine, ThinkingRow,
+  CoverStack, ImageMsg, MessageActions, NameRow, NotifRow, OwnEditBox, Reactions, ThinkingRow,
   TypingText, coverTextFor, ownCoverText,
 } from './MessageParts';
 
@@ -26,6 +28,9 @@ type RoleConfig = NonNullable<ListProps['role']>;
 
 const EMPTY: Msg[] = [];
 const cls = (...parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join(' ');
+
+/** 同一个人隔多久以内连着说话，名字只出一次。 */
+const GROUP_GAP_SEC = 5 * 60;
 
 /** 别人的一条回复：原文一层，需要时上面再盖一层密文。 */
 function AiContent({ msg, covered, onTyped, onTick }: { msg: Msg; covered: boolean; onTyped: () => void; onTick?: () => void }) {
@@ -57,13 +62,13 @@ function AiContent({ msg, covered, onTyped, onTick }: { msg: Msg; covered: boole
   );
 }
 
-function buildItems(messages: Msg[], thinking: Thinking | null): Item[] {
+function buildItems(messages: Msg[], thinking: Thinking | null, notif: boolean): Item[] {
   const out: Item[] = [];
-  let anchor: number | undefined;
+  let day: number | undefined;
   for (const m of messages) {
-    if (needDivider(anchor, m.ts)) {
-      out.push({ key: 'divider-' + m.id, role: 'divider', content: dividerLabel(m.ts) });
-      anchor = m.ts;
+    if (needDayDivider(day, m.ts)) {
+      out.push({ key: 'divider-' + m.id, role: 'divider', content: dayLabel(m.ts) });
+      day = m.ts;
     }
     out.push({
       key: m.id,
@@ -74,6 +79,7 @@ function buildItems(messages: Msg[], thinking: Thinking | null): Item[] {
     });
   }
   if (thinking) out.push({ key: '__thinking__', role: 'thinking', content: '', extraInfo: { thinking } });
+  if (notif) out.push({ key: '__notif__', role: 'sys', content: '' });
   return out;
 }
 
@@ -81,9 +87,12 @@ export function MessageList({ convId }: { convId: string }) {
   const messages = app.use(s => s.messages[convId]) ?? EMPTY;
   const thinking = app.use(s => s.thinking);
   const effort = app.use(s => s.effort);
+  const notifBanner = app.use(s => s.notifBanner);
   const flashMsgId = app.use(s => s.flashMsgId);
   const editingId = app.use(s => s.editingId);
-  const verdictMode = app.use(s => s.convs.find(c => c.id === convId)?.mode === 'turtle-soup');
+  const conv = app.use(s => s.convs.find(c => c.id === convId));
+  const verdictMode = conv?.mode === 'turtle-soup';
+  const isRoom = conv?.kind === 'room';
 
   const listRef = useRef<React.ComponentRef<typeof Bubble.List>>(null);
   const stick = useRef(true);
@@ -103,7 +112,8 @@ export function MessageList({ convId }: { convId: string }) {
   }, [scrollBottom]);
 
   const liveThinking = thinking?.convId === convId ? thinking : null;
-  const items = useMemo(() => buildItems(messages, liveThinking), [messages, liveThinking]);
+  // 开着系统通知的引导时，只有贴着底部才跟着走，免得它刚出现就把内容顶上去
+  const items = useMemo(() => buildItems(messages, liveThinking, notifBanner), [messages, liveThinking, notifBanner]);
 
   useEffect(() => {
     follow();
@@ -123,12 +133,41 @@ export function MessageList({ convId }: { convId: string }) {
     requestAnimationFrame(() => listRef.current?.scrollTo({ key: flashMsgId, block: 'center', behavior: 'smooth' }));
   }, [flashMsgId]);
 
+  // 群聊里每个成员一个名字颜色，按第一次说话的先后分
+  const colors = useMemo(() => nameColorMap(messages.map(m => m.senderId)), [messages]);
+  /** 上一条消息是谁发的：同一个人连着说话时，名字只出一次。 */
+  const prevOf = useMemo(() => {
+    const map = new Map<string, Msg | undefined>();
+    let prev: Msg | undefined;
+    for (const m of messages) {
+      map.set(m.id, prev);
+      prev = m;
+    }
+    return map;
+  }, [messages]);
+  /** 这条消息前面紧挨着的是不是同一个人的：是的话名字不再重复。 */
+  const isGrouped = (m: Msg) => {
+    const prev = prevOf.get(m.id);
+    return !!prev && prev.senderId === m.senderId && m.ts - prev.ts < GROUP_GAP_SEC;
+  };
+
   const covered = effort === 'max';
   const lastAiId = [...messages].reverse().find(m => m.senderId !== ME.id)?.id;
   const lastId = messages[messages.length - 1]?.id;
+  const lastSender = messages[messages.length - 1]?.senderId;
 
   const roles = useMemo<RoleConfig>(() => {
     const typed = (id: string) => onTyped(convId, id);
+    const head = (m: Msg) => (
+      <NameRow
+        nickname={m.nickname}
+        isBot={m.isBot}
+        stamp={fmtClock(m.ts)}
+        thoughtSec={m.typing ? undefined : m.thoughtSec}
+        color={isRoom ? colors[m.senderId] : undefined}
+        muted={isGrouped(m)}
+      />
+    );
     return {
       ai: (item) => {
         const m: Msg = item.extraInfo?.msg;
@@ -144,14 +183,9 @@ export function MessageList({ convId }: { convId: string }) {
             content: 'cx-msg-content',
             footer: 'cx-msg-footer',
           },
+          header: head(m),
           content: covered ? coverTextFor(m.id) : m.text,
           contentRender: () => <AiContent msg={m} covered={covered} onTyped={() => typed(m.id)} onTick={follow} />,
-          header: (
-            <>
-              <NameRow nickname={m.nickname} isBot={m.isBot} stamp={fullStamp(m.ts)} />
-              {m.thoughtSec ? <ThoughtLine sec={m.thoughtSec} /> : null}
-            </>
-          ),
           footer: m.typing ? null : (
             <div className="cx-foot">
               <div className="cx-foot-actions">
@@ -207,6 +241,7 @@ export function MessageList({ convId }: { convId: string }) {
           },
           footer: recalled ? null : (
             <div className="cx-foot is-end">
+              <span className="cx-stamp cngp-tabular">{fmtClock(m.ts)}</span>
               <div className="cx-foot-actions">
                 <MessageActions msg={m} convId={convId} verdictMode={false} quoted={quoted} />
                 {covered ? null : <Reactions msg={m} convId={convId} />}
@@ -221,18 +256,33 @@ export function MessageList({ convId }: { convId: string }) {
           placement: 'start',
           variant: 'borderless',
           rootClassName: 'cx-msg cx-msg-thinking',
-          contentRender: () => <ThinkingRow nickname={t.nickname} isBot={t.isBot} since={t.since} frozenSec={t.frozenSec} />,
+          contentRender: () => (
+            <ThinkingRow
+              nickname={t.nickname}
+              isBot={t.isBot}
+              since={t.since}
+              frozenSec={t.frozenSec}
+              color={isRoom ? colors[t.senderId] : undefined}
+              muted={lastSender === t.senderId}
+            />
+          ),
         };
       },
+      sys: () => ({
+        placement: 'start',
+        variant: 'borderless',
+        rootClassName: 'cx-msg cx-msg-sys',
+        contentRender: () => <NotifRow />,
+      }),
       divider: (item) => ({
         content: item.content,
         dividerProps: { plain: true, size: 'small', className: 'cx-divider' },
       }),
     };
-  }, [convId, covered, editingId, follow, lastAiId, lastId, liveThinking, messages, verdictMode]);
+  }, [colors, convId, covered, editingId, follow, isRoom, lastAiId, lastId, lastSender, liveThinking, messages, verdictMode]);
 
   return (
-    <div className="cx-list-wrap cngp-scroll-target">
+    <div className="cx-list-wrap">
       <Bubble.List
         ref={listRef}
         className="cx-list cngp-scroll"

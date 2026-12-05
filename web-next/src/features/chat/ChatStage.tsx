@@ -1,57 +1,80 @@
 /**
- * 中间的对话区：顶栏、消息列表（或欢迎页）、通知引导条、输入框。
- * 右侧可以挂一块非模态面板（桌面停靠、挤压对话区；手机全屏覆盖）：
+ * 中间的对话区：顶栏、消息列表（或欢迎页）、输入框。
+ * 底色上有一团光晕，按状态变化：空会话一团、对话进行中收暗、思考中亮一些。
+ * 顶栏和输入框浮在内容上面，是半透明的玻璃；右侧可以挂一块非模态面板：
  * 群聊是插件面板，和机器人的私聊是它的资料与设置。
  */
 
-import { Alert, App as AntApp, Avatar, Button, Dropdown, Tag, Tooltip, type MenuProps } from 'antd';
+import { useEffect, useRef } from 'react';
+import { Avatar, Button, Dropdown, Tag, type MenuProps } from 'antd';
 import {
-  BellOutlined, CoffeeOutlined, DeleteOutlined, DownOutlined, EditOutlined, InboxOutlined, LayoutOutlined, MenuOutlined,
-  MoreOutlined, PushpinFilled, PushpinOutlined, RobotOutlined, SearchOutlined, TeamOutlined, VideoCameraOutlined,
+  BellOutlined, DeleteOutlined, EditOutlined, InboxOutlined, LayoutOutlined, MenuOutlined, MoreOutlined,
+  PushpinFilled, PushpinOutlined, RobotOutlined, SearchOutlined, TeamOutlined, VideoCameraOutlined,
 } from '@ant-design/icons';
-import { Prompts, Welcome } from '@ant-design/x';
+import { Welcome } from '@ant-design/x';
+import { greetingWord } from '../../lib/time';
 import { who, type Bot } from '../../mock/data';
 import {
   app, hasPanel, isBotChat, setArchived, setPrefill, toggleBotPanel, toggleDrawer, togglePin,
 } from '../../store/app';
 import { Composer } from './Composer';
 import { MessageList } from './MessageList';
+import { NotifRow } from './MessageParts';
 import { BotProfilePanel } from '../panels/BotProfilePanel';
 import { SoupDrawer } from '../panels/SoupDrawer';
 import { BotTag } from '../ui/BotTag';
 
 const cls = (...parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join(' ');
+type MenuItem = NonNullable<MenuProps['items']>[number];
 
+/**
+ * 顶栏只有「会话名 + 人数」和一个「…」。搜索、群成员、插件面板、置顶这些都在「…」里。
+ * 和机器人的对话：左边换成它的小头像和名字，点一下展开右侧的资料与设置。
+ */
 function ChatHeader({ isMobile }: { isMobile: boolean }) {
   const conv = app.use(s => (s.activeId ? s.convs.find(c => c.id === s.activeId) ?? null : null));
-  const drawerOpen = app.use(s => s.drawerOpen);
   const botPanelOpen = app.use(s => s.botPanelOpen);
   const meId = app.use(s => s.me.id);
-  // 和机器人的私聊：顶栏换成它的大头像和名字，点一下展开右侧的资料与设置
   const bot = app.use(s => (conv?.kind === 'dm' && conv.peerId ? s.bots.find(b => b.id === conv.peerId) : undefined));
+  // 它正在思考或正在输出：头像外面有一圈呼吸的光环
+  const live = app.use(s =>
+    !!conv && !!conv.peerId &&
+    ((s.thinking?.convId === conv.id && s.thinking.senderId === conv.peerId) || !!s.messages[conv.id]?.some(m => m.senderId === conv.peerId && m.typing)),
+  );
   if (!conv) return null;
   const isRoom = conv.kind === 'room';
   const panel = hasPanel(conv);
 
-  // 和机器人的对话谈不上「置顶」「改标题」（侧栏和顶栏显示的一直是它自己的名字），
-  // 所以菜单里换成：看资料、把这段对话归档、删掉这段对话
+  const item = (key: string, icon: React.ReactNode, label: string, extra: { danger?: boolean } = {}): MenuItem => ({ key, icon, label, ...extra });
+  const talk: MenuProps['items'] = bot
+    ? [
+        item('profile', <RobotOutlined />, meId === bot.ownerId ? '机器人设置' : '机器人资料'),
+        item('archive', <InboxOutlined />, '归档这段对话'),
+        { type: 'divider' },
+        item('delete', <DeleteOutlined />, '删除这段对话', { danger: true }),
+      ]
+    : [
+        item('search', <SearchOutlined />, '搜索当前会话'),
+        ...(isRoom ? [item('members', <TeamOutlined />, `群成员 · ${conv.memberIds?.length ?? 0} 人`)] : []),
+        { type: 'divider' },
+        item('rename', <EditOutlined />, '修改标题'),
+        item('pin', conv.pinned ? <PushpinFilled /> : <PushpinOutlined />, conv.pinned ? '取消置顶' : '置顶'),
+        conv.archived ? item('unarchive', <InboxOutlined />, '从归档还原') : item('archive', <InboxOutlined />, '归档'),
+        { type: 'divider' },
+        item('delete', <DeleteOutlined />, isRoom ? '退出群聊…' : '删除会话…', { danger: true }),
+      ];
   const menu: MenuProps = {
-    items: bot
-      ? [
-          { key: 'profile', icon: <RobotOutlined />, label: bot.ownerId === meId ? '资料与设置' : '资料' },
-          { key: 'archive', icon: <InboxOutlined />, label: '归档这段对话' },
-          { type: 'divider' },
-          { key: 'delete', icon: <DeleteOutlined />, label: '删除这段对话', danger: true },
-        ]
-      : [
-          { key: 'rename', icon: <EditOutlined />, label: '修改标题' },
-          { key: 'pin', icon: conv.pinned ? <PushpinFilled /> : <PushpinOutlined />, label: conv.pinned ? '取消置顶' : '置顶' },
-          conv.archived
-            ? { key: 'unarchive', icon: <InboxOutlined />, label: '从归档还原' }
-            : { key: 'archive', icon: <InboxOutlined />, label: '归档' },
-        ],
+    items: [
+      ...talk,
+      ...(panel
+        ? ([{ type: 'divider' }, item('panel', <LayoutOutlined />, app.get().drawerOpen ? '收起插件面板' : '展开插件面板')] as MenuItem[])
+        : []),
+    ],
     onClick: ({ key }) => {
       if (key === 'profile') toggleBotPanel(true);
+      if (key === 'search') app.set({ modal: { kind: 'search', scope: 'conv' } });
+      if (key === 'members') app.set({ modal: { kind: 'members', convId: conv.id } });
+      if (key === 'panel') toggleDrawer();
       if (key === 'rename') app.set({ modal: { kind: 'rename', convId: conv.id } });
       if (key === 'pin') togglePin(conv.id);
       if (key === 'archive') setArchived(conv.id, true);
@@ -67,42 +90,26 @@ function ChatHeader({ isMobile }: { isMobile: boolean }) {
           <Button type="text" shape="circle" className="cx-head-btn" icon={<MenuOutlined />} aria-label="打开会话列表" data-shot="menu" onClick={() => app.set({ mobileSidebar: true })} />
         ) : null}
         {bot ? (
-          <Tooltip title={meId === bot.ownerId ? '资料与设置' : '资料'}>
-            <button
-              type="button"
-              className={cls('cx-bot-head', botPanelOpen && 'is-open')}
-              onClick={() => toggleBotPanel()}
-              aria-label="查看资料与设置"
-              aria-expanded={botPanelOpen}
-              data-shot="bot-avatar"
-            >
-              <Avatar size={36} className="cx-bot-avatar">{bot.emoji}</Avatar>
-              <span className="cx-head-name cngp-ellipsis">{bot.name}</span>
-              <BotTag bot={bot} />
-              {conv.peerBotDeleted ? <Tag variant="filled" className="cx-mini-tag is-muted">已删除</Tag> : null}
-              <DownOutlined className="cx-bot-head-caret" />
-            </button>
-          </Tooltip>
+          <button
+            type="button"
+            className={cls('cx-bot-head', botPanelOpen && 'is-open')}
+            onClick={() => toggleBotPanel()}
+            aria-label="查看机器人资料与设置"
+            aria-expanded={botPanelOpen}
+            data-shot="bot-avatar"
+          >
+            <Avatar size={28} className={live ? 'cx-bot-avatar is-live' : 'cx-bot-avatar'}>{bot.emoji}</Avatar>
+            <span className="cx-head-name cngp-ellipsis">{bot.name}</span>
+            {conv.peerBotDeleted ? <Tag variant="outlined" className="cx-bot-tag is-private">已删除</Tag> : <BotTag bot={bot} withTip={false} />}
+            <i className="cx-caret" aria-hidden />
+          </button>
         ) : (
-          <div className="cx-head-title">
+          <div className="cx-head-title" data-shot="head-title">
             <span className="cx-head-name cngp-ellipsis">{conv.title}</span>
             {isRoom ? <span className="cx-head-meta">{conv.memberIds?.length ?? 0} 人</span> : null}
           </div>
         )}
         <div className="cx-head-actions">
-          <Tooltip title="搜索当前会话">
-            <Button type="text" shape="circle" className="cx-head-btn" icon={<SearchOutlined />} aria-label="搜索当前会话" data-shot="head-search" onClick={() => app.set({ modal: { kind: 'search', scope: 'conv' } })} />
-          </Tooltip>
-          {isRoom ? (
-            <Tooltip title="群成员">
-              <Button type="text" shape="circle" className="cx-head-btn" icon={<TeamOutlined />} aria-label="群成员" data-shot="head-members" onClick={() => app.set({ modal: { kind: 'members', convId: conv.id } })} />
-            </Tooltip>
-          ) : null}
-          {panel ? (
-            <Tooltip title={drawerOpen ? '收起面板' : '展开面板'}>
-              <Button type="text" shape="circle" className={cls('cx-head-btn', drawerOpen && 'is-on')} icon={<LayoutOutlined />} aria-label="插件面板" data-shot="head-panel" onClick={() => toggleDrawer()} />
-            </Tooltip>
-          ) : null}
           <Dropdown menu={menu} trigger={['click']} placement="bottomRight">
             <Button type="text" shape="circle" className="cx-head-btn" icon={<MoreOutlined />} aria-label="更多操作" data-shot="head-more" />
           </Dropdown>
@@ -113,40 +120,36 @@ function ChatHeader({ isMobile }: { isMobile: boolean }) {
 }
 
 const PROMPTS = [
-  { key: 'plan', icon: <CoffeeOutlined />, label: '周六有什么安排？', description: '顺便帮我列一份火锅采购清单' },
-  { key: 'write', icon: <EditOutlined />, label: '写一段聚会通知', description: '约周六晚上七点，江边老码头' },
-  { key: 'movie', icon: <VideoCameraOutlined />, label: '推荐一部最近的电影', description: '吃完火锅可以一起聊的那种' },
-  { key: 'bell', icon: <BellOutlined />, label: '提醒我五点半出门', description: '坐地铁过去大概四十分钟' },
+  { key: 'plan', icon: <BellOutlined />, label: '周六有什么安排？', desc: '顺便帮我列一份火锅采购清单' },
+  { key: 'write', icon: <EditOutlined />, label: '写一段聚会通知', desc: '约周六晚上七点，江边老码头' },
+  { key: 'movie', icon: <VideoCameraOutlined />, label: '推荐一部最近的电影', desc: '吃完火锅可以一起聊的那种' },
 ];
 
-/** 空会话的欢迎页：一句问候 + 几个点一下就能填进输入框的开场白。 */
+/** 空会话的欢迎页：一句按时段变化的问候 + 几行点一下就能填进输入框的开场白。 */
 function WelcomePage() {
-  const conv = app.use(s => (s.activeId ? s.convs.find(c => c.id === s.activeId) ?? null : null));
   const targetId = app.use(s => s.targetId);
+  const notifBanner = app.use(s => s.notifBanner);
+  const me = app.use(s => s.me);
   const target = targetId ? who(targetId) : null;
-  const description = conv
-    ? '有什么可以帮忙的吗？'
-    : target
-      ? `给 ${target.isBot ? target.nickname : target.username} 发送第一条消息，会话会自动创建。`
-      : '在下方选择一个模型，发送第一条消息。';
 
   return (
     <div className="cx-welcome" data-shot="welcome">
       <Welcome
         className="cx-welcome-main"
         variant="borderless"
-        icon={
-          <span className="cx-welcome-logo" aria-hidden>
-            <svg viewBox="0 0 24 24" width="30" height="30" fill="none">
-              <path d="M12 3.2 20 7.6v8.8L12 20.8 4 16.4V7.6L12 3.2Z" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
-              <path d="M12 8.2 15.8 10.3v4.2L12 16.6l-3.8-2.1v-4.2L12 8.2Z" fill="currentColor" opacity=".55" />
-            </svg>
-          </span>
-        }
-        title={conv?.title || '有什么可以帮忙的吗？'}
-        description={description}
+        title={`${greetingWord()}，${me.nickname}。`}
+        description={target ? `给 ${target.nickname} 发第一条消息，会话会自动创建。` : '在下方选择一个模型，发送第一条消息。'}
       />
-      <Prompts className="cx-prompts" items={PROMPTS} wrap onItemClick={({ data }) => setPrefill(String(data.label))} />
+      <div className="cx-prompt-list" data-shot="prompts">
+        {PROMPTS.map(p => (
+          <button key={p.key} type="button" className="cx-prompt" onClick={() => setPrefill(p.label)}>
+            <span className="cx-prompt-icon">{p.icon}</span>
+            <span className="cx-prompt-label">{p.label}</span>
+            <span className="cx-prompt-desc cngp-ellipsis">{p.desc}</span>
+          </button>
+        ))}
+      </div>
+      {notifBanner ? <NotifRow /> : null}
     </div>
   );
 }
@@ -163,7 +166,7 @@ function BotWelcome({ bot }: { bot: Bot }) {
         className="cx-welcome-main"
         variant="borderless"
         icon={<Avatar size={72} className="cx-bot-avatar">{bot.emoji}</Avatar>}
-        title={<span className="cx-welcome-name">{bot.name}<BotTag bot={bot} /></span>}
+        title={<span className="cx-welcome-name">{bot.name}<BotTag bot={bot} withTip={false} /></span>}
         description={bot.bio || '还没有介绍。'}
       />
       <p className="cx-welcome-hint">
@@ -173,67 +176,51 @@ function BotWelcome({ bot }: { bot: Bot }) {
   );
 }
 
-/** 通知授权引导：没授权时出现在输入框上方。 */
-function NotificationBanner() {
-  const { message } = AntApp.useApp();
-  const enable = async () => {
-    if (!('Notification' in window)) {
-      message.warning('当前浏览器不支持系统通知');
-      return;
-    }
-    const permission = await Notification.requestPermission();
-    if (permission === 'granted') {
-      app.set({ notifBanner: false });
-      message.success('系统通知已开启');
-    } else {
-      message.warning('通知已被浏览器拒绝：请在地址栏左侧站点设置里允许通知后刷新');
-    }
-  };
-  return (
-    <Alert
-      className="cx-notif"
-      type="info"
-      showIcon
-      icon={<BellOutlined />}
-      title="开启系统通知，第一时间收到新消息"
-      action={
-        <>
-          <Button size="small" onClick={enable} data-shot="notif-enable">开启系统通知</Button>
-          <Button size="small" type="text" onClick={() => app.set({ notifBanner: false })}>暂不</Button>
-        </>
-      }
-    />
-  );
-}
-
 export function ChatStage({ isMobile }: { isMobile: boolean }) {
   const conv = app.use(s => (s.activeId ? s.convs.find(c => c.id === s.activeId) ?? null : null));
   const messages = app.use(s => (s.activeId ? s.messages[s.activeId] : undefined));
-  const notifBanner = app.use(s => s.notifBanner);
+  const thinking = app.use(s => s.thinking);
+  const effort = app.use(s => s.effort);
   const drawerOpen = app.use(s => s.drawerOpen);
   const botPanelOpen = app.use(s => s.botPanelOpen);
+  const zoneRef = useRef<HTMLDivElement>(null);
+
+  // 输入框浮在内容上面，所以它多高，消息列表底部就要留多少。它会长高（多行），所以盯着它的尺寸。
+  useEffect(() => {
+    const zone = zoneRef.current;
+    const chat = zone?.parentElement;
+    if (!zone || !chat) return;
+    const sync = () => chat.style.setProperty('--cx-composer-h', zone.offsetHeight + 'px');
+    const ro = new ResizeObserver(sync);
+    ro.observe(zone);
+    sync();
+    return () => ro.disconnect();
+  }, []);
 
   const botChat = isBotChat(conv);
   const bot = app.use(s => (conv?.kind === 'dm' && conv.peerId ? s.bots.find(b => b.id === conv.peerId) : undefined));
   const docked = !isMobile && !!conv && ((hasPanel(conv) && drawerOpen) || (botChat && botPanelOpen));
+  const hasMessages = !!messages?.length;
+
+  // 光晕的三种状态。空会话一团；有人思考时亮一些；其余时候收暗，不给阅读添乱
+  const thinkingHere = thinking?.convId === conv?.id;
+  const halo = !hasMessages ? 'idle' : thinkingHere ? (effort === 'max' ? 'thinking-cover' : 'thinking') : 'chat';
 
   return (
     <div className={cls('cx-work', docked && 'has-drawer')}>
-      <div className="cx-chat">
+      <div className="cx-chat" data-halo={halo} data-effort={effort}>
+        <div className="cx-halo" aria-hidden />
         {conv ? <ChatHeader isMobile={isMobile} /> : <div className="cx-head" />}
-        {conv && messages?.length ? (
-          <MessageList key={conv.id} convId={conv.id} />
-        ) : botChat && bot ? (
-          <BotWelcome bot={bot} />
-        ) : (
-          <WelcomePage />
-        )}
-        <div className="cx-composer-zone">
-          {notifBanner ? (
-            <div className="cx-notif-wrap">
-              <NotificationBanner />
-            </div>
-          ) : null}
+        <div className="cx-stage-body">
+          {conv && hasMessages ? (
+            <MessageList key={conv.id} convId={conv.id} />
+          ) : botChat && bot ? (
+            <BotWelcome bot={bot} />
+          ) : (
+            <WelcomePage />
+          )}
+        </div>
+        <div className="cx-composer-zone" ref={zoneRef}>
           <Composer compact={isMobile} />
         </div>
       </div>

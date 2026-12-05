@@ -98,7 +98,7 @@ export interface AppState {
 
 const initialState: AppState = {
   me: ME,
-  accent: 'amber',
+  accent: 'electric',
   effort: 'off',
   access: '完全访问',
   sound: true,

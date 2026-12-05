@@ -2,10 +2,28 @@
 
 /* ================= 弹窗通用 ================= */
 .cx-modal .ant-modal-content {
-  padding: 20px 20px 16px;
+  padding: 24px 24px 20px;
   border: 1px solid var(--cngp-line-strong);
-  border-radius: 16px;
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.6);
+  border-radius: 20px;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 2px 6px rgba(0, 0, 0, 0.32), 0 32px 64px -12px rgba(0, 0, 0, 0.7);
+}
+/* 弹窗出现：不缩放，只淡入并上浮 6px（antd 默认是从八成大小放大进来）。只动 transform 和 opacity */
+.ant-modal-root .ant-modal.ant-zoom-enter,
+.ant-modal-root .ant-modal.ant-zoom-appear {
+  opacity: 0;
+  transform: translateY(6px);
+}
+.ant-modal-root .ant-modal.ant-zoom-enter-active,
+.ant-modal-root .ant-modal.ant-zoom-appear-active {
+  animation-name: none;
+  opacity: 1;
+  transform: none;
+  transition: opacity 0.18s ease-out, transform 0.18s ease-out;
+}
+.ant-modal-root .ant-modal.ant-zoom-leave-active {
+  animation-name: none;
+  opacity: 0;
+  transition: opacity 0.12s ease-out;
 }
 .cx-modal .ant-modal-header {
   margin-bottom: 16px;
@@ -23,7 +41,7 @@
 }
 .cx-modal-title-sub {
   margin-top: 2px;
-  font-size: 13px;
+  font-size: 14px;
   line-height: 20px;
   color: var(--cngp-t3);
 }
@@ -41,23 +59,23 @@
   margin-bottom: 18px;
 }
 .cx-form .ant-form-item-label > label {
-  font-size: 13px;
+  font-size: 14px;
   color: var(--cngp-t2);
 }
 .cx-form .ant-form-item-extra {
   margin-top: 5px;
   font-size: 12px;
-  color: var(--cngp-t4);
+  color: var(--cngp-t3);
 }
 .cx-form-divider.ant-divider {
   margin: 2px 0 18px;
   border-color: var(--cngp-line);
 }
 .cx-modal .ant-segmented {
-  background: var(--cngp-n2);
+  background: rgba(255, 255, 255, 0.06);
 }
 .cx-modal .ant-segmented-item-selected {
-  background: var(--cngp-n4);
+  background: rgba(255, 255, 255, 0.14);
   color: var(--cngp-t1);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
 }
@@ -66,10 +84,10 @@
 .cx-search-input.ant-input-affix-wrapper {
   padding: 9px 12px;
   border-radius: 12px;
-  background: var(--cngp-n2);
+  background: rgba(255, 255, 255, 0.05);
 }
 .cx-search-input.ant-input-affix-wrapper > input.ant-input {
-  font-size: 15px;
+  font-size: 16px;
 }
 .cx-pick {
   max-height: min(60vh, 476px);
@@ -91,13 +109,13 @@
   width: 100%;
   padding: 7px 10px;
   border: 0;
-  border-radius: 10px;
+  border-radius: 12px;
   background: transparent;
   color: inherit;
   font: inherit;
   text-align: left;
   cursor: pointer;
-  transition: background 0.15s ease;
+  transition: background 0.15s ease-out;
 }
 .cx-pick-row.is-active,
 .cx-pick-row:hover {
@@ -120,10 +138,10 @@
   color: var(--cngp-t3);
 }
 .cx-pick-go {
-  font-size: 12px;
-  color: var(--cngp-t4);
+  font-size: 16px;
+  color: var(--cngp-t3);
   opacity: 0;
-  transition: opacity 0.15s ease;
+  transition: opacity 0.15s ease-out;
 }
 .cx-pick-row.is-active .cx-pick-go,
 .cx-pick-row:hover .cx-pick-go {
@@ -151,7 +169,7 @@
   padding: 2px 8px 2px 2px;
   border: 0;
   border-radius: 999px;
-  font-size: 13px;
+  font-size: 14px;
   color: var(--cngp-t1);
   background: rgba(255, 255, 255, 0.09);
 }
@@ -185,7 +203,7 @@
 }
 .cx-modes.ant-segmented .ant-segmented-item {
   padding-inline: 4px;
-  font-size: 13px;
+  font-size: 14px;
 }
 
 /* ================= 机器人资料（新建弹窗和对话右侧的面板共用） ================= */
@@ -193,31 +211,31 @@
 .cx-bot-facts {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 12px;
 }
 .cx-field {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
 }
 .cx-field-label {
-  font-size: 13px;
+  font-size: 14px;
   color: var(--cngp-t2);
 }
 .cx-field-label em {
   margin-left: 6px;
   font-style: normal;
   font-size: 12px;
-  color: var(--cngp-t4);
+  color: var(--cngp-t3);
 }
 .cx-field-desc {
   font-size: 12px;
   line-height: 1.65;
-  color: var(--cngp-t4);
+  color: var(--cngp-t3);
 }
 .cx-field-error {
   font-size: 12px;
-  color: #ff9a9a;
+  color: #f6a6a6;
 }
 .cx-bot-name-row {
   display: flex;
@@ -233,18 +251,19 @@
 .cx-bot-emoji-row {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: 0;
+  margin: -2px;
 }
 .cx-bot-emoji {
-  width: 28px;
-  height: 28px;
+  width: 32px;
+  height: 32px;
   border: 0;
   border-radius: 8px;
   background: transparent;
   font-size: 16px;
   line-height: 1;
   cursor: pointer;
-  transition: background 0.15s ease;
+  transition: background 0.15s ease-out;
 }
 .cx-bot-emoji:hover,
 .cx-bot-emoji.is-active {
@@ -253,7 +272,7 @@
 /* 隐私说明：一句安静的话，不用警示色 */
 .cx-privacy-note {
   padding: 10px 12px;
-  border-radius: 10px;
+  border-radius: 12px;
   background: rgba(255, 255, 255, 0.04);
   font-size: 12px;
   line-height: 1.7;
@@ -285,7 +304,7 @@
 .cx-bot-profile {
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 14px;
 }
 .cx-bot-profile-head {
   display: flex;
@@ -306,13 +325,13 @@
   color: var(--cngp-t1);
 }
 .cx-bot-profile-bio {
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1.65;
   color: var(--cngp-t2);
 }
 .cx-bot-profile-owner {
   font-size: 12px;
-  color: var(--cngp-t4);
+  color: var(--cngp-t3);
 }
 .cx-bot-panel-foot {
   display: flex;
@@ -329,7 +348,7 @@
 }
 .cx-bot-fact-label {
   font-size: 12px;
-  color: var(--cngp-t4);
+  color: var(--cngp-t3);
 }
 .cx-bot-fact-value {
   font-size: 14px;
@@ -355,7 +374,7 @@
 }
 .cx-drawer-count {
   margin-left: 8px;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 400;
 }
 .cx-members {
@@ -368,7 +387,7 @@
   gap: 12px;
   padding: 9px 8px;
   border-radius: 12px;
-  transition: background 0.15s ease;
+  transition: background 0.15s ease-out;
 }
 .cx-member:hover {
   background: rgba(255, 255, 255, 0.04);
@@ -398,8 +417,8 @@
   color: var(--cngp-t3);
 }
 .cx-member-remove.ant-btn:hover {
-  color: #ff9a9a !important;
-  background: rgba(232, 105, 111, 0.14) !important;
+  color: #f6a6a6 !important;
+  background: rgba(240, 113, 120, 0.14) !important;
 }
 .cx-member-add {
   margin-top: 12px;
@@ -459,8 +478,8 @@
 .cx-search-hint {
   padding: 40px 16px;
   text-align: center;
-  font-size: 13px;
-  color: var(--cngp-t4);
+  font-size: 14px;
+  color: var(--cngp-t3);
 }
 .cx-search-hit {
   display: flex;
@@ -469,7 +488,7 @@
   width: 100%;
   padding: 9px 12px;
   border: 0;
-  border-radius: 10px;
+  border-radius: 12px;
   background: transparent;
   color: inherit;
   font: inherit;
@@ -503,15 +522,15 @@
   padding: 8px 16px;
   border-top: 1px solid var(--cngp-line);
   font-size: 12px;
-  color: var(--cngp-t4);
+  color: var(--cngp-t3);
 }
 .cx-search-foot kbd {
   margin-right: 2px;
   padding: 0 5px;
   border: 1px solid var(--cngp-line-strong);
-  border-radius: 5px;
+  border-radius: 8px;
   font-family: inherit;
-  font-size: 11px;
+  font-size: 12px;
 }
 .cx-search-count {
   margin-left: auto;
@@ -536,7 +555,7 @@
 }
 .cx-setting-desc {
   font-size: 12px;
-  color: var(--cngp-t4);
+  color: var(--cngp-t3);
 }
 .cx-setting-slider {
   flex: 1;
@@ -584,7 +603,7 @@
 }
 .cx-page-head p {
   margin: 0;
-  font-size: 13px;
+  font-size: 14px;
   color: var(--cngp-t3);
 }
 .cx-page-head > .ant-btn:last-child {
@@ -612,14 +631,14 @@
 }
 .cx-plugin-card.ant-card {
   border-color: var(--cngp-line);
-  border-radius: 16px;
+  border-radius: 20px;
   background: var(--cngp-n2);
 }
 .cx-plugin-modes .cx-mini-tag.ant-tag {
   margin: 0 4px 4px 0;
 }
 
-/* ---------- 伙伴名册（机器人页）：像联系人列表，不是卡片墙 ---------- */
+/* ---------- 机器人名册（机器人页）：像联系人列表，不是卡片墙 ---------- */
 .cx-roster-page .cx-page-head,
 .cx-roster-page .cx-page-body {
   max-width: 792px;
@@ -639,12 +658,12 @@
 }
 .cx-roster-count {
   font-weight: 400;
-  color: var(--cngp-t4);
+  color: var(--cngp-t3);
 }
 .cx-roster-list {
   border: 1px solid var(--cngp-line);
-  border-radius: 16px;
-  background: rgba(255, 255, 255, 0.02);
+  border-radius: 20px;
+  background: var(--cngp-n2);
   overflow: hidden;
 }
 .cx-roster-row {
@@ -652,7 +671,7 @@
   align-items: center;
   gap: 4px;
   padding-right: 12px;
-  transition: background 0.15s ease;
+  transition: background 0.15s ease-out;
 }
 .cx-roster-row + .cx-roster-row {
   border-top: 1px solid var(--cngp-line);
@@ -691,7 +710,7 @@
   align-items: center;
   gap: 2px;
   row-gap: 3px;
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 600;
   color: var(--cngp-t1);
 }
@@ -706,7 +725,7 @@
   padding: 0 7px;
   border: 1px solid var(--cngp-line-strong);
   border-radius: 999px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 400;
   line-height: 16px;
   color: var(--cngp-t3);
@@ -715,19 +734,19 @@
   text-overflow: ellipsis;
 }
 .cx-roster-bio {
-  font-size: 13px;
+  font-size: 14px;
   color: var(--cngp-t2);
 }
 .cx-roster-owner {
   font-size: 12px;
-  color: var(--cngp-t4);
+  color: var(--cngp-t3);
 }
 /* 自己创建的：悬停时出现一个齿轮，点它直接进对话并展开资料与设置 */
 .cx-roster-gear.ant-btn {
   flex: none;
   color: var(--cngp-t3);
   opacity: 0;
-  transition: opacity 0.15s ease;
+  transition: opacity 0.15s ease-out;
 }
 .cx-roster-row:hover .cx-roster-gear.ant-btn,
 .cx-roster-gear.ant-btn:focus-visible {
@@ -739,23 +758,23 @@
 }
 .cx-roster-go {
   flex: none;
-  font-size: 11px;
-  color: var(--cngp-t4);
+  font-size: 16px;
+  color: var(--cngp-t3);
 }
 .cx-roster-empty {
   padding: 20px;
   border: 1px dashed var(--cngp-line-strong);
-  border-radius: 16px;
-  font-size: 13px;
+  border-radius: 20px;
+  font-size: 14px;
   line-height: 1.7;
-  color: var(--cngp-t4);
+  color: var(--cngp-t3);
   text-align: center;
 }
 .cx-plugin-title {
   display: inline-flex;
   align-items: center;
   gap: 10px;
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 600;
 }
 .cx-plugin-icon {
@@ -771,7 +790,7 @@
 }
 .cx-plugin-desc {
   margin: 0 0 8px;
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1.65;
   color: var(--cngp-t2);
 }
@@ -788,14 +807,14 @@
 }
 .cx-plugin-detail.ant-collapse > .ant-collapse-item > .ant-collapse-header {
   padding: 8px 0 !important;
-  font-size: 13px;
+  font-size: 14px;
   color: var(--cngp-t3) !important;
 }
 .cx-plugin-detail.ant-collapse .ant-collapse-content-box {
   padding: 4px 0 0 !important;
 }
 .cx-steps .ant-steps-item-title {
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1.6;
   color: var(--cngp-t2);
 }
@@ -803,7 +822,7 @@
   margin: 8px 0 0;
   font-size: 12px;
   line-height: 1.65;
-  color: var(--cngp-t4);
+  color: var(--cngp-t3);
 }
 
 /* ================= 手机 ================= */
@@ -820,7 +839,7 @@
     padding: 4px 16px 20px;
   }
   .cx-bot-profile-name {
-    font-size: 18px;
+    font-size: 20px;
   }
   .cx-modal .ant-modal-content {
     padding: 18px 16px 14px;

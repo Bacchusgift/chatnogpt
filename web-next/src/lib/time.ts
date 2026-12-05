@@ -36,3 +36,31 @@ export function needDivider(prev: number | undefined, ts: number) {
   const b = dayjs(ts * 1000);
   return !a.isSame(b, 'day') || ts - prev >= DIVIDER_GAP_SEC;
 }
+
+/** 只有跨天才留一条居中的小字：12月3日、昨天、今天。五分钟一条的分割线不再有。 */
+export function needDayDivider(prev: number | undefined, ts: number) {
+  if (!prev) return true;
+  return !dayjs(prev * 1000).isSame(dayjs(ts * 1000), 'day');
+}
+
+const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+
+/** 跨天那条小字的文字。 */
+export function dayLabel(ts: number) {
+  const d = dayjs(ts * 1000);
+  const current = dayjs(now());
+  if (d.isSame(current, 'day')) return '今天';
+  if (d.isSame(current.subtract(1, 'day'), 'day')) return '昨天';
+  const md = `${d.month() + 1}月${d.date()}日 ${WEEKDAYS[d.day()]}`;
+  return d.isSame(current, 'year') ? md : `${d.year()}年${md}`;
+}
+
+/** 问候语按时段变。 */
+export function greetingWord(ts: number = now() / 1000) {
+  const h = dayjs(ts * 1000).hour();
+  if (h < 5) return '夜深了';
+  if (h < 11) return '早上好';
+  if (h < 13) return '中午好';
+  if (h < 18) return '下午好';
+  return '晚上好';
+}

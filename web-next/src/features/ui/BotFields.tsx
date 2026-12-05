@@ -48,10 +48,10 @@ export function normalizeBotForm(value: BotFormValue): Omit<Bot, 'id' | 'ownerId
 export const BOT_PRIVACY_NOTE = '你和它的对话只属于你自己；创建者看不到别人和它的私聊。';
 
 /**
- * 它在群里的样子。这不是一个开关：机器人是参与者，没有专属的聊天规则，
- * 没被点到的时候接不接，由它自己决定。
+ * 它在群里的样子。这不是一个开关：机器人是参与者，没有专属的聊天规则。
+ * 「没被点到时它自己决定接不接」要等后端做到了再加进来。
  */
-export const BOT_GROUP_NOTE = '被 @ 或被引用时它会回应；没被点到的时候，它自己决定接不接。';
+export const BOT_GROUP_NOTE = '在群里被 @ 或被引用时，它会回应。';
 
 interface Props {
   value: BotFormValue;
@@ -146,7 +146,7 @@ export function BotFormFields({ value, onChange, nameError, autoFocusName }: Pro
         <div className="cx-field-desc">{value.isPublic ? BOT_VISIBILITY.team.desc : BOT_VISIBILITY.private.desc}</div>
       </div>
 
-      <div className="cx-form-note"><b>在群里</b>{BOT_GROUP_NOTE}</div>
+      <div className="cx-form-note">{BOT_GROUP_NOTE}</div>
       <div className="cx-privacy-note" data-shot="privacy-note">{BOT_PRIVACY_NOTE}</div>
     </div>
   );

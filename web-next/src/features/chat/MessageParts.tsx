@@ -8,8 +8,8 @@ import { App, Button, Image, Input, Popconfirm, Popover, Tag, Tooltip } from 'an
 import type { CSSProperties, PointerEvent as ReactPointerEvent, ReactNode } from 'react';
 import { Actions } from '@ant-design/x';
 import {
-  AimOutlined, CopyOutlined, DislikeOutlined, EditOutlined, LikeOutlined, MessageOutlined, ReloadOutlined,
-  RollbackOutlined, SmileOutlined, ThunderboltOutlined, UndoOutlined,
+  AimOutlined, BellOutlined, CloseOutlined, CopyOutlined, DislikeOutlined, EditOutlined, LikeOutlined, MessageOutlined,
+  ReloadOutlined, RollbackOutlined, SmileOutlined, ThunderboltOutlined, UndoOutlined,
 } from '@ant-design/icons';
 import { COVER_LINES, type Msg } from '../../mock/data';
 import {
@@ -59,7 +59,7 @@ export function TypingText({ text, onDone, onTick }: { text: string; onDone: () 
       }
       return;
     }
-    const pause = /[。！？\n]/.test(glyphs[count - 1]) ? rate.interval + 150 : rate.interval;
+    const pause = /[。！？\n]/.test(glyphs[count - 1]) ? rate.interval + 200 : rate.interval;
     const timer = window.setTimeout(() => {
       setCount(c => Math.min(glyphs.length, c + rate.step));
       onTickRef.current?.();
@@ -163,32 +163,38 @@ export function Torch() {
 
 // ---------- 名字、已思考、引用、图片 ----------
 
-export function NameRow({ nickname, isBot, stamp }: { nickname: string; isBot?: boolean; stamp?: string }) {
-  const name = (
-    <span className="cx-name-text">
-      {nickname}
-      {isBot ? <Tag variant="filled" className="cx-bot-tag">机器人</Tag> : null}
-    </span>
-  );
+/**
+ * 一条消息上面那一行：名字（群里带颜色）、机器人的描边标签、时间（悬停才出现）、「已思考 N 秒」。
+ * 同一个人连着说话时名字只出现一次：muted 为真时只剩「已思考 N 秒」。
+ */
+export function NameRow({
+  nickname, isBot, stamp, thoughtSec, color, muted,
+}: {
+  nickname: string;
+  isBot?: boolean;
+  /** 什么时候发的，HH:mm */
+  stamp?: string;
+  thoughtSec?: number;
+  /** 群聊里的名字颜色 */
+  color?: string;
+  muted?: boolean;
+}) {
+  if (muted && !thoughtSec) return null;
   return (
-    <div className="cx-name">
-      {stamp ? (
-        <Tooltip title={stamp} mouseEnterDelay={0.6}>
-          {name}
-        </Tooltip>
-      ) : (
-        name
+    <div className={cls('cx-name', muted && 'is-muted')} data-shot="msg-head">
+      {muted ? null : (
+        <>
+          <span className="cx-name-text" style={color ? { color } : undefined}>{nickname}</span>
+          {isBot ? <Tag variant="outlined" className="cx-bot-tag">机器人</Tag> : null}
+          {stamp ? <span className="cx-stamp cngp-tabular">{stamp}</span> : null}
+        </>
       )}
-    </div>
-  );
-}
-
-/** 「已思考 N 秒」：打字机开始之前就挂上，和推理模型一个样子。 */
-export function ThoughtLine({ sec }: { sec: number }) {
-  return (
-    <div className="cx-thought">
-      <ThunderboltOutlined />
-      <span>已思考 {sec} 秒</span>
+      {thoughtSec ? (
+        <span className="cx-thought" data-shot="thought">
+          <ThunderboltOutlined />
+          <span>已思考 {thoughtSec} 秒</span>
+        </span>
+      ) : null}
     </div>
   );
 }
@@ -228,7 +234,7 @@ export function ImageMsg({ msg, style }: { msg: Msg; style?: CSSProperties }) {
       src={msg.image.src}
       alt={msg.image.alt}
       width={320}
-      style={{ borderRadius: 12, display: 'block', objectFit: 'cover', aspectRatio: `${msg.image.w} / ${msg.image.h}`, maxHeight: 320, maxWidth: '100%', ...style }}
+      style={{ borderRadius: 20, display: 'block', objectFit: 'cover', aspectRatio: `${msg.image.w} / ${msg.image.h}`, maxHeight: 320, maxWidth: '100%', ...style }}
       placeholder={false}
     />
   );
@@ -236,24 +242,39 @@ export function ImageMsg({ msg, style }: { msg: Msg; style?: CSSProperties }) {
 
 // ---------- 「思考中 · Ns」 ----------
 
-export function ThinkingRow({ nickname, isBot, since, frozenSec }: { nickname: string; isBot: boolean; since: number; frozenSec?: number }) {
+/** 「思考中」时它正在做什么：每两秒换一句。 */
+const THINKING_STEPS = ['正在读上文', '正在组织语言', '正在斟酌用词', '正在核对细节'];
+
+/**
+ * 「思考中 · Ns」：一个会呼吸的小圆点（不是三个点），秒数，旁边一行 12px 的小字说它正在做什么。
+ * 秒数是定住的（截图用）时，小字按秒数取，所以每次都一样。
+ */
+export function ThinkingRow({
+  nickname, isBot, since, frozenSec, color, muted,
+}: {
+  nickname: string;
+  isBot: boolean;
+  since: number;
+  frozenSec?: number;
+  color?: string;
+  /** 紧挨着的上一条也是它说的：名字不再重复 */
+  muted?: boolean;
+}) {
   const [sec, setSec] = useState(frozenSec ?? 1);
   useEffect(() => {
     if (frozenSec) return;
     const timer = window.setInterval(() => setSec(Math.max(1, Math.round((Date.now() - since) / 1000))), 300);
     return () => window.clearInterval(timer);
   }, [since, frozenSec]);
+  const step = THINKING_STEPS[Math.floor((sec - 1) / 2) % THINKING_STEPS.length];
   return (
     <div className="cx-thinking" data-shot="thinking">
-      <NameRow nickname={nickname} isBot={isBot} />
+      {muted ? null : <NameRow nickname={nickname} isBot={isBot} color={color} />}
       <div className="cx-thinking-body">
+        <span className="cx-thinking-dot" aria-hidden />
         <span className="cx-thinking-text">思考中</span>
-        <span className="cx-thinking-dots" aria-hidden>
-          <i />
-          <i />
-          <i />
-        </span>
-        <span className="cx-thinking-sec cngp-tabular">{sec}s</span>
+        <span className="cx-thinking-sec cngp-tabular">· {sec}s</span>
+        <span className="cx-thinking-step">{step}</span>
       </div>
     </div>
   );
@@ -336,14 +357,15 @@ export function MessageActions({ msg, convId, verdictMode, quoted }: { msg: Msg;
       );
     } else {
       const vote = votes[msg.id] ?? null;
+      // 赞和踩收进一个按钮：操作条一共五个图标（复制、重新生成、赞或踩、回复、表情）
       items.push({
         key: 'feedback',
-        actionRender: (
-          <Actions.Feedback
-            value={vote === 'up' ? 'like' : vote === 'down' ? 'dislike' : 'default'}
-            onChange={v => setVote(msg.id, v === 'like' ? 'up' : v === 'dislike' ? 'down' : null)}
-          />
-        ),
+        icon: <span className={vote ? 'is-voted' : undefined}>{vote === 'down' ? <DislikeOutlined /> : <LikeOutlined />}</span>,
+        label: '赞或踩',
+        subItems: [
+          { key: 'up', label: '👍', onItemClick: () => setVote(msg.id, vote === 'up' ? null : 'up') },
+          { key: 'down', label: '👎', onItemClick: () => setVote(msg.id, vote === 'down' ? null : 'down') },
+        ],
       });
     }
     items.push(
@@ -398,6 +420,44 @@ export function OwnEditBox({ msg, convId }: { msg: Msg; convId: string }) {
           保存
         </Button>
       </div>
+    </div>
+  );
+}
+
+// ---------- 开启系统通知的引导 ----------
+
+/**
+ * 第一次进来时，在消息流末尾（或欢迎页的开场白下面）放一行小字。
+ * 不再做成一条横幅压在输入框正上方——那是视线落点。
+ */
+export function NotifRow() {
+  const { message } = App.useApp();
+  const enable = async () => {
+    if (!('Notification' in window)) {
+      message.warning('当前浏览器不支持系统通知');
+      return;
+    }
+    const permission = await Notification.requestPermission();
+    if (permission === 'granted') {
+      app.set({ notifBanner: false });
+      message.success('系统通知已开启');
+    } else {
+      message.warning('通知已被浏览器拒绝：请在地址栏左侧站点设置里允许通知后刷新');
+    }
+  };
+  return (
+    <div className="cx-sysrow" data-shot="notif-row">
+      <BellOutlined />
+      <span>开启系统通知，新消息第一时间提醒你</span>
+      <Button type="link" size="small" onClick={enable} data-shot="notif-enable">开启</Button>
+      <Button
+        type="text"
+        size="small"
+        shape="circle"
+        icon={<CloseOutlined />}
+        aria-label="暂不开启"
+        onClick={() => app.set({ notifBanner: false })}
+      />
     </div>
   );
 }
