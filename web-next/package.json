@@ -12,7 +12,9 @@
     "size": "node scripts/size.mjs",
     "shoot": "node scripts/shoot.mjs",
     "contrast": "node scripts/contrast.mjs",
-    "fonts": "node scripts/fonts.mjs"
+    "fonts": "node scripts/fonts.mjs",
+    "avatars": "node scripts/avatars.mjs",
+    "wallpaper": "node scripts/wallpaper.mjs"
   },
   "dependencies": {
     "@ant-design/icons": "6.3.4",
@@ -25,6 +27,8 @@
     "react-dom": "19.3.1"
   },
   "devDependencies": {
+    "@dicebear/bottts": "9.4.2",
+    "@dicebear/core": "9.4.2",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.1",
