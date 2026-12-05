@@ -13,7 +13,7 @@
 ## 2. 三条设计原则
 
 1. **三级中性色，其余靠透明度。** 越靠上的层越亮（侧栏 → 对话区 → 浮层），中间再细分两档；层次全部用白色透明度叠出来，不引入新的灰色。
-2. **强调色只给「活的」东西。** 发送键、正在思考、未读、机器人标识。其余一律中性色——按钮是白的，选中态是灰的，标签是半透明的。
+2. **强调色只给「活的」东西。** 发送键、正在思考、未读、机器人（头像底色和「团队」标签）。其余一律中性色——按钮是白的，选中态是灰的，标签是半透明的。
 3. **节奏统一。** 间距走 4 / 8 的倍数，圆角只有 6 / 10 / 16 / 20 四档加胶囊，动效统一在 120–240ms。
 
 ## 3. 色彩
@@ -49,7 +49,7 @@
 | 青玉 | `#45cba0` | 呼应旧版头像绿和透视圆孔的薄荷色 | `30-accent-jade.png` |
 | 月白 | `#e9e8e2` | 几乎无彩色，最克制，也最像通用 AI 产品 | `31-accent-moon.png` |
 
-强调色只出现在四个地方：发送键（有内容时）、「思考中」的秒数和未读小圆点、「机器人」标签、透视圆孔的光圈。
+强调色只出现在五个地方：发送键（有内容时）、「思考中」的秒数和未读小圆点、机器人的头像底色（强调色 14% 透明）和「团队」标签、透视圆孔的光圈。
 选中态、主按钮以外的按钮、链接以外的文字都不用它。
 
 ### 3.4 语义色
@@ -69,10 +69,10 @@ system-ui, -apple-system, "Segoe UI", "PingFang SC", "HarmonyOS Sans SC", "MiSan
 | 字号 | 行高 | 用在哪 |
 |---|---|---|
 | 28 | 1.25 | 欢迎语「有什么可以帮忙的吗？」 |
-| 20 | — | 内嵌页标题（机器人 / 插件） |
+| 20 | — | 内嵌页标题（机器人 / 插件）；伙伴资料面板里的大名字（手机上是 18） |
 | 16 | 1.75 | **消息正文**；弹窗标题；顶栏会话标题；「思考中」 |
-| 14 | 1.6 | 界面正文：按钮、菜单、会话名、搜索结果 |
-| 13 | — | 消息上的名字、输入框工具、群成员数、输入框里的字（15） |
+| 14 | 1.6 | 界面正文：按钮、菜单、会话名、搜索结果、伙伴资料面板里的各项内容 |
+| 13 | — | 消息上的名字、输入框工具、群成员数、名册里的一句话介绍（名字是 15）、输入框里的字（15） |
 | 12 | — | 「已思考 N 秒」、时间、说明文字、标签 |
 
 ## 5. 间距、圆角、描边、阴影、动效
@@ -85,6 +85,7 @@ system-ui, -apple-system, "Segoe UI", "PingFang SC", "HarmonyOS Sans SC", "MiSan
 | 阴影 | 浮层 `0 16px 44px rgba(0,0,0,.52)` + 1px 白 6% 的描边阴影；输入框 `0 8px 24px rgba(0,0,0,.22)` |
 | 动效 | 悬停变色 150ms；下拉 / 弹窗出现 150–180ms；抽屉和遮罩 240ms；都走 `ease-out` |
 | 圆孔透视 | 半径桌面 140px、手机 104px；光圈和圆孔一样大，颜色跟强调色，可见度可调 |
+| 机器人头像 | 圆形，emoji 放在强调色的淡底上（14% 透明）。侧栏 20、顶栏 36、名册 48、资料面板 56；选择器和成员列表里跟着那一行的头像尺寸走 |
 | 弹窗遮罩 | 黑 62% + 背景模糊，弹窗本体不缩放，只淡入上浮 6px |
 
 ## 6. 布局
@@ -103,6 +104,7 @@ system-ui, -apple-system, "Segoe UI", "PingFang SC", "HarmonyOS Sans SC", "MiSan
 - 别人的消息最多占 86% 宽；自己的气泡靠右。手机上分别是 92% 和 78%。
 - 断点：`≥ 768px` 桌面，`< 768px` 手机。手机上侧栏变成从左滑出的抽屉（带模糊遮罩），插件面板全屏覆盖，输入框只留「+」「思考强度」「模型」「发送」。
 - 插件面板是非模态抽屉：桌面停靠在右侧、把对话区挤窄（不是盖住）；手机全屏。会话有面板时自动展开，用户在这个会话里收起过就不再自动展开。
+- 机器人对话的右侧是「伙伴设置 / 伙伴资料」面板，做法和插件面板一样：非模态抽屉，桌面停靠 360 宽、把对话区挤窄，手机全屏。点顶栏的大头像展开或收起。
 
 ## 7. 各界面用了什么组件
 
@@ -111,20 +113,23 @@ system-ui, -apple-system, "Segoe UI", "PingFang SC", "HarmonyOS Sans SC", "MiSan
 | 界面 | antd | Ant Design X | 自写（都很小） |
 |---|---|---|---|
 | 整体 | `ConfigProvider`（暗色算法 + token）、`App`（轻提示、确认框） | `XProvider` | — |
-| 侧栏 | `Button`、`Tag`、`Badge`、`Tooltip`、`Collapse`（项目分组）、`Dropdown`（会话「…」菜单、账号菜单） | `Conversations`（置顶 / 群聊 / 项目 / 归档各一个列表，自带悬停「…」和菜单） | — |
+| 侧栏 | `Button`、`Tag`、`Badge`、`Tooltip`、`Collapse`（项目分组）、`Dropdown`（会话「…」菜单、账号菜单） | `Conversations`（机器人 / 置顶 / 群聊 / 项目 / 归档各一个列表，自带悬停「…」和菜单） | — |
 | 手机侧栏 | `Drawer`（左侧，模糊遮罩） | — | — |
-| 顶栏 | `Button`、`Tooltip`、`Dropdown`、`Tag` | — | — |
+| 顶栏 | `Button`、`Tooltip`、`Dropdown`、`Tag`、`Avatar`（机器人对话：大头像按钮） | — | — |
 | 消息列表 | `Image`（图片消息 + 灯箱）、`Tooltip`（完整时间）、`Tag`（机器人）、`Popover`（引用）、`Popconfirm`（撤回）、`Input.TextArea`（原位编辑）、`Button` | `Bubble.List`，四种角色：`ai` / `user` / `thinking` / `divider`；`Actions`（操作条，含 `Actions.Feedback` 赞踩和表情子菜单） | `TypingText` 打字机（30 行）、`ThinkingRow`「思考中」、`CoverStack` + `Torch` 密文与圆孔透视 |
 | 输入框 | `Button`、`Dropdown` + `Menu`（模型 / 思考强度 / 权限 / 项目）、`Slider`、`Switch`、`Tag`、`Alert`（通知引导） | `Sender`（外壳和发送键）、`Attachments`（「+」按钮和待发送预览）、`Suggestion`（@ 联想） | — |
-| 欢迎页 | — | `Welcome`、`Prompts`（四个开场白） | — |
+| 欢迎页（空会话） | — | `Welcome`、`Prompts`（四个开场白） | — |
+| 欢迎页（和机器人的对话还是空的） | `Avatar`、`Tag` | `Welcome`（只用它的名片排版，没有开场白） | `BotWelcome` |
 | 新建会话 | `Modal`、`Input`、`Empty` | — | — |
 | 创建群聊室 | `Modal`、`Form`、`Input`、`Select`（标签模式）、`Segmented`（对话模式） | — | — |
 | 群成员 | `Drawer`、`AutoComplete`、`Popconfirm` | — | — |
-| 新建 / 编辑机器人 | `Modal`、`Form`、`Input`、`Segmented`、`Popconfirm` | — | — |
+| 新建机器人 | `Modal`、`Input`、`Input.TextArea`、`Segmented` | — | `BotFormFields`（表单字段，和右边的资料面板共用一套） |
+| 伙伴资料 / 伙伴设置（对话右侧） | `Drawer`（非模态；手机全屏）、`Avatar`、`Input`、`Input.TextArea`、`Segmented`、`Popconfirm`（删除）、`Button` | — | `BotProfilePanel` |
+| 机器人页（伙伴名册） | `Avatar`、`Tag`、`Badge`、`Button`、`Tooltip` | — | `BotTag`（「私人 / 团队」标签） |
 | 修改标题 / 删除 / 退出登录 | `Modal` + `Input`；确认框走 `modal.confirm` | — | — |
 | 搜索 | `Modal`（无标题无按钮的命令面板）、`Input`、`Segmented`（全部 / 当前会话） | — | — |
 | 个人设置 | `Modal`、`Switch`、`Segmented`、`Slider` | — | — |
-| 机器人页 / 插件页 | `Card`、`Switch`、`Collapse`、`Steps` | — | — |
+| 插件页 | `Card`、`Switch`、`Collapse`、`Steps` | — | — |
 | 插件面板（海龟汤） | `Drawer`、`Tag`、`Button` | — | `CoverStack`（谜底） |
 | 轻提示 | `App.useApp().message` | — | — |
 
@@ -142,7 +147,9 @@ system-ui, -apple-system, "Segoe UI", "PingFang SC", "HarmonyOS Sans SC", "MiSan
 | `#sidebar`、`.conv-item` | X `Conversations` + antd `Collapse`（项目） |
 | `.conv-more`「…」和 `.ctx-menu` | `Conversations` 的 `menu` → antd `Dropdown`（置顶 / 修改标题 / 归档 / 移出项目 / 删除） |
 | `.conv-unread` 未读点 | antd `Badge dot`，颜色跟强调色（旧版是红色） |
-| `.bot-tag` | antd `Tag`（强调色胶囊） |
+| `.bot-tag`（消息名字旁的「机器人」「已删除」小标签） | 消息上保留：antd `Tag`，中性色 |
+| `.m-emoji`（选择器里机器人条目的 emoji） | antd `Avatar`（圆形；侧栏 20、顶栏 36、名册 48、资料面板 56） |
+| `.pp-badge`「所有人可用 / 仅自己」 | `BotTag`：antd `Tag` + `Tooltip`。「团队」是强调色，「私人」是中性色，悬停有一句解释 |
 | `.side-item` 四个入口 | antd `Button type="text"` |
 | `#rightDrawer` 插件面板 | antd `Drawer`，非模态、桌面停靠 |
 | `.chat-head` | antd `Button` / `Tooltip` / `Dropdown` |
@@ -164,7 +171,7 @@ system-ui, -apple-system, "Segoe UI", "PingFang SC", "HarmonyOS Sans SC", "MiSan
 | `.cover-layer` / `.real-wrap` 密文与圆孔 | `CoverStack`：原文层和密文层叠在同一格，两层用互补的 `mask-image`；光圈 `Torch` 固定定位跟随鼠标 |
 | `.composer`、`#input` | X `Sender` |
 | `#btnAttach`、`#imagePreview` | X `Attachments`（占位模式当按钮，列表模式当预览；支持拖图、粘贴） |
-| `#modelMenu` | antd `Dropdown` + `Menu`（模型 / 机器人两组，带头像和介绍） |
+| `#modelMenu` | antd `Dropdown` + `Menu`（模型 / 机器人两组，带头像、可见范围标签和介绍） |
 | `#effortMenu` | antd `Dropdown` + `Menu` + `Slider`（透视可见度）+ `Switch`（提示音） |
 | `#accessMenu`、`.simulation-popover` 选择分组 | antd `Dropdown` + `Menu` |
 | @ 联想（`.mention-pop`） | X `Suggestion` |
@@ -173,11 +180,18 @@ system-ui, -apple-system, "Segoe UI", "PingFang SC", "HarmonyOS Sans SC", "MiSan
 | `#notifBanner` | antd `Alert`（中性色，旧版是绿色） |
 | `#toast` | antd `message` |
 | 各种 `.picker-overlay` 弹窗 | antd `Modal` |
-| 群成员弹窗 | antd `Drawer`（右侧） |
-| `#pluginPage`、`#botPage` | 内嵌页：`Card` + `Switch` / `Collapse` / `Steps` |
+| 群成员弹窗 | antd `Drawer`（右侧）；机器人成员带头像和「团队」标签 |
+| `#botPage`、`#botList`、`.pp-card`（只列自己创建的机器人卡片） | 内嵌页「伙伴名册」：分「我的」「团队的」两组，一行是 48 的头像 + 名字 + 可见范围标签 + 一句话介绍；点一行进入和它的那段对话 |
+| `.bot-name-btn`、`.pp-btn`「进入会话」、`openBotChat` | 点名册的一行（或侧栏、各个选择器里的机器人）→ `startChatWith`：打开「我和它的那一段对话」，有就打开，没有才新建 |
+| `.pp-btn`「设置」、`openBotModal(bot)`「机器人设置」弹窗（改动立即生效） | 对话右侧的「伙伴设置」面板；改完点「保存」才生效 |
+| `.bot-new`「＋ 新建机器人」、`openBotModal(null)` | 名册右上角的「新建机器人」按钮 → 「新建机器人」弹窗 |
+| 聊天区标题里的「· 已删除」（`convTitleText`） | 顶栏的大头像按钮上加一个「已删除」标签；输入框变成只读 |
+| `#pluginPage` | 内嵌页：`Card` + `Switch` / `Collapse` / `Steps` |
 | `openConfirm` | `modal.confirm` |
 | `.search-modal` | `Modal` 命令面板 + `<mark>` 高亮 |
 | `.welcome` | X `Welcome` + `Prompts` |
+| （没有对应）第一次打开别人的团队机器人，对话还是空的 | 一张它的名片：大头像、名字、可见范围标签、一句话介绍，下面一句「发一条消息，它就会回应」 |
+| 会话顶栏的「…」菜单 | 普通会话不变；和机器人的对话里只有三样：看资料、归档这段对话、删除这段对话 |
 
 ## 9. 和旧版不一样、需要拍板的地方
 
@@ -194,6 +208,14 @@ system-ui, -apple-system, "Segoe UI", "PingFang SC", "HarmonyOS Sans SC", "MiSan
 11. 空会话的欢迎页多了**四个开场白**。
 12. **手机上只有最后一条消息常驻操作条**，其余点一下才出现。
 13. 去掉了装饰性的话筒按钮；「刷新」改叫「重新生成」——对真人来说它仍然只是装饰。
+14. **机器人页变成「伙伴名册」**，像联系人列表：分「我的」「团队的」两组，别人设成团队可见的机器人也在这里（旧版只列自己创建的，别人的机器人只能在模型菜单和成员搜索里找到）。点一行进入「我和它的那一段对话」。
+15. **机器人的配置不再用小弹窗**：对话顶栏是大头像 + 名字 + 可见范围标签，点一下在右侧展开「伙伴设置」，改完点「保存」才生效（旧版是「改动立即生效」）。
+16. **可见范围改叫「私人 / 团队」**（旧版「仅自己 / 所有人可用」），默认「私人」。「团队」指这个站点的全部成员——后端目前只有「公开 / 不公开」一档，没有更细的分组。
+17. **每个机器人和每个人之间只有一段主对话**：从名册、侧栏、新建会话、模型菜单进去，打开的都是这一段，不会每点一次新开一段（旧版「新建会话」里选机器人会新开一段）。以前重复开出来的会话照常留在列表里，不藏也不删。
+18. 侧栏最上面多一组「机器人」，和机器人的对话都收在这里。消息名字旁仍然有一个中性的「机器人」标签，用来一眼分出哪句不是真人说的；「私人 / 团队」只出现在名册、侧栏、顶栏和各个选择器里。
+19. **机器人对话的「…」菜单只有三样**：看资料、归档这段对话、删除这段对话。没有「置顶」和「改标题」——侧栏和顶栏显示的一直是机器人自己的名字，这段对话也不参与置顶分组。
+20. **第一次打开别人的团队机器人，它不会先开口**（后端现在就只让创建者自己的机器人打招呼）。所以看到的是一张它的名片，等你先发消息。要不要让团队机器人也主动打个招呼？要的话后端得改一处。
+21. **叫法**：入口、名册标题、侧栏分组都还叫「机器人」，面板标题叫「伙伴设置 / 伙伴资料」。要不要统一改叫「伙伴」？
 
 ## 10. 设计稿没覆盖到的界面
 
@@ -204,10 +226,12 @@ system-ui, -apple-system, "Segoe UI", "PingFang SC", "HarmonyOS Sans SC", "MiSan
 - 谁是卧底、只言片语、猜数字、剧本杀组局的面板（只做了海龟汤）；海龟汤的故事本选择器。
 - 会话拖进项目的拖拽过程（只做了菜单里的「移出项目」）。
 - 安装到桌面的流程（PWA 安装提示）。
+- 机器人被删除之后的对话：界面做了（顶栏标「已删除」，输入框只读），没有单独截图。
+- 「团队」范围更细的划分（按部门、按项目）：后端没有这个概念，设计稿没做。
 
 ## 11. 截图清单
 
-目录：`C:\Users\Administrator\Pictures\chatnogpt-ui\`。32 张桌面（1440×900）在前，10 张手机（390×844）在后。
+目录：`C:\Users\Administrator\Pictures\chatnogpt-ui\`。共 46 张：桌面（1440×900）35 张，手机（390×844）11 张。01–32 是桌面，33–42 是手机，43–46 是后来补的伙伴界面。
 
 | 文件 | 画面 |
 |---|---|
@@ -216,23 +240,23 @@ system-ui, -apple-system, "Segoe UI", "PingFang SC", "HarmonyOS Sans SC", "MiSan
 | `03-chat-thinking.png` | 「思考中 · 4s」（三点动画 + 秒数） |
 | `04-chat-cover.png` | 思考伪装·最高：全部消息变技术文稿，鼠标悬停处圆孔透出原文 |
 | `05-chat-hover.png` | 悬停一条消息：操作条、表情回应、引用浮层 |
-| `06-bot-chat.png` | 和机器人的私聊（名字旁「机器人」标签） |
+| `06-bot-chat.png` | 和机器人的私聊：顶栏是大头像 + 名字 + 可见范围标签；侧栏最上面是「机器人」分组 |
 | `07-bot-thinking.png` | 机器人正在思考 |
 | `08-welcome.png` | 空会话欢迎页 + 开场白 |
-| `09-model-menu.png` | 输入框的模型菜单（模型 / 机器人两组） |
+| `09-model-menu.png` | 输入框的模型菜单（模型 / 机器人两组，机器人带头像和可见范围标签） |
 | `10-effort-menu.png` | 思考强度菜单（关闭 / 最高、透视可见度、提示音） |
 | `11-mention.png` | 输入 @ 弹出成员联想（含机器人） |
 | `12-reply.png` | 正在引用某人：输入框上方的提示条 |
 | `13-attachment.png` | 待发送图片的预览 |
 | `14-notif-toast.png` | 通知引导条 + 轻提示「已复制」，私聊界面 |
 | `15-sidebar-menu.png` | 侧栏会话的「…」菜单（置顶 / 修改标题 / 归档 / 删除） |
-| `16-new-conv.png` | 新建会话选择器 |
+| `16-new-conv.png` | 新建会话选择器（机器人一组带头像和可见范围标签） |
 | `17-create-room.png` | 创建群聊室（已填名字、成员标签、对话模式） |
 | `18-create-room-search.png` | 创建群聊室里搜索成员的下拉 |
-| `19-members.png` | 群成员管理抽屉（添加成员的候选） |
-| `20-bots.png` | 机器人面板（卡片列表） |
-| `21-bot-new.png` | 新建机器人弹窗（已填） |
-| `22-bot-edit.png` | 机器人设置弹窗（左下角有删除） |
+| `19-members.png` | 群成员管理抽屉（添加成员的候选；机器人成员带头像和标签） |
+| `20-bots.png` | 伙伴名册：分「我的」「团队的」；鼠标停在自己创建的那一行上，露出设置按钮 |
+| `21-bot-new.png` | 新建机器人弹窗（已填；可见范围默认「私人」） |
+| `22-bot-edit.png` | 机器人对话 + 右侧的「伙伴设置」面板（创建者：可以直接改资料，左下角是删除） |
 | `23-rename.png` | 修改会话标题 |
 | `24-delete.png` | 删除会话确认 |
 | `25-search.png` | 全局搜索（命令面板，命中高亮） |
@@ -253,10 +277,15 @@ system-ui, -apple-system, "Segoe UI", "PingFang SC", "HarmonyOS Sans SC", "MiSan
 | `40-mobile-members.png` | 手机：群成员管理 |
 | `41-mobile-welcome.png` | 手机：欢迎页 |
 | `42-mobile-cover.png` | 手机：思考伪装·最高，按一下消息用圆孔看原文 |
+| `43-bot-panel-readonly.png` | 机器人对话 + 右侧的「伙伴资料」面板（不是创建者：只能看，看不到人设） |
+| `44-mobile-bots.png` | 手机：伙伴名册 |
+| `45-mobile-bot-panel.png` | 手机：全屏的「伙伴设置」面板 |
+| `46-bot-welcome.png` | 第一次打开别人的团队机器人：对话还是空的，先是一张它的名片 |
 
 ## 12. 怎么改设计
 
 - 颜色、字号、圆角、阴影都在 `src/theme/tokens.ts` 的 `buildTheme()` 里，改一处全站生效；组件不逐个覆盖样式。
 - 布局、动画、插槽排版在 `src/theme/app.css`（主界面）、`overlays.css`（弹层和内嵌页）、`global.css`（重置和关键帧）。
 - 假数据在 `src/mock/data.ts`；`?s=场景名` 可以直接摆出某个界面状态，列表见 `src/mock/scenarios.ts`。
+- 「私人 / 团队」两档的文案只在 `src/mock/data.ts` 的 `BOT_VISIBILITY` 里；新建弹窗和资料面板共用 `src/features/ui/BotFields.tsx` 里的同一套字段。
 - 改完想重新出截图：`npm run build && npx vite preview`，再 `BASE=http://127.0.0.1:4173 node scripts/shoot.mjs <输出目录>`。

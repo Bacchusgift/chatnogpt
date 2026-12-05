@@ -25,6 +25,7 @@ npm run dev            # 打开 http://127.0.0.1:5173/
 - 输入 `@` 弹出成员联想（在有机器人的群里）。
 - 点「思考强度：关闭 ▾」切到最高：整个对话变成技术文稿，鼠标移上去用圆孔看原文。
 - 左上角「新建会话」「机器人」「搜索」「插件」都有完整的界面；左下角账号菜单里可以切换强调色。
+- 「机器人」是伙伴名册（分「我的」「团队的」）。点一行进入和它的那段对话；再点对话顶栏的大头像，右侧展开它的资料与设置（自己创建的可以直接改，别人的只能看）。
 - 把浏览器窗口缩到 768 以下就是手机布局。
 
 ## 直接打开某个界面状态
@@ -35,10 +36,11 @@ npm run dev            # 打开 http://127.0.0.1:5173/
 |---|---|
 | `typing` `thinking` `thinking-bot` `cover` | 打字机输出中、思考中、机器人思考中、思考伪装·最高 |
 | `welcome` `bot` `reply` `attach` `mention` | 欢迎页、机器人私聊、正在引用、待发送图片、@ 联想 |
-| `new-conv` `create-room` `members` `bot-new` `bot-edit` `rename` `delete` | 各个弹层 |
-| `search` `search-conv` `drawer` `bots` `plugins` `settings` | 搜索、会话内搜索、插件面板、机器人页、插件页、设置 |
+| `new-conv` `create-room` `members` `bot-new` `rename` `delete` | 各个弹层 |
+| `bot-edit` `bot-panel-readonly` `bot-welcome` | 机器人对话 + 右侧的设置面板（创建者）、只读的资料面板（别人）、第一次打开团队机器人时的名片 |
+| `search` `search-conv` `drawer` `bots` `plugins` `settings` | 搜索、会话内搜索、插件面板、伙伴名册、插件页、设置 |
 | `accent-jade` `accent-moon` | 另外两个强调色候选 |
-| `m-sidebar` `m-chat` `m-typing` `m-mention` `m-new-conv` `m-drawer` `m-members` `m-welcome` | 手机（把窗口缩到手机宽度再看） |
+| `m-sidebar` `m-chat` `m-typing` `m-mention` `m-new-conv` `m-drawer` `m-members` `m-welcome` `m-bots` `m-bot-panel` | 手机（把窗口缩到手机宽度再看）：最后两个是伙伴名册和全屏的设置面板 |
 
 再加 `&toast=文字` 可以直接弹一条轻提示。
 
@@ -51,10 +53,10 @@ web-next/
 │   ├── features/
 │   │   ├── sidebar/      侧栏
 │   │   ├── chat/         对话区：ChatStage（骨架）、MessageList、MessageParts（消息零件）、Composer（输入框）
-│   │   ├── overlays/     弹层：新建会话、创建群聊室、群成员、机器人、搜索、设置等
-│   │   ├── panels/       右侧插件面板（海龟汤）
-│   │   ├── pages/        内嵌页：机器人、插件
-│   │   └── ui/           共用的小零件
+│   │   ├── overlays/     弹层：新建会话、创建群聊室、群成员、新建机器人、搜索、设置等
+│   │   ├── panels/       右侧面板：插件（海龟汤）、机器人资料与设置
+│   │   ├── pages/        内嵌页：伙伴名册、插件
+│   │   └── ui/           共用的小零件（机器人标签、机器人资料的表单字段等）
 │   ├── store/        app.ts（状态和动作）、playback.ts（伪装播放队列）
 │   ├── mock/         data.ts（假数据）、scenarios.ts（?s= 场景）
 │   └── lib/          极简的 store、时间格式化
@@ -67,7 +69,7 @@ web-next/
 ```bash
 npm run typecheck                        # 只做类型检查
 npm run build && npx vite preview        # 构建并预览产物（http://127.0.0.1:4173/）
-npm run size                             # 量打包体积（gzip），并和全量引入对比
+npm run size                             # 量打包体积（gzip），并和全量引入对比；ALL=1 列出每个包
 node scripts/shoot.mjs [输出目录]          # 截图：桌面 1440×900 和手机 390×844 各一套
 node scripts/inspect.mjs [场景名] [--mobile] [--click=按钮]   # 打印页面元素尺寸和报错，调试用
 ```
