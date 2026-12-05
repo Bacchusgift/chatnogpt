@@ -43,7 +43,7 @@ async function run(page, actions = []) {
     // 动作格式是「动作:目标:附加参数」。目标可能是带伪类（冒号）的 CSS 选择器，
     // 所以按「最后一个冒号」切开；clickcss 没有附加参数，整段都是选择器。
     const cut = rest.lastIndexOf(':');
-    const split = kind === 'hoverel' || kind === 'type' || kind === 'hover' ? cut : -1;
+    const split = kind === 'hoverel' || kind === 'type' || kind === 'hover' || kind === 'typecss' ? cut : -1;
     const a = split > 0 ? rest.slice(0, split) : rest;
     const b = split > 0 ? rest.slice(split + 1) : '';
     if (kind === 'hover') {

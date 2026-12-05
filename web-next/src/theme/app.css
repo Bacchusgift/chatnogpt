@@ -810,14 +810,15 @@
   position: fixed;
   left: -9999px;
   top: -9999px;
-  width: calc(var(--hole, 150) * 1.5);
-  height: calc(var(--hole, 150) * 1.5);
+  /* 光圈和圆孔一样大：圆孔半径是 --hole，光圈直径就是它的两倍 */
+  width: calc(var(--hole, 140px) * 2);
+  height: calc(var(--hole, 140px) * 2);
   transform: translate(-50%, -50%);
   border-radius: 50%;
   border: 1px solid var(--cngp-accent-line);
   box-shadow: 0 0 28px var(--cngp-accent-soft), inset 0 0 34px rgba(0, 0, 0, 0);
   pointer-events: none;
-  z-index: 6;
+  z-index: 2000;
   opacity: 0;
   transition: opacity 0.18s ease;
 }

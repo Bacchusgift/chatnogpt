@@ -77,8 +77,8 @@ export function TypingText({ text, onDone, onTick }: { text: string; onDone: () 
 
 // ---------- 密文 + 圆孔透视 ----------
 
-/** 圆孔直径。 */
-const HOLE = 150;
+/** 圆孔直径。带单位写进 CSS 变量：radial-gradient(circle 150px …) 里的半径必须是长度。 */
+const HOLE = '140px';
 
 function torch() {
   return document.querySelector<HTMLElement>('.cx-torch');

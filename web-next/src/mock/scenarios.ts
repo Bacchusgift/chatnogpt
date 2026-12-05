@@ -59,6 +59,7 @@ export function applyScenario(id: string | null) {
       break;
     case 'reply':
       patch.activeId = 'bot_tang';
+      patch.targetId = 'b_tang';
       patch.replyTo = { msgId: 't5', nickname: '汤婆婆', snippet: '是。而且认识得比你想的要久。' };
       break;
     case 'attach':
@@ -80,6 +81,7 @@ export function applyScenario(id: string | null) {
       break;
     case 'members':
       patch.activeId = 'soup';
+      patch.drawerOpen = false;
       patch.modal = { kind: 'members', convId: 'soup' };
       break;
     case 'bot-new':
@@ -107,6 +109,9 @@ export function applyScenario(id: string | null) {
       patch.modal = { kind: 'search', scope: 'all' };
       break;
     case 'search-conv':
+      patch.activeId = 'soup';
+      patch.drawerOpen = false;
+      patch.notifBanner = false;
       patch.modal = { kind: 'search', scope: 'conv' };
       break;
     case 'bots':

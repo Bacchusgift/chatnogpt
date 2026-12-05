@@ -199,7 +199,7 @@ export function buildTheme(accent: string): Theme {
       Segmented: {
         trackBg: neutral.n1,
         itemColor: ink.t2,
-        itemSelectedBg: neutral.n3,
+        itemSelectedBg: neutral.n4,
         itemSelectedColor: ink.t1,
       },
       Tag: {
