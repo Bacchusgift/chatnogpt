@@ -10,6 +10,7 @@ import { ME, SOUP_GAME, who } from '../../mock/data';
 import { app, sendQuoteReply, toggleDrawer } from '../../store/app';
 import { CoverStack, coverTextFor } from '../chat/MessageParts';
 import { PersonAvatar } from '../ui/PersonAvatar';
+import { BotTag } from '../ui/BotTag';
 
 const VERDICTS = ['是', '不是', '是也不是', '无关'];
 
@@ -113,7 +114,7 @@ export function SoupDrawer({ isMobile }: { isMobile: boolean }) {
               <div className="cx-soup-player" key={p.id}>
                 <PersonAvatar id={p.id} size={22} />
                 <span className="cngp-ellipsis">{p.who.nickname}</span>
-                {p.who.isBot ? <Tag variant="filled" className="cx-bot-tag">机器人</Tag> : null}
+                {p.who.isBot ? <BotTag bot={{ isPublic: !!p.who.isTeam }} withTip={false} /> : null}
               </div>
             ))}
           </div>

@@ -1,42 +1,62 @@
 /**
  * 中间的对话区：顶栏、消息列表（或欢迎页）、通知引导条、输入框。
- * 会话有插件面板时，右侧再挂一个抽屉（桌面停靠、挤压对话区；手机全屏覆盖）。
+ * 右侧可以挂一块非模态面板（桌面停靠、挤压对话区；手机全屏覆盖）：
+ * 群聊是插件面板，和机器人的私聊是它的资料与设置。
  */
 
-import { Alert, App as AntApp, Button, Dropdown, Tag, Tooltip, type MenuProps } from 'antd';
+import { Alert, App as AntApp, Avatar, Button, Dropdown, Tag, Tooltip, type MenuProps } from 'antd';
 import {
-  BellOutlined, CoffeeOutlined, EditOutlined, InboxOutlined, LayoutOutlined, MenuOutlined, MoreOutlined,
-  PushpinFilled, PushpinOutlined, SearchOutlined, TeamOutlined, VideoCameraOutlined,
+  BellOutlined, CoffeeOutlined, DeleteOutlined, DownOutlined, EditOutlined, InboxOutlined, LayoutOutlined, MenuOutlined,
+  MoreOutlined, PushpinFilled, PushpinOutlined, RobotOutlined, SearchOutlined, TeamOutlined, VideoCameraOutlined,
 } from '@ant-design/icons';
 import { Prompts, Welcome } from '@ant-design/x';
-import { who } from '../../mock/data';
-import { app, hasPanel, setArchived, setPrefill, toggleDrawer, togglePin } from '../../store/app';
+import { who, type Bot } from '../../mock/data';
+import {
+  app, hasPanel, isBotChat, setArchived, setPrefill, toggleBotPanel, toggleDrawer, togglePin,
+} from '../../store/app';
 import { Composer } from './Composer';
 import { MessageList } from './MessageList';
+import { BotProfilePanel } from '../panels/BotProfilePanel';
 import { SoupDrawer } from '../panels/SoupDrawer';
+import { BotTag } from '../ui/BotTag';
 
 const cls = (...parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join(' ');
 
 function ChatHeader({ isMobile }: { isMobile: boolean }) {
   const conv = app.use(s => (s.activeId ? s.convs.find(c => c.id === s.activeId) ?? null : null));
   const drawerOpen = app.use(s => s.drawerOpen);
+  const botPanelOpen = app.use(s => s.botPanelOpen);
+  const meId = app.use(s => s.me.id);
+  // 和机器人的私聊：顶栏换成它的大头像和名字，点一下展开右侧的资料与设置
+  const bot = app.use(s => (conv?.kind === 'dm' && conv.peerId ? s.bots.find(b => b.id === conv.peerId) : undefined));
   if (!conv) return null;
   const isRoom = conv.kind === 'room';
   const panel = hasPanel(conv);
 
+  // 和机器人的对话谈不上「置顶」「改标题」（侧栏和顶栏显示的一直是它自己的名字），
+  // 所以菜单里换成：看资料、把这段对话归档、删掉这段对话
   const menu: MenuProps = {
-    items: [
-      { key: 'rename', icon: <EditOutlined />, label: '修改标题' },
-      { key: 'pin', icon: conv.pinned ? <PushpinFilled /> : <PushpinOutlined />, label: conv.pinned ? '取消置顶' : '置顶' },
-      conv.archived
-        ? { key: 'unarchive', icon: <InboxOutlined />, label: '从归档还原' }
-        : { key: 'archive', icon: <InboxOutlined />, label: '归档' },
-    ],
+    items: bot
+      ? [
+          { key: 'profile', icon: <RobotOutlined />, label: bot.ownerId === meId ? '资料与设置' : '资料' },
+          { key: 'archive', icon: <InboxOutlined />, label: '归档这段对话' },
+          { type: 'divider' },
+          { key: 'delete', icon: <DeleteOutlined />, label: '删除这段对话', danger: true },
+        ]
+      : [
+          { key: 'rename', icon: <EditOutlined />, label: '修改标题' },
+          { key: 'pin', icon: conv.pinned ? <PushpinFilled /> : <PushpinOutlined />, label: conv.pinned ? '取消置顶' : '置顶' },
+          conv.archived
+            ? { key: 'unarchive', icon: <InboxOutlined />, label: '从归档还原' }
+            : { key: 'archive', icon: <InboxOutlined />, label: '归档' },
+        ],
     onClick: ({ key }) => {
+      if (key === 'profile') toggleBotPanel(true);
       if (key === 'rename') app.set({ modal: { kind: 'rename', convId: conv.id } });
       if (key === 'pin') togglePin(conv.id);
       if (key === 'archive') setArchived(conv.id, true);
       if (key === 'unarchive') setArchived(conv.id, false);
+      if (key === 'delete') app.set({ modal: { kind: 'delete', convId: conv.id } });
     },
   };
 
@@ -46,11 +66,29 @@ function ChatHeader({ isMobile }: { isMobile: boolean }) {
         {isMobile ? (
           <Button type="text" shape="circle" className="cx-head-btn" icon={<MenuOutlined />} aria-label="打开会话列表" data-shot="menu" onClick={() => app.set({ mobileSidebar: true })} />
         ) : null}
-        <div className="cx-head-title">
-          <span className="cx-head-name cngp-ellipsis">{conv.title}</span>
-          {isRoom ? <span className="cx-head-meta">{conv.memberIds?.length ?? 0} 人</span> : null}
-          {conv.peerBotDeleted ? <Tag variant="filled" className="cx-mini-tag is-muted">机器人已删除</Tag> : null}
-        </div>
+        {bot ? (
+          <Tooltip title={meId === bot.ownerId ? '资料与设置' : '资料'}>
+            <button
+              type="button"
+              className={cls('cx-bot-head', botPanelOpen && 'is-open')}
+              onClick={() => toggleBotPanel()}
+              aria-label="查看资料与设置"
+              aria-expanded={botPanelOpen}
+              data-shot="bot-avatar"
+            >
+              <Avatar size={36} className="cx-bot-avatar">{bot.emoji}</Avatar>
+              <span className="cx-head-name cngp-ellipsis">{bot.name}</span>
+              <BotTag bot={bot} />
+              {conv.peerBotDeleted ? <Tag variant="filled" className="cx-mini-tag is-muted">已删除</Tag> : null}
+              <DownOutlined className="cx-bot-head-caret" />
+            </button>
+          </Tooltip>
+        ) : (
+          <div className="cx-head-title">
+            <span className="cx-head-name cngp-ellipsis">{conv.title}</span>
+            {isRoom ? <span className="cx-head-meta">{conv.memberIds?.length ?? 0} 人</span> : null}
+          </div>
+        )}
         <div className="cx-head-actions">
           <Tooltip title="搜索当前会话">
             <Button type="text" shape="circle" className="cx-head-btn" icon={<SearchOutlined />} aria-label="搜索当前会话" data-shot="head-search" onClick={() => app.set({ modal: { kind: 'search', scope: 'conv' } })} />
@@ -113,6 +151,28 @@ function WelcomePage() {
   );
 }
 
+/**
+ * 和机器人的那段对话还是空的：先给一张它的名片，等你先开口。
+ * 第一次打开别人的团队机器人时就是这样——只有创建者打开自己的机器人，它才会主动打招呼。
+ */
+function BotWelcome({ bot }: { bot: Bot }) {
+  const owner = who(bot.ownerId)?.nickname;
+  return (
+    <div className="cx-welcome is-bot" data-shot="welcome">
+      <Welcome
+        className="cx-welcome-main"
+        variant="borderless"
+        icon={<Avatar size={72} className="cx-bot-avatar">{bot.emoji}</Avatar>}
+        title={<span className="cx-welcome-name">{bot.name}<BotTag bot={bot} /></span>}
+        description={bot.bio || '还没有介绍。'}
+      />
+      <p className="cx-welcome-hint">
+        {owner ? `${owner} 创建的机器人。` : ''}发一条消息，它就会回应；你和它的对话别人看不到。
+      </p>
+    </div>
+  );
+}
+
 /** 通知授权引导：没授权时出现在输入框上方。 */
 function NotificationBanner() {
   const { message } = AntApp.useApp();
@@ -151,14 +211,23 @@ export function ChatStage({ isMobile }: { isMobile: boolean }) {
   const messages = app.use(s => (s.activeId ? s.messages[s.activeId] : undefined));
   const notifBanner = app.use(s => s.notifBanner);
   const drawerOpen = app.use(s => s.drawerOpen);
+  const botPanelOpen = app.use(s => s.botPanelOpen);
 
-  const docked = !isMobile && !!conv && hasPanel(conv) && drawerOpen;
+  const botChat = isBotChat(conv);
+  const bot = app.use(s => (conv?.kind === 'dm' && conv.peerId ? s.bots.find(b => b.id === conv.peerId) : undefined));
+  const docked = !isMobile && !!conv && ((hasPanel(conv) && drawerOpen) || (botChat && botPanelOpen));
 
   return (
     <div className={cls('cx-work', docked && 'has-drawer')}>
       <div className="cx-chat">
         {conv ? <ChatHeader isMobile={isMobile} /> : <div className="cx-head" />}
-        {conv && messages?.length ? <MessageList key={conv.id} convId={conv.id} /> : <WelcomePage />}
+        {conv && messages?.length ? (
+          <MessageList key={conv.id} convId={conv.id} />
+        ) : botChat && bot ? (
+          <BotWelcome bot={bot} />
+        ) : (
+          <WelcomePage />
+        )}
         <div className="cx-composer-zone">
           {notifBanner ? (
             <div className="cx-notif-wrap">
@@ -169,6 +238,7 @@ export function ChatStage({ isMobile }: { isMobile: boolean }) {
         </div>
       </div>
       {conv && hasPanel(conv) ? <SoupDrawer isMobile={isMobile} /> : null}
+      {botChat ? <BotProfilePanel isMobile={isMobile} /> : null}
     </div>
   );
 }

@@ -6,21 +6,36 @@ import {
   SearchOutlined, SettingOutlined,
 } from '@ant-design/icons';
 import { Conversations } from '@ant-design/x';
-import { app, createProject, moveConversation, openConversation, openView, setArchived, togglePin, toggleProjectOpen } from '../../store/app';
+import {
+  app, createProject, isBotChat, moveConversation, openConversation, openView, setArchived, togglePin, toggleProjectOpen,
+} from '../../store/app';
 import { ME, type Conv } from '../../mock/data';
 import { ACCENTS } from '../../theme/tokens';
+import { BotTag } from '../ui/BotTag';
 
 type ConvItem = NonNullable<React.ComponentProps<typeof Conversations>['items']>[number];
 
-function ConvAvatar({ id }: { id: string }) {
-  // 侧栏里只在机器人的私聊前显示 emoji 头像，真人会话保持纯净的文字列表
-  const bots = app.use(s => s.bots);
-  const bot = bots.find(b => b.id === id);
-  if (!bot) return null;
-  return <Avatar size={18} className="cx-bot-avatar">{bot.emoji}</Avatar>;
+/** 侧栏里一段和机器人的对话：头像 + 名字 + 可见范围标签 + 未读点。 */
+function BotConvLabel({ peerId, title, unread, deleted }: { peerId: string; title: string; unread?: number; deleted?: boolean }) {
+  const bot = app.use(s => s.bots.find(b => b.id === peerId));
+  return (
+    <span className="cx-conv-label">
+      <Avatar size={20} className="cx-bot-avatar">{bot?.emoji ?? '·'}</Avatar>
+      <span className="cx-conv-name cngp-ellipsis">{bot?.name ?? title}</span>
+      {deleted ? <Tag variant="filled" className="cx-mini-tag is-muted">已删除</Tag> : <BotTag bot={bot} />}
+      {unread ? (
+        <span className="cx-conv-extra">
+          <Badge dot color="var(--cngp-accent)" />
+        </span>
+      ) : null}
+    </span>
+  );
 }
 
 function convItem(c: Conv): ConvItem {
+  if (isBotChat(c) && c.peerId) {
+    return { key: c.id, label: <BotConvLabel peerId={c.peerId} title={c.title} unread={c.unread} deleted={c.peerBotDeleted} /> };
+  }
   const extra = (
     <span className="cx-conv-extra">
       {c.unread ? <Badge dot color="var(--cngp-accent)" offset={[0, 0]} /> : null}
@@ -30,9 +45,7 @@ function convItem(c: Conv): ConvItem {
     key: c.id,
     label: (
       <span className="cx-conv-label">
-        {c.kind === 'dm' && c.peerId ? <ConvAvatar id={c.peerId} /> : null}
         <span className="cx-conv-name cngp-ellipsis">{c.title}</span>
-        {c.peerBotDeleted ? <Tag className="cx-mini-tag is-muted">已删除</Tag> : null}
         {extra}
       </span>
     ),
@@ -90,19 +103,21 @@ export function SidebarBody({ inDrawer = false }: { inDrawer?: boolean }) {
   const accent = app.use(s => s.accent);
   const me = app.use(s => s.me);
   const bots = app.use(s => s.bots);
-  // 我能用的机器人：自己创建的 + 公开的
+  // 我能用的机器人：自己创建的 + 团队可见的
   const botCount = bots.filter(b => !b.deleted && (b.isPublic || b.ownerId === ME.id)).length;
 
+  // 和机器人的对话单独成一组，排在最上面；其余分组里不再出现它们
   const groups = useMemo(() => {
     const live = convs.filter(c => !c.archived);
     return {
-      pinned: live.filter(c => c.pinned),
+      botChats: live.filter(c => isBotChat(c)),
+      pinned: live.filter(c => c.pinned && !isBotChat(c)),
       rooms: live.filter(c => c.kind === 'room' && !c.pinned),
-      loose: live.filter(c => c.kind !== 'room' && !c.pinned && !c.projectId),
+      loose: live.filter(c => c.kind !== 'room' && !c.pinned && !c.projectId && !isBotChat(c)),
       byProject: Object.fromEntries(projects.map(p => [p.id, live.filter(c => c.projectId === p.id)])),
       archived: convs.filter(c => c.archived),
     };
-  }, [convs, projects]);
+  }, [convs, projects, bots]);
 
   const menu = (info: { key: React.Key }) => convMenu(convs.find(c => c.id === info.key) as Conv);
   const listProps = {
@@ -164,6 +179,12 @@ export function SidebarBody({ inDrawer = false }: { inDrawer?: boolean }) {
       </nav>
 
       <div className="cx-side-scroll cngp-scroll">
+        {groups.botChats.length ? (
+          <>
+            <SectionTitle title="机器人" />
+            <Conversations items={groups.botChats.map(convItem)} {...listProps} />
+          </>
+        ) : null}
         {groups.pinned.length ? (
           <>
             <SectionTitle title="置顶" />

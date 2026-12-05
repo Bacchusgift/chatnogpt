@@ -4,6 +4,7 @@ import { ACCOUNTS, ME, ROOM_MODES } from '../../mock/data';
 import { app, createRoom } from '../../store/app';
 import { ModalTitle, useModal } from '../ui/ModalTitle';
 import { PersonAvatar } from '../ui/PersonAvatar';
+import { BotTag } from '../ui/BotTag';
 import { usableBots } from './NewConvModal';
 
 interface Candidate {
@@ -127,7 +128,7 @@ export function CreateRoomModal() {
                     <span className="cx-opt-main">
                       <span className="cx-opt-name">
                         {c.name}
-                        {c.isBot ? <Tag variant="filled" className="cx-bot-tag">机器人</Tag> : null}
+                        {c.isBot ? <BotTag bot={bots.find(b => b.id === c.id)} withTip={false} /> : null}
                       </span>
                       <span className="cx-opt-sub cngp-ellipsis">{c.sub}</span>
                     </span>

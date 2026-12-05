@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Button, Empty, Input, Modal, Tag } from 'antd';
+import { Button, Empty, Input, Modal } from 'antd';
 import { ArrowRightOutlined, PlusOutlined, SearchOutlined } from '@ant-design/icons';
 import { ACCOUNTS, ME, type Bot } from '../../mock/data';
 import { app, startChatWith } from '../../store/app';
 import { ModalTitle, useModal } from '../ui/ModalTitle';
 import { PersonAvatar } from '../ui/PersonAvatar';
+import { BotTag } from '../ui/BotTag';
 
 const cls = (...parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join(' ');
 
@@ -69,7 +70,7 @@ export function NewConvModal() {
       <span className="cx-pick-main">
         <span className="cx-pick-name">
           {r.name}
-          {r.isBot ? <Tag variant="filled" className="cx-bot-tag">机器人</Tag> : null}
+          {r.isBot ? <BotTag bot={bots.find(b => b.id === r.id)} /> : null}
         </span>
         <span className="cx-pick-sub cngp-ellipsis">{r.sub}</span>
       </span>

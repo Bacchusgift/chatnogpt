@@ -2,7 +2,7 @@
 import { NewConvModal } from './NewConvModal';
 import { CreateRoomModal } from './CreateRoomModal';
 import { MembersDrawer } from './MembersDrawer';
-import { BotEditModal } from './BotEditModal';
+import { NewBotModal } from './NewBotModal';
 import { SearchModal } from './SearchModal';
 import { ConfirmHost, RenameModal, SettingsModal } from './SmallModals';
 
@@ -12,7 +12,7 @@ export function Modals() {
       <NewConvModal />
       <CreateRoomModal />
       <MembersDrawer />
-      <BotEditModal />
+      <NewBotModal />
       <SearchModal />
       <RenameModal />
       <SettingsModal />

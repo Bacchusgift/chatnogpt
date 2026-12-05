@@ -215,15 +215,62 @@
   color: var(--cngp-accent);
   background: var(--cngp-accent-soft);
 }
+/* 机器人旁的小标签：默认中性色（消息旁的「机器人」、名册里的「私人」）；「团队」才是强调色 */
 .cx-bot-tag.ant-tag {
   margin: 0 0 0 6px;
   padding: 0 6px;
   border-radius: 999px;
   font-size: 11px;
   line-height: 16px;
+  color: var(--cngp-t3);
+  background: rgba(255, 255, 255, 0.07);
+  vertical-align: 1px;
+}
+.cx-bot-tag.is-team.ant-tag {
   color: var(--cngp-accent);
   background: var(--cngp-accent-soft);
-  vertical-align: 1px;
+}
+.cx-bot-tag-wrap {
+  display: inline-flex;
+  align-items: center;
+}
+/* 侧栏一行里头像、名字、标签之间已经有间距，标签不用再自己带左边距 */
+.cx-conv-label .cx-bot-tag.ant-tag,
+.cx-roster-name .cx-bot-tag.ant-tag,
+.cx-mention-item .cx-bot-tag.ant-tag,
+.cx-opt-name .cx-bot-tag.ant-tag {
+  margin-left: 0;
+}
+.cx-conv-label .cx-bot-tag-wrap {
+  margin-left: -2px;
+}
+
+/* 和机器人的对话：顶栏是它的大头像 + 名字，点一下展开右侧的资料与设置 */
+.cx-bot-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  max-width: 100%;
+  margin: -4px 0 -4px -4px;
+  padding: 4px 10px 4px 4px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+.cx-bot-head:hover,
+.cx-bot-head.is-open {
+  background: rgba(255, 255, 255, 0.06);
+}
+.cx-bot-head-caret {
+  flex: none;
+  font-size: 9px;
+  color: var(--cngp-t4);
 }
 
 /* 项目分组 */
@@ -1088,6 +1135,32 @@
   font-size: 14px;
   color: var(--cngp-t3);
 }
+/* 和机器人的对话还是空的：一张它的名片（居中竖排：头像、名字、介绍） */
+.cx-welcome.is-bot .cx-welcome-main.ant-welcome {
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  text-align: center;
+}
+.cx-welcome.is-bot .ant-welcome-icon {
+  height: auto;
+}
+.cx-welcome.is-bot .ant-welcome-title {
+  font-size: 24px;
+}
+.cx-welcome-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+.cx-welcome-hint {
+  max-width: 520px;
+  margin: -6px 0 0;
+  font-size: 13px;
+  line-height: 1.7;
+  text-align: center;
+  color: var(--cngp-t3);
+}
 .cx-prompts.ant-prompts {
   max-width: 680px;
 }
@@ -1258,6 +1331,14 @@
 @media (max-width: 767px) {
   .cx-head-inner {
     gap: 4px;
+  }
+  .cx-bot-head {
+    gap: 8px;
+    padding: 4px 8px 4px 3px;
+    margin: -4px 0 -4px -3px;
+  }
+  .cx-bot-head .cx-head-name {
+    font-size: 15px;
   }
   .cx-column,
   .cx-composer,

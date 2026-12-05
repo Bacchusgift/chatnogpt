@@ -188,7 +188,37 @@
   font-size: 13px;
 }
 
-/* ================= 新建 / 编辑机器人 ================= */
+/* ================= 机器人资料（新建弹窗和对话右侧的面板共用） ================= */
+.cx-bot-form,
+.cx-bot-facts {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.cx-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.cx-field-label {
+  font-size: 13px;
+  color: var(--cngp-t2);
+}
+.cx-field-label em {
+  margin-left: 6px;
+  font-style: normal;
+  font-size: 12px;
+  color: var(--cngp-t4);
+}
+.cx-field-desc {
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--cngp-t4);
+}
+.cx-field-error {
+  font-size: 12px;
+  color: #ff9a9a;
+}
 .cx-bot-name-row {
   display: flex;
   gap: 8px;
@@ -204,15 +234,14 @@
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
-  margin: -6px 0 18px;
 }
 .cx-bot-emoji {
-  width: 32px;
-  height: 32px;
+  width: 28px;
+  height: 28px;
   border: 0;
   border-radius: 8px;
   background: transparent;
-  font-size: 18px;
+  font-size: 16px;
   line-height: 1;
   cursor: pointer;
   transition: background 0.15s ease;
@@ -220,6 +249,84 @@
 .cx-bot-emoji:hover,
 .cx-bot-emoji.is-active {
   background: rgba(255, 255, 255, 0.09);
+}
+/* 隐私说明：一句安静的话，不用警示色 */
+.cx-privacy-note {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--cngp-t2);
+}
+
+/* ================= 机器人对话右侧的资料与设置面板 ================= */
+.cx-bot-panel .cx-drawer-body.ant-drawer-body {
+  padding: 8px 20px 24px;
+}
+.cx-bot-panel .ant-drawer-footer {
+  padding: 10px 16px;
+}
+.cx-bot-profile {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.cx-bot-profile-head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 0 0;
+  text-align: center;
+}
+.cx-bot-profile-name {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 6px;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.3px;
+  color: var(--cngp-t1);
+}
+.cx-bot-profile-bio {
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--cngp-t2);
+}
+.cx-bot-profile-owner {
+  font-size: 12px;
+  color: var(--cngp-t4);
+}
+.cx-bot-panel-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.cx-bot-panel-spacer {
+  flex: 1;
+}
+.cx-bot-fact {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.cx-bot-fact-label {
+  font-size: 12px;
+  color: var(--cngp-t4);
+}
+.cx-bot-fact-value {
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--cngp-t1);
+}
+.cx-bot-fact-value.is-muted {
+  color: var(--cngp-t3);
+}
+.cx-bot-fact-value b {
+  font-weight: 600;
+  margin-right: 6px;
 }
 
 /* ================= 群成员（抽屉） ================= */
@@ -483,96 +590,133 @@
   margin: 0 auto;
   overflow-y: auto;
 }
-.cx-bot-grid,
 .cx-plugin-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(272px, 1fr));
   gap: 16px;
 }
-.cx-bot-card.ant-card,
 .cx-plugin-card.ant-card {
   border-color: var(--cngp-line);
   border-radius: 16px;
   background: var(--cngp-n2);
 }
-.cx-bot-card.ant-card {
-  min-height: 212px;
-}
-.cx-bot-card .ant-card-body {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 12px;
-  padding: 16px;
-}
-.cx-bot-card-head {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-width: 0;
-}
-.cx-bot-card-main {
-  min-width: 0;
-}
-.cx-bot-card-name {
-  display: flex;
-  align-items: center;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--cngp-t1);
-  font: inherit;
-  font-size: 15px;
-  font-weight: 600;
-  text-align: left;
-  cursor: pointer;
-}
-.cx-bot-card-name:hover {
-  text-decoration: underline;
-}
-.cx-bot-card-owner {
-  font-size: 12px;
-  color: var(--cngp-t3);
-}
-.cx-bot-card-bio {
-  margin: 0;
-  min-height: 42px;
-  font-size: 13px;
-  line-height: 1.65;
-  color: var(--cngp-t2);
-}
-.cx-bot-meta {
-  display: flex;
-  flex-wrap: wrap;
-}
-.cx-bot-meta .cx-mini-tag.ant-tag,
 .cx-plugin-modes .cx-mini-tag.ant-tag {
   margin: 0 4px 4px 0;
 }
-.cx-bot-card-actions {
-  display: flex;
-  gap: 8px;
-  margin-top: auto;
+
+/* ---------- 伙伴名册（机器人页）：像联系人列表，不是卡片墙 ---------- */
+.cx-roster-page .cx-page-head,
+.cx-roster-page .cx-page-body {
+  max-width: 792px;
 }
-.cx-bot-new {
+.cx-roster-group + .cx-roster-group {
+  margin-top: 28px;
+}
+.cx-roster-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0 0 10px 6px;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  color: var(--cngp-t3);
+}
+.cx-roster-count {
+  font-weight: 400;
+  color: var(--cngp-t4);
+}
+.cx-roster-list {
+  border: 1px solid var(--cngp-line);
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.02);
+  overflow: hidden;
+}
+.cx-roster-row {
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 8px;
-  min-height: 212px;
+  gap: 4px;
+  padding-right: 12px;
+  transition: background 0.15s ease;
+}
+.cx-roster-row + .cx-roster-row {
+  border-top: 1px solid var(--cngp-line);
+}
+.cx-roster-row:hover {
+  background: rgba(255, 255, 255, 0.035);
+}
+.cx-roster-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 8px 12px 12px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.cx-roster-main:focus-visible {
+  outline: 2px solid var(--cngp-line-strong);
+  outline-offset: -2px;
+}
+.cx-roster-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.cx-roster-name {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--cngp-t1);
+}
+.cx-roster-name .ant-badge {
+  margin-left: 2px;
+}
+.cx-roster-bio {
+  font-size: 13px;
+  color: var(--cngp-t2);
+}
+.cx-roster-owner {
+  font-size: 12px;
+  color: var(--cngp-t4);
+}
+/* 自己创建的：悬停时出现一个齿轮，点它直接进对话并展开资料与设置 */
+.cx-roster-gear.ant-btn {
+  flex: none;
+  color: var(--cngp-t3);
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+.cx-roster-row:hover .cx-roster-gear.ant-btn,
+.cx-roster-gear.ant-btn:focus-visible {
+  opacity: 1;
+}
+.cx-roster-gear.ant-btn:hover {
+  color: var(--cngp-t1) !important;
+  background: rgba(255, 255, 255, 0.08) !important;
+}
+.cx-roster-go {
+  flex: none;
+  font-size: 11px;
+  color: var(--cngp-t4);
+}
+.cx-roster-empty {
+  padding: 20px;
   border: 1px dashed var(--cngp-line-strong);
   border-radius: 16px;
-  background: transparent;
-  color: var(--cngp-t3);
-  font: inherit;
-  font-size: 14px;
-  cursor: pointer;
-  transition: color 0.15s ease, border-color 0.15s ease, background 0.15s ease;
-}
-.cx-bot-new:hover {
-  color: var(--cngp-t1);
-  border-color: rgba(255, 255, 255, 0.28);
-  background: rgba(255, 255, 255, 0.03);
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--cngp-t4);
+  text-align: center;
 }
 .cx-plugin-title {
   display: inline-flex;
@@ -631,6 +775,16 @@
 
 /* ================= 手机 ================= */
 @media (max-width: 767px) {
+  .cx-roster-main {
+    gap: 12px;
+    padding: 10px 6px 10px 8px;
+  }
+  .cx-bot-panel .cx-drawer-body.ant-drawer-body {
+    padding: 4px 16px 20px;
+  }
+  .cx-bot-profile-name {
+    font-size: 18px;
+  }
   .cx-modal .ant-modal-content {
     padding: 18px 16px 14px;
   }

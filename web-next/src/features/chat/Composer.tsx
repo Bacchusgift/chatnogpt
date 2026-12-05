@@ -5,7 +5,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { App, Button, Dropdown, Slider, Switch, Tag, Tooltip, Upload, type MenuProps } from 'antd';
+import { App, Button, Dropdown, Slider, Switch, Tooltip, Upload, type MenuProps } from 'antd';
 import {
   CheckOutlined, CloseOutlined, DownOutlined, FolderOutlined, PaperClipOutlined, PlusOutlined,
   RobotOutlined, RollbackOutlined, SafetyCertificateOutlined, SoundOutlined, TeamOutlined, ThunderboltOutlined,
@@ -16,6 +16,7 @@ import {
   app, createProject, moveConversation, selectTarget, sendMessage, setAttachment, setEffort, type Attachment,
 } from '../../store/app';
 import { PersonAvatar } from '../ui/PersonAvatar';
+import { BotTag } from '../ui/BotTag';
 
 type SenderRef = React.ComponentRef<typeof Sender>;
 
@@ -166,7 +167,7 @@ export function Composer({ compact }: { compact: boolean }) {
           label: (
             <MenuRow
               avatar={<PersonAvatar id={b.id} />}
-              name={<>{b.name}<Tag variant="filled" className="cx-bot-tag">机器人</Tag></>}
+              name={<>{b.name}<BotTag bot={b} /></>}
               desc={b.bio || (b.replyAll ? '群聊里每条都回' : '被 @ 或引用时才回')}
             />
           ),
@@ -397,7 +398,7 @@ export function Composer({ compact }: { compact: boolean }) {
             <span className="cx-mention-item">
               <PersonAvatar id={m.id} size={20} />
               <span className="cx-mention-name">{m.who.nickname}</span>
-              {m.who.isBot ? <Tag variant="filled" className="cx-bot-tag">机器人</Tag> : null}
+              {m.who.isBot ? <BotTag bot={{ isPublic: !!m.who.isTeam }} withTip={false} /> : null}
             </span>
           ),
         }))}

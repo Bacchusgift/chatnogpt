@@ -27,13 +27,26 @@ export interface Bot {
   id: string;
   name: string;
   emoji: string;
+  /** 一句话介绍 */
   bio: string;
+  /** 人设：只有创建者看得到 */
   persona: string;
+  /**
+   * 可见范围，对应后端的 public 字段：
+   * false = 私人（只有创建者看得到、用得到）；
+   * true = 团队（本站的其他成员都能看到它、和它私聊、把它拉进群聊）。
+   */
   isPublic: boolean;
   replyAll: boolean;
   ownerId: string;
   deleted?: boolean;
 }
+
+/** 两个可见范围选项，界面上的文案只写在这里。 */
+export const BOT_VISIBILITY = {
+  private: { label: '私人', desc: '只有你看得到、用得到。' },
+  team: { label: '团队', desc: '这个站点的其他成员都能看到它、和它私聊、把它拉进群聊。' },
+} as const;
 
 export interface ImageRef {
   src: string;
@@ -155,12 +168,12 @@ export const BOTS: Bot[] = [
 
 export const botById = (id: string) => BOTS.find(b => b.id === id);
 
-/** 找某人（真人或机器人）的显示信息。 */
-export function who(id: string): { nickname: string; isBot: boolean; emoji?: string; color?: string; username?: string } | null {
+/** 找某人（真人或机器人）的显示信息。isTeam：团队可见的机器人。 */
+export function who(id: string): { nickname: string; isBot: boolean; emoji?: string; color?: string; username?: string; isTeam?: boolean } | null {
   const a = byId(id);
   if (a) return { nickname: a.nickname, isBot: false, color: a.color, username: a.username };
   const b = botById(id);
-  if (b) return { nickname: b.name, isBot: true, emoji: b.emoji };
+  if (b) return { nickname: b.name, isBot: true, emoji: b.emoji, isTeam: b.isPublic };
   return null;
 }
 
@@ -175,7 +188,8 @@ export const PROJECTS: Project[] = [
 
 export const CONVS: Conv[] = [
   { id: 'hotpot', kind: 'room', title: '周末火锅局', memberIds: ['u_me', 'u_daxiong', 'u_xiaoman', 'u_laobai', 'u_qixi', 'u_azhi', 'b_gua'], ownerId: 'u_daxiong', pinned: true },
-  { id: 'bot_tang', kind: 'dm', title: '汤婆婆', peerId: 'b_tang', pinned: true },
+  { id: 'bot_tang', kind: 'dm', title: '汤婆婆', peerId: 'b_tang' },
+  { id: 'bot_watcher', kind: 'dm', title: '守夜人', peerId: 'b_watcher', unread: 1 },
   { id: 'soup', kind: 'room', title: '海龟汤 · 雨夜旅馆', memberIds: ['u_me', 'u_xiaoman', 'u_qixi', 'u_maidong', 'u_azhi', 'b_tang'], ownerId: 'u_me', mode: 'turtle-soup' },
   { id: 'photo', kind: 'room', title: '摄影 · 周末外拍', memberIds: ['u_me', 'u_azhi', 'u_qixi', 'u_xiaoman'], ownerId: 'u_azhi', unread: 3 },
   { id: 'murder', kind: 'room', title: '剧本杀 · 长夜难明', memberIds: ['u_me', 'u_laobai', 'u_maidong', 'u_qixi', 'u_daxiong'], ownerId: 'u_laobai', mode: 'murder-mystery' },
@@ -218,6 +232,14 @@ export const MESSAGES: Record<string, Msg[]> = {
     M('t4', 'u_me', '这两个人认识吗？', '2026-12-05 00:46'),
     M('t5', 'b_tang', '是。而且认识得比你想的要久。', '2026-12-05 00:47', { thoughtSec: 4 }),
     M('t6', 'u_me', '咖啡是替别人带的吗？', '2026-12-05 00:48'),
+  ],
+  // 团队可见的机器人（老白创建的）：我和它的这段对话只属于我自己，老白看不到。
+  // 别人的机器人不会主动打招呼，所以第一句是我说的
+  bot_watcher: [
+    M('n1', 'u_me', '刚下班，地铁上人很少。', '2026-12-03 00:12'),
+    M('n3', 'b_watcher', '……嗯。末班车总是这样。到家了记得喝口热的。', '2026-12-03 00:13', { thoughtSec: 5 }),
+    M('n4', 'u_me', '今天有点累，先睡了。', '2026-12-04 23:38'),
+    M('n5', 'b_watcher', '……好。晚安。', '2026-12-04 23:39', { thoughtSec: 4 }),
   ],
   soup: [
     M('s1', 'b_tang', '🍲 海龟汤开锅！谜面：雨夜的旅馆里，一个男人敲了敲 307 的门，没有人应答。他松了一口气，转身离开了。第二天，警察带走了他。\n\n（主持人已拿到谜底，大家开始提问吧）', '2026-12-05 19:58', { thoughtSec: 5 }),

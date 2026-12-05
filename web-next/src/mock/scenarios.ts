@@ -95,10 +95,31 @@ export function applyScenario(id: string | null) {
         },
       };
       break;
+    // 创建者视角：和汤婆婆的对话 + 右侧的资料与设置面板
     case 'bot-edit':
-      patch.view = 'bots';
-      patch.modal = { kind: 'botEdit', botId: 'b_tang' };
+      patch.activeId = 'bot_tang';
+      patch.targetId = 'b_tang';
+      patch.botPanelOpen = true;
+      patch.notifBanner = false;
       break;
+    // 非创建者视角：老白创建的「守夜人」，只能看，看不到人设
+    case 'bot-panel-readonly':
+      patch.activeId = 'bot_watcher';
+      patch.targetId = 'b_watcher';
+      patch.botPanelOpen = true;
+      patch.notifBanner = false;
+      patch.convs = s.convs.map(c => (c.id === 'bot_watcher' ? { ...c, unread: 0 } : c));
+      break;
+    // 第一次打开别人的团队机器人（七喜创建的「呱呱」）：对话还是空的，先看到它的名片
+    case 'bot-welcome': {
+      const frog = s.bots.find(b => b.id === 'b_gua');
+      const conv = { id: 'c_gua_new', kind: 'dm' as const, title: frog?.name ?? '', peerId: 'b_gua' };
+      patch.notifBanner = false;
+      patch.convs = [conv, ...s.convs.filter(c => c.peerId !== 'b_gua')];
+      patch.activeId = conv.id;
+      patch.targetId = 'b_gua';
+      break;
+    }
     case 'rename':
       patch.modal = { kind: 'rename', convId: 'hotpot' };
       break;
@@ -170,6 +191,16 @@ export function applyScenario(id: string | null) {
       patch.notifBanner = false;
       patch.activeId = 'soup';
       patch.drawerOpen = true;
+      break;
+    case 'm-bots':
+      patch.notifBanner = false;
+      patch.view = 'bots';
+      break;
+    case 'm-bot-panel':
+      patch.notifBanner = false;
+      patch.activeId = 'bot_tang';
+      patch.targetId = 'b_tang';
+      patch.botPanelOpen = true;
       break;
 
     default:

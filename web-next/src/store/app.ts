@@ -20,7 +20,6 @@ export type ModalState =
   | { kind: 'createRoom'; draft?: { title?: string; invite?: string[]; mode?: string } }
   | { kind: 'members'; convId: string }
   | { kind: 'botNew'; draft?: Partial<Bot> }
-  | { kind: 'botEdit'; botId: string }
   | { kind: 'rename'; convId: string }
   | { kind: 'delete'; convId: string }
   | { kind: 'search'; scope: 'all' | 'conv' }
@@ -93,6 +92,8 @@ export interface AppState {
   revealOpacity: number;
   /** 插件面板（右侧抽屉）是否展开 */
   drawerOpen: boolean;
+  /** 机器人对话右侧的资料与配置面板是否展开 */
+  botPanelOpen: boolean;
 }
 
 const initialState: AppState = {
@@ -126,6 +127,7 @@ const initialState: AppState = {
   editingId: null,
   revealOpacity: 100,
   drawerOpen: false,
+  botPanelOpen: false,
 };
 
 export const app = createStore<AppState>(initialState);
@@ -158,7 +160,7 @@ export { activeConv, findMsg };
 
 // ---------- 导航 ----------
 
-export function openConversation(id: string) {
+export function openConversation(id: string, opts: { botPanel?: boolean } = {}) {
   resetPlayback();
   const s = app.get();
   const conv = s.convs.find(c => c.id === id);
@@ -170,6 +172,7 @@ export function openConversation(id: string) {
     attachment: null,
     flashMsgId: null,
     drawerOpen: panelOpenFor(s, id),
+    botPanelOpen: !!opts.botPanel && isBotChat(conv),
     // 私聊：输入框里的模型就是对方
     targetId: conv?.kind === 'dm' ? conv.peerId ?? null : s.targetId,
     convs: conv?.unread
@@ -186,6 +189,16 @@ export function hasPanel(conv?: Conv | null) {
 /** 插件面板该不该展开：会话有面板就自动展开，除非用户在这个会话里手动收起过。 */
 function panelOpenFor(s: AppState, convId: string) {
   return hasPanel(s.convs.find(c => c.id === convId)) && s.drawerClosedFor !== convId;
+}
+
+/** 这是不是一段「和机器人的私聊」。 */
+export function isBotChat(conv?: Conv | null) {
+  return !!conv && conv.kind === 'dm' && !!conv.peerId && app.get().bots.some(b => b.id === conv.peerId);
+}
+
+/** 点对话顶栏上的头像：展开或收起这个机器人的资料与配置面板。 */
+export function toggleBotPanel(open?: boolean) {
+  app.set({ botPanelOpen: open ?? !app.get().botPanelOpen });
 }
 
 export function toggleDrawer(open?: boolean) {
@@ -206,21 +219,25 @@ export function selectTarget(id: string) {
   else app.set({ targetId: id });
 }
 
-/** 和某个人（或机器人）开始私聊：已经有就打开，没有就建一个。机器人会先开口打招呼。 */
-export function startChatWith(peerId: string): string {
+/**
+ * 和某个人（或机器人）开始私聊：已经有就打开，没有就建一个。
+ * 每个人和同一个机器人只有这一段主对话——名册、侧栏、模型菜单里点到的都是它。
+ */
+export function startChatWith(peerId: string, opts: { botPanel?: boolean } = {}): string {
   const s = app.get();
   const existing = s.convs.find(c => c.kind === 'dm' && c.peerId === peerId);
   if (existing) {
     app.set({ modal: null });
-    openConversation(existing.id);
+    openConversation(existing.id, opts);
     return existing.id;
   }
   const w = who(peerId);
   const conv: Conv = { id: newId('c'), kind: 'dm', title: w?.nickname ?? '', peerId };
   app.set({ convs: [conv, ...s.convs], modal: null });
-  openConversation(conv.id);
+  openConversation(conv.id, opts);
+  // 只有创建者打开自己的机器人时，它会先开口；别人的团队机器人要等你先说话
   const bot = s.bots.find(b => b.id === peerId);
-  if (bot && !bot.deleted && !s.holdReplies) playIncoming(conv.id, peerId, greetingFor(bot));
+  if (bot && !bot.deleted && bot.ownerId === s.me.id && !s.holdReplies) playIncoming(conv.id, peerId, greetingFor(bot));
   return conv.id;
 }
 
@@ -413,9 +430,9 @@ function settleAfterRemoval(goneId: string) {
   if (s.activeId !== goneId) return;
   const next = s.convs.find(c => !c.archived && c.id !== goneId);
   if (next) {
-    app.set({ view: 'chat', activeId: next.id, replyTo: null, attachment: null, drawerOpen: panelOpenFor(s, next.id) });
+    app.set({ view: 'chat', activeId: next.id, replyTo: null, attachment: null, drawerOpen: panelOpenFor(s, next.id), botPanelOpen: false });
   } else {
-    app.set({ view: 'chat', activeId: null, replyTo: null, attachment: null, drawerOpen: false });
+    app.set({ view: 'chat', activeId: null, replyTo: null, attachment: null, drawerOpen: false, botPanelOpen: false });
   }
 }
 
@@ -506,10 +523,8 @@ export function removeMember(convId: string, userId: string) {
 export function saveBot(input: Omit<Bot, 'id' | 'ownerId'>, id?: string): string {
   const s = app.get();
   if (id) {
-    app.set({
-      bots: s.bots.map(b => (b.id === id ? { ...b, ...input } : b)),
-      modal: null,
-    });
+    // 侧栏和顶栏显示的一直是机器人自己的名字，所以对话标题不用跟着改
+    app.set({ bots: s.bots.map(b => (b.id === id ? { ...b, ...input } : b)) });
     return id;
   }
   const bot: Bot = { ...input, id: newId('b'), ownerId: s.me.id };
@@ -529,7 +544,7 @@ export function deleteBot(botId: string) {
   app.set(s => ({
     bots: s.bots.map(b => (b.id === botId ? { ...b, deleted: true } : b)),
     convs: s.convs.map(c => (c.peerId === botId ? { ...c, peerBotDeleted: true } : c)),
-    modal: null,
+    botPanelOpen: false,
   }));
 }
 

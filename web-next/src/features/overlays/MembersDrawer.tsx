@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { App as AntApp, AutoComplete, Avatar, Button, Drawer, Popconfirm, Tag, Typography } from 'antd';
 import { ACCOUNTS, ME, who, type Conv } from '../../mock/data';
 import { PersonAvatar } from '../ui/PersonAvatar';
+import { BotTag } from '../ui/BotTag';
 import { addMember, app, removeMember } from '../../store/app';
 import { usableBots } from './NewConvModal';
 
@@ -34,7 +35,11 @@ function MemberRow({ conv, memberId, onRemove }: { conv: Conv; memberId: string;
           {isMe ? <span className="cx-member-mark">我</span> : null}
           {isOwner ? <span className="cx-member-mark">群主</span> : null}
           {info?.isBot ? (
-            <Tag variant="filled" className="cx-bot-tag">{bot?.deleted ? '已删除' : '机器人'}</Tag>
+            bot?.deleted ? (
+              <Tag variant="filled" className="cx-mini-tag is-muted">已删除</Tag>
+            ) : (
+              <BotTag bot={bot} />
+            )
           ) : null}
         </span>
         <span className="cx-member-sub cngp-ellipsis">
