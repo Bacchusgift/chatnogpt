@@ -5,7 +5,9 @@
  *
  * 做法：同一个画面截两张——正常的一张，和把所有文字设成透明的一张。两张里不一样的地方就是笔画；
  * 笔画位置在「文字透明」那张里的颜色，就是这段文字真正的底色——光晕、玻璃、渐变、图片都算进去了。
- * 每段文字取它最吃亏的那个底色来算（浅色文字就取它底下最亮的一点）。
+ * 每段文字取它最吃亏的那个底色来算（浅色文字就取它底下最亮的一头），并且是循环动画最亮的那一帧。
+ * 底色是壁纸上的星星时也是这样：取笔画底下最亮的 5% 那些像素的真实颜色，所以壁纸里每一颗星能有多亮是有上限的
+ * （见 scripts/wallpaper.mjs）。
  *
  * 跳过不算的：禁用态的控件、看不见的元素（透明度为 0、没有尺寸、在视口外）。
  * 大号文字（不小于 24px，或者不小于 18.66px 且加粗）按 3:1 的标准算，这是无障碍规范里的另一档。
@@ -164,10 +166,22 @@ async function measure(page, scenario) {
   await page.evaluate(() => document.fonts.ready);
   await new Promise(r => setTimeout(r, 700));
   const texts = await page.evaluate(COLLECT);
-  const a = decodePng(await page.screenshot({ type: 'png' }));
+  // 呼吸一类的循环动画先停在最亮的那一帧（每个循环的 50%）再量：它们每一刻的亮度都不一样，
+  // 不停下来的话量到的数会随时间变，而且可能正好停在最暗的那一刻。50% 是光晕、头像光环这些动画最亮的时候
+  await page.evaluate(() => {
+    for (const anim of document.getAnimations()) {
+      const dur = anim.effect?.getTiming?.().duration;
+      if (typeof dur !== 'number' || !Number.isFinite(dur)) continue;
+      anim.pause();
+      anim.currentTime = dur / 2;
+    }
+  });
+  const shotA = await page.screenshot({ type: 'png' });
+  const a = decodePng(shotA);
   const style = await page.addStyleTag({ content: HIDE_TEXT });
   await new Promise(r => setTimeout(r, 120));
-  const b = decodePng(await page.screenshot({ type: 'png' }));
+  const shotB = await page.screenshot({ type: 'png' });
+  const b = decodePng(shotB);
   await style.evaluate(el => el.remove());
 
   const fails = [];
@@ -184,38 +198,46 @@ async function measure(page, scenario) {
       const i = (y * img.width + x) * img.bpp;
       return [img.data[i], img.data[i + 1], img.data[i + 2]];
     };
-    // 笔画 = 两张图不一样的地方。浅色文字取它底下最亮处的底色（按 95 分位取，避开边缘上零星的杂点）
-    let sum = [0, 0, 0];
-    let count = 0;
-    let maxLum = -1;
-    let minLum = 2;
+    // 笔画 = 两张图不一样的地方。记下每个笔画位置在「文字透明」那张里的颜色——那就是它真正的底色
+    const under = [];
     for (let y = y0; y < y1; y++) {
       for (let x = x0; x < x1; x++) {
         const pa = pixel(a, x, y);
         const pb = pixel(b, x, y);
         if (Math.abs(pa[0] - pb[0]) + Math.abs(pa[1] - pb[1]) + Math.abs(pa[2] - pb[2]) < 30) continue;
-        sum[0] += pb[0];
-        sum[1] += pb[1];
-        sum[2] += pb[2];
-        count++;
-        const l = luminance(...pb);
-        if (l > maxLum) maxLum = l;
-        if (l < minLum) minLum = l;
+        under.push([pb[0], pb[1], pb[2], luminance(...pb)]);
       }
     }
+    const count = under.length;
     if (count < 6) continue; // 画面里没有它的笔画（被裁掉、被盖住、或者本来就是透明文字）
-    const avg = sum.map(v => v / count);
     const alpha = ta * t.opacity;
     const ink = bg => [tr * alpha + bg[0] * (1 - alpha), tg * alpha + bg[1] * (1 - alpha), tb * alpha + bg[2] * (1 - alpha)];
-    const lightText = luminance(tr, tg, tb) >= maxLum;
-    // 底色在一段文字里起伏时（压在光晕上），浅色文字按最亮处算，深色文字按最暗处算
-    const bgLum = lightText ? maxLum - (maxLum - minLum) * 0.05 : minLum + (maxLum - minLum) * 0.05;
-    const scale = avg.every(v => v < 1) ? 0 : bgLum / Math.max(1e-6, luminance(...avg));
-    const bg = avg.map(v => Math.min(255, v * (Number.isFinite(scale) ? scale : 1)));
+    // 底色在一段文字里起伏时（压在光晕、星星上），浅色文字按最吃亏的那一头算，深色文字按另一头。
+    // 取两头各 5% 的那些像素的真实颜色的平均：零星的杂点（笔画边缘的抗锯齿）占不到 5%，自然被排除；
+    // 而 5% 这个门槛必须是「像素的真实颜色」——早先是把平均色按亮度等比放大到 95 分位，
+    // 底色是平滑的渐变时没问题，壁纸有了星星以后，一颗星星就能把平均色放大好几倍，量出来一个根本不存在的底色
+    under.sort((p, q) => p[3] - q[3]);
+    const lightText = luminance(tr, tg, tb) >= (under[0][3] + under[count - 1][3]) / 2;
+    const k = Math.max(1, Math.floor(count * 0.05));
+    const pick = lightText ? under.slice(count - k) : under.slice(0, k);
+    const bg = [0, 1, 2].map(c => pick.reduce((s, p) => s + p[c], 0) / pick.length);
     const ratio = contrast(ink(bg), bg);
     const large = t.size >= 24 || (t.size >= 18.66 && t.weight >= 700);
     const need = large ? 3 : 4.5;
     if (ratio < need) fails.push({ ...t, bg: hex(...bg), ratio: Math.round(ratio * 100) / 100, need });
+    // 离标准不到一成半的记一笔，最后报出来：哪几段最紧，调亮度之前心里有数
+    if (ratio < need * 1.15) tight.push({ where: `${scenario.size.mobile ? '手机' : '桌面'} ${scenario.s}`, text: t.text, ratio: Math.round(ratio * 100) / 100, need });
+    if (process.env.DUMP && ratio < need) {
+      const mid = under[Math.floor(count / 2)][3];
+      console.log(`       [调试] 框 ${t.rect.map(v => Math.round(v)).join(',')}  笔画像素 ${count}  底色中位亮度 ${mid.toFixed(3)}  最亮 ${under[count - 1][3].toFixed(3)}  最暗 ${under[0][3].toFixed(3)}`);
+    }
+  }
+  // DUMP=1：把不够的那几个画面的两张截图存到 .tmp/ 里，方便对着看是哪里出了问题
+  if (process.env.DUMP && fails.length) {
+    fs.mkdirSync('.tmp', { recursive: true });
+    const name = `${scenario.size.mobile ? 'm' : 'd'}-${scenario.s}`;
+    fs.writeFileSync(`.tmp/contrast-${name}-a.png`, shotA);
+    fs.writeFileSync(`.tmp/contrast-${name}-b.png`, shotB);
   }
   return { texts: texts.length, fails };
 }
@@ -227,6 +249,7 @@ const browser = await puppeteer.launch({
 });
 let total = 0;
 let bad = 0;
+const tight = [];
 try {
   for (const scenario of SCENARIOS) {
     if (ONLY.length && !ONLY.some(prefix => scenario.s.startsWith(prefix))) continue;
@@ -255,4 +278,9 @@ try {
   await browser.close();
 }
 console.log(`一共量了 ${total} 段文字，不够 4.5:1（大字 3:1）的有 ${bad} 段`);
+if (tight.length) {
+  tight.sort((p, q) => p.ratio / p.need - q.ratio / q.need);
+  console.log(`离标准不到一成半的有 ${tight.length} 段，最紧的几段：`);
+  for (const t of tight.slice(0, 8)) console.log(`       ${t.ratio}（要 ${t.need}）  ${t.where}  「${t.text}」`);
+}
 process.exit(bad ? 1 : 0);
