@@ -230,6 +230,7 @@ async function register(page, name) {
   await appShown(page);
   // 插件脚本注入完才建群（建房那一刻要靠脚本登记房间）
   await until(page, () => !!(window.__ucLoaded && window.__dixitLoaded && window.__tsLoaded), '插件脚本加载完');
+  await markSecureBlocks(page);
 }
 // 建群：creator 填标题、拉人、选对话模式、点「创建房间」。返回新群的 id
 async function createRoom(creator, title, invites, mode) {
@@ -275,7 +276,32 @@ async function buttonState(page, text) {
   for (let i = 0; i < 100 && state === 'missing'; i++) { await sleep(100); state = await read(); }
   return state;
 }
-const wordOf = page => page.evaluate(() => { const el = document.querySelector('#drawerBody .uc-word'); return el ? el.textContent : ''; });
+const wordOf = page => page.evaluate(() => { const el = document.querySelector('#drawerBody .uc-word .ai-body'); return el ? el.textContent : ''; });
+// 给基座的 CNGP.secureBlock 套一层：它返回的节点都打上标记，之后可以确认面板上的节点确实来自它
+async function markSecureBlocks(page) {
+  await page.evaluate(() => {
+    const original = CNGP.secureBlock;
+    CNGP.secureBlock = (text, opts) => { const node = original(text, opts); node.setAttribute('data-e2e-secure', '1'); return node; };
+  });
+}
+// 面板上的词语节点：是不是 secureBlock 返回的那个、结构对不对、有没有别的地方明文写着这个词
+const wordNode = page => page.evaluate(() => {
+  const body = document.getElementById('drawerBody');
+  const block = body.querySelector('.uc-word');
+  if (!block) return null;
+  const real = block.querySelector('.real-wrap .ai-body');
+  const word = real ? real.textContent : '';
+  const plaintext = [...body.querySelectorAll('*')].filter(n => n.children.length === 0 && word && n.textContent.trim() === word).length;
+  return {
+    fromSecureBlock: block.getAttribute('data-e2e-secure') === '1',
+    className: block.className,
+    hasRealLayer: !!real,
+    hasCoverLayer: !!block.querySelector('.cover-layer'),
+    key: block.getAttribute('data-msg-key'),
+    word,
+    plaintextNodes: plaintext,
+  };
+});
 const statusOf = (who, method, prefix) => (responses[who] || []).filter(r => r.method === method && r.path.startsWith(prefix)).map(r => r.status);
 
 try {
@@ -319,6 +345,13 @@ try {
     const wordList = Object.entries(words).map(([w, v]) => `${label(w)}=${v}`).join('、');
     check(Object.values(words).every(w => w && !/观战/.test(w)) && new Set(Object.values(words)).size === 2,
       '三个人都拿到词：两个人的词一样（平民），一个人的不一样（卧底）', wordList);
+    // 旧界面的 secureBlock 本身有缺陷（密文层不显示），所以这里只验节点来源：它是 secureBlock 返回的节点，
+    // 结构是基座的伪装块（原文层 + 密文层），词没有出现在面板的其它地方
+    for (const who of WHO) {
+      const node = await wordNode(P[who]);
+      check(!!node && node.fromSecureBlock && node.hasRealLayer && node.hasCoverLayer && node.plaintextNodes === 1 && /(^| )uc-word( |$)/.test(node.className),
+        `${label(who)}面板上的词语节点是 CNGP.secureBlock 返回的伪装块`, node ? `class="${node.className}" key=${node.key}` : '没有词语节点');
+    }
     for (const who of WHO) {
       const buttons = await countInDrawer(P[who], 'button');
       check(buttons === 1 && /我说完了/.test(await drawerText(P[who])), `${label(who)}的面板上有「我说完了」`, `面板里 ${buttons} 个按钮`);

@@ -13,7 +13,7 @@ const CONV = 'room-1';
 // 极简假 DOM：供插件在沙箱里渲染面板
 function node(tag) {
   return {
-    tagName: tag, children: [], className: '', textContent: '', style: {}, disabled: false, type: '', id: '',
+    tagName: tag, children: [], className: '', textContent: '', style: {}, disabled: false, type: '', id: '', dataset: {},
     appendChild(child) { this.children.push(child); return child; },
     replaceChildren() { this.children = []; },
     click() { if (!this.disabled && this.onclick) this.onclick(); },
@@ -27,11 +27,13 @@ const buttonTexts = (root, cls) => withClass(root, cls).filter(n => n.tagName ==
 const json = value => JSON.stringify(value);
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
-// 起一个沙箱。respond(path, opts) 决定接口回什么；members 是群成员（is_bot 的不参与）
-function boot({ members, respond }) {
+// 起一个沙箱。respond(path, opts) 决定接口回什么；members 是群成员（is_bot 的不参与）；
+// noSecureBlock 模拟太旧的基座（门面上没有伪装块）
+function boot({ members, respond, noSecureBlock }) {
   const calls = [];
   const events = {};
   const toasts = [];
+  const secure = [];
   let panel = null;
   let interval = null;
   const body = node('div');
@@ -41,17 +43,26 @@ function boot({ members, respond }) {
     context: () => ({ me: { id: 'me' }, conv: { id: CONV, kind: 1, members } }),
     toast: msg => toasts.push(msg),
     api: async (path, opts) => { calls.push({ path, opts }); return respond(path, opts); },
+    // 伪装块：记下每次的参数，返回一个节点（它长什么样由基座决定，这里不管）
+    secureBlock: (text, opts) => {
+      const n = node('div');
+      n.className = 'msg-ai covered ' + (opts.className || '');
+      n.dataset = { msgKey: opts.key, nickname: opts.tag };
+      secure.push({ text, opts, node: n });
+      return n;
+    },
     drawer: {
       setPanel: spec => { panel = spec; },
       refresh: () => { if (panel) { body.replaceChildren(); panel.render(body); } },
     },
   };
+  if (noSecureBlock) delete CNGP.secureBlock;
   vm.runInNewContext(SCRIPT, {
     window: {}, CNGP, document: { createElement: node },
     setInterval: fn => { interval = fn; return 1; }, clearInterval: () => { interval = null; },
   });
   return {
-    calls, toasts, body,
+    calls, toasts, body, secure,
     open: () => { events['conv-opened']({ id: CONV, conv: { id: CONV, kind: 1 } }); },
     createRoom: mode => { events['room-created']({ mode, conv: { id: CONV } }); },
     tick: () => interval && interval(),
@@ -149,9 +160,46 @@ test('点「开始游戏」：玩家是群里的真人成员（不带机器人�
   }));
   const dom = app.draw();
   assert.match(textOf(withClass(dom, 'dx-tag')[0]), /第 1 轮 · 描述阶段/);
-  assert.equal(textOf(withClass(dom, 'uc-word')[0]), '苹果');
+  assert.equal(withClass(dom, 'uc-word')[0], app.secure[app.secure.length - 1].node, '词语节点是伪装块');
   assert.deepEqual(buttonTexts(dom, 'primary'), ['我说完了']);
   assert.deepEqual(app.toasts, ['谁是卧底开局！']);
+});
+
+test('词语只经 CNGP.secureBlock 交给基座：面板里没有明文的词节点，重画时 key 不变', async () => {
+  let view = game();
+  const app = boot({ members: MEMBERS, respond: (path, opts) => ({ uc: true, game: view }) });
+  app.open();
+  await flush();
+  const dom = app.draw();
+  const last = () => app.secure[app.secure.length - 1];
+  assert.equal(withClass(dom, 'uc-word').length, 1);
+  assert.equal(withClass(dom, 'uc-word')[0], last().node, '面板上的词语节点就是 secureBlock 返回的那个');
+  assert.equal(last().text, '苹果');
+  assert.equal(last().opts.tag, '暗词');
+  assert.equal(last().opts.key, 'uc-word-' + CONV + '-me');
+  assert.equal(last().opts.className, 'uc-word');
+  assert.match(textOf(dom), /显示成密文时悬停查看/);
+  // 除了交给 secureBlock 的文字，面板里没有任何节点写着这个词
+  assert.equal([...dom.walk()].filter(n => n.textContent.includes('苹果')).length, 0);
+  view = game({ described: 1 });
+  app.tick(); // 轮询拿到新状态，重画
+  await flush();
+  assert.equal(app.secure.length, 2);
+  assert.equal(new Set(app.secure.map(s => s.opts.key)).size, 1, '同一个会话里 key 不变');
+  // 分出胜负以后伪装块变灰（uc-word over）
+  const over = boot({ members: MEMBERS, respond: apiReplies(game({ phase: 'result', winner: 'civ' })) });
+  over.open();
+  await flush();
+  over.draw();
+  assert.equal(over.secure[0].opts.className, 'uc-word over');
+  // 基座太旧、门面上没有伪装块：不退回明文
+  const old = boot({ members: MEMBERS, respond: apiReplies(game()), noSecureBlock: true });
+  old.open();
+  await flush();
+  const oldDom = old.draw();
+  assert.equal(withClass(oldDom, 'uc-word').length, 0);
+  assert.doesNotMatch(textOf(oldDom), /苹果/);
+  assert.match(textOf(oldDom), /词语暂不显示/);
 });
 
 test('刷新拿到的和操作拿到的都是取 game 来画：两种返回先后到达，面板都画得出来', async () => {
@@ -177,7 +225,9 @@ test('操作按钮只给在局里、没出局的人；投完票「投他」就�
   app.open();
   await flush();
   let dom = app.draw();
-  assert.equal(textOf(withClass(dom, 'uc-word')[0]), '（观战中，无词语）');
+  assert.equal(withClass(dom, 'uc-word').length, 0, '旁观的人没有词语，也就没有伪装块');
+  assert.equal(app.secure.length, 0);
+  assert.match(textOf(dom), /观战中，没有词语/);
   assert.deepEqual(buttonTexts(dom, 'dx-btn'), [], '旁观的人不该有「投他」');
 
   // 在局的人：只有其他存活玩家那一行有「投他」

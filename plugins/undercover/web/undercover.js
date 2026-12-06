@@ -128,9 +128,18 @@
     const phaseName = { describe: '描述阶段', vote: '投票阶段', result: '已结束' }[g.phase] || g.phase;
     wrap.appendChild(el('span', 'dx-tag', '🕵 谁是卧底 · 第 ' + g.round + ' 轮 · ' + phaseName));
 
-    // 我的词（只有自己看得到）
-    wrap.appendChild(el('div', 'uc-word' + (g.winner ? ' over' : ''), g.me || '（观战中，无词语）'));
-    if (g.me) wrap.appendChild(el('div', 'dx-hint', '↑ 你的词语（只有你能看到）'));
+    // 我的词：只有自己看得到。按 plugins/README.md 规则 1 以伪装块呈现（开着思考伪装时是密文，悬停查看），
+    // 不明文展示。key 按会话和人固定：同一个会话里重画面板，密文不会变。
+    if (g.me && CNGP.secureBlock) {
+      wrap.appendChild(CNGP.secureBlock(g.me, {
+        tag: '暗词',
+        key: 'uc-word-' + g.conv_id + '-' + myID,
+        className: 'uc-word' + (g.winner ? ' over' : ''),
+      }));
+      wrap.appendChild(el('div', 'dx-hint', '↑ 你的词语（只有你能看到；显示成密文时悬停查看）'));
+    } else {
+      wrap.appendChild(el('div', 'dx-hint', g.me ? '当前基座不支持伪装显示，词语暂不显示。' : '观战中，没有词语。'));
+    }
 
     // 事件说明
     if (g.last_event) wrap.appendChild(el('div', 'dx-clue', g.last_event));
