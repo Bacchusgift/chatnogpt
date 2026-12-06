@@ -3,6 +3,7 @@ import { Empty, Input, Modal, Segmented } from 'antd';
 import { SearchOutlined } from '@ant-design/icons';
 import { api, errMsg } from '../../api/http';
 import { app, flashMessage, MODE } from '../../store/app';
+import type { Conv } from '../../store/types';
 import { convName } from '../chat/display';
 import { useModal } from '../ui/ModalTitle';
 
@@ -13,15 +14,26 @@ interface Hit {
   convTitle: string;
   msgId: string;
   nickname: string;
+  /** 开头那一行里跟在会话名后面的人：群聊里是谁说的（自己说的写「我」）；私聊里对方说的不写，自己说的写「我」 */
+  who: string;
   before: string;
   match: string;
   after: string;
 }
 
+/**
+ * 一条结果的开头写「在哪、谁说的」。群聊写「群名 · 谁说的」；私聊的名字就是对方，所以对方说的不再写名字
+ * （不然成了「小满乙 · 小满乙」），自己说的写「对方的名字 · 我」。
+ */
+function hitWho(conv: Conv | undefined, nickname: string, mine: boolean): string {
+  if (mine) return '我';
+  return conv?.kind === 'room' ? nickname : '';
+}
+
 type Scope = 'all' | 'conv';
 
 /** 把一条消息截出命中前后的那一段。 */
-function cut(text: string, needle: string): Omit<Hit, 'convId' | 'convTitle' | 'msgId' | 'nickname'> {
+function cut(text: string, needle: string): Omit<Hit, 'convId' | 'convTitle' | 'msgId' | 'nickname' | 'who'> {
   const idx = text.toLowerCase().indexOf(needle.toLowerCase());
   const at = idx < 0 ? 0 : idx;
   const start = Math.max(0, at - 20);
@@ -39,17 +51,22 @@ function cut(text: string, needle: string): Omit<Hit, 'convId' | 'convTitle' | '
  */
 async function searchServer(scope: Scope, convId: string | null, needle: string): Promise<Hit[]> {
   const base = scope === 'conv' && convId ? `/api/conversations/${encodeURIComponent(convId)}/search` : '/api/search';
-  const d = await api<{ hits: { conv_id: string; title: string; message: { id: string; nickname: string; content: string } }[] }>(
+  const d = await api<{ hits: { conv_id: string; title: string; message: { id: string; sender_id?: string; nickname: string; content: string } }[] }>(
     base + '?q=' + encodeURIComponent(needle),
   );
-  const convs = app.get().convs;
-  return (d.hits ?? []).map(h => ({
-    convId: h.conv_id,
-    convTitle: convName(convs.find(c => c.id === h.conv_id), app.get().bots) || h.title,
-    msgId: h.message.id,
-    nickname: h.message.nickname,
-    ...cut((h.message.content ?? '').replace(/\s+/g, ' '), needle),
-  }));
+  const s = app.get();
+  const meId = s.me.id;
+  return (d.hits ?? []).map(h => {
+    const conv = s.convs.find(c => c.id === h.conv_id);
+    return {
+      convId: h.conv_id,
+      convTitle: convName(conv, s.bots) || h.title,
+      msgId: h.message.id,
+      nickname: h.message.nickname,
+      who: hitWho(conv, h.message.nickname, !!h.message.sender_id && h.message.sender_id === meId),
+      ...cut((h.message.content ?? '').replace(/\s+/g, ' '), needle),
+    };
+  });
 }
 
 /** 搜索消息：一个命令面板。scope 决定搜全部会话还是只搜当前会话。 */
@@ -83,7 +100,14 @@ export function SearchModal() {
       if (scope === 'conv' && c.id !== activeId) continue;
       for (const m of messages[c.id] ?? []) {
         if (!m.text.toLowerCase().includes(needle)) continue;
-        out.push({ convId: c.id, convTitle: convName(c, app.get().bots), msgId: m.id, nickname: m.nickname, ...cut(m.text.replace(/\s+/g, ' '), needle) });
+        out.push({
+          convId: c.id,
+          convTitle: convName(c, app.get().bots),
+          msgId: m.id,
+          nickname: m.nickname,
+          who: hitWho(c, m.nickname, m.senderId === app.get().me.id),
+          ...cut(m.text.replace(/\s+/g, ' '), needle),
+        });
         if (out.length >= 60) return out;
       }
     }
@@ -210,7 +234,7 @@ export function SearchModal() {
               >
                 <span className="cx-search-hit-conv cngp-ellipsis">
                   {hit.convTitle}
-                  <span className="cx-search-hit-who">{hit.nickname}</span>
+                  {hit.who ? <span className="cx-search-hit-who">{hit.who}</span> : null}
                 </span>
                 <span className="cx-search-hit-text cngp-ellipsis">
                   {hit.before}

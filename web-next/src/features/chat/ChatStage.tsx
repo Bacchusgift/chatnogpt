@@ -34,7 +34,8 @@ const cls = (...parts: (string | false | null | undefined)[]) => parts.filter(Bo
 type MenuItem = NonNullable<MenuProps['items']>[number];
 
 /**
- * 顶栏只有「会话名 + 人数」和一个「…」。搜索、群成员、插件面板、置顶这些都在「…」里。
+ * 顶栏只有会话名和一个「…」。搜索、群成员、插件面板、置顶这些都在「…」里。
+ * 不写群里有几个人：这个站看起来不该像聊天软件，人数、消息数这类数字一概不出现。
  * 和机器人的对话：左边换成它的小头像和名字，点一下展开右侧的资料与设置。
  */
 function ChatHeader({ isMobile }: { isMobile: boolean }) {
@@ -50,7 +51,6 @@ function ChatHeader({ isMobile }: { isMobile: boolean }) {
     ((s.thinking?.convId === conv.id && s.thinking.senderId === peerId) || !!s.messages[conv.id]?.some(m => m.senderId === peerId && m.typing) || busyIn(s, conv.id, peerId)),
   );
   if (!conv) return null;
-  const memberCount = conv.memberIds?.length ?? conv.memberCount ?? 0;
   const isRoom = conv.kind === 'room';
   const panel = hasPanel(conv);
 
@@ -64,7 +64,7 @@ function ChatHeader({ isMobile }: { isMobile: boolean }) {
       ]
     : [
         item('search', <SearchOutlined />, '搜索当前会话'),
-        ...(isRoom ? [item('members', <TeamOutlined />, `群成员 · ${memberCount} 人`)] : []),
+        ...(isRoom ? [item('members', <TeamOutlined />, '群成员')] : []),
         { type: 'divider' },
         item('rename', <EditOutlined />, '修改标题'),
         item('pin', conv.pinned ? <PushpinFilled /> : <PushpinOutlined />, conv.pinned ? '取消置顶' : '置顶'),
@@ -115,7 +115,6 @@ function ChatHeader({ isMobile }: { isMobile: boolean }) {
         ) : (
           <div className="cx-head-title" data-shot="head-title">
             <span className="cx-head-name cngp-ellipsis">{title}</span>
-            {isRoom ? <span className="cx-head-meta">{memberCount} 人</span> : null}
           </div>
         )}
         <div className="cx-head-actions">
@@ -215,7 +214,7 @@ export function ChatStage({ isMobile }: { isMobile: boolean }) {
 
   // 光晕的三种状态。空会话一团；有人思考时亮一些；其余时候收暗，不给阅读添乱
   const thinkingHere = thinking?.convId === conv?.id;
-  const halo = !hasMessages ? 'idle' : thinkingHere ? (effort === 'max' ? 'thinking-cover' : 'thinking') : 'chat';
+  const halo = thinkingHere ? (effort === 'max' ? 'thinking-cover' : 'thinking') : !hasMessages ? 'idle' : 'chat';
 
   return (
     <div className={cls('cx-work', docked && 'has-drawer', docked && botPanelOpen && botChat && 'is-bot-panel')} data-halo={halo} data-effort={effort}>
@@ -234,7 +233,8 @@ export function ChatStage({ isMobile }: { isMobile: boolean }) {
           <div className="cx-head" />
         )}
         <div className="cx-stage-body">
-          {conv && !loaded ? null : conv && hasMessages ? (
+          {/* 还一条消息都没有、但它已经在想了（开场白、或者刚开口的第一句）：也换成消息列表，「思考中」那一行才有地方摆 */}
+          {conv && !loaded ? null : conv && (hasMessages || thinkingHere) ? (
             <MessageList key={conv.id} convId={conv.id} />
           ) : botChat && bot ? (
             <BotWelcome bot={bot} />

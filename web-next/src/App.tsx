@@ -71,8 +71,11 @@ export function App() {
           mask={{ blur: true }}
           closable={false}
           rootClassName="cx-side-drawer"
-          styles={{ mask: { background: 'rgba(3,4,9,0.4)' }, body: { padding: 0 } }}
+          styles={{ mask: { background: 'rgba(3,4,9,0.55)' }, body: { padding: 0 } }}
         >
+          {/* 抽屉自己的一张壁纸：和底下页面那张铺得一样大、左缘对齐，所以看起来和桌面的侧栏一样是盖在深空壁纸上的玻璃，
+              底下页面的气泡和文字不会透出来 */}
+          <div className="cx-side-paper" aria-hidden />
           <SidebarBody inDrawer />
         </Drawer>
       ) : (

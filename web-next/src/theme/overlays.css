@@ -397,11 +397,6 @@
 .ant-drawer .cx-drawer-body.ant-drawer-body {
   padding: 12px 12px 20px;
 }
-.cx-drawer-count {
-  margin-left: 8px;
-  font-size: 14px;
-  font-weight: 400;
-}
 .cx-members {
   display: flex;
   flex-direction: column;

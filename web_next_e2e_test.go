@@ -28,7 +28,8 @@ import (
 // e2eFakeReply 是假模型怎么回，和脚本里的 fakeReply 是同一套规矩（改一边要改另一边）：
 // 开场白、进群的自我介绍各说一句固定的，其余的把它收到的最后一句原样带回来。
 // 服务端把连着几句真人消息并成一段（换行隔开），群里每句前面还带着说话人的名字，所以只认最后一行。
-// 最后一行里有「请失败一次」就回 500，有「慢慢想」就想 12 秒。
+// 最后一行里有几个暗号：「请失败一次」回 500；「慢慢想」想 12 秒、「久想」想 32 秒（看思考行）；
+// 「长文」回一千字（量打字速度）；「连发N」回一句长的、只想 0.2 秒（几条回复挤到一起，看排队）。
 func e2eFakeReply(messages []llmMessage) (status int, text string, delay time.Duration) {
 	last := ""
 	for i := len(messages) - 1; i >= 0; i-- {
@@ -41,23 +42,40 @@ func e2eFakeReply(messages []llmMessage) (status int, text string, delay time.Du
 	if i := strings.LastIndex(line, "\n"); i >= 0 {
 		line = line[i+1:]
 	}
-	if r := []rune(line); len(r) > 40 {
-		line = string(r[:40])
+	switch {
+	case strings.Contains(line, "请失败一次"):
+		return http.StatusInternalServerError, "", 1500 * time.Millisecond
+	case strings.Contains(line, "久想"):
+		return http.StatusOK, "想了很久，总算想完了。", 32 * time.Second
+	case strings.Contains(line, "长文"):
+		return http.StatusOK, cutRunes(strings.Repeat("这是一段用来测试打字速度的句子。", 63), 1000), 1500 * time.Millisecond
+	case strings.Contains(line, "连发"):
+		r := []rune(line)
+		return http.StatusOK, "第" + string(r[len(r)-1]) + "条回复：这一条写得长一些，好让打字机多打一会儿，等下一条回复到的时候它还在打字。", 200 * time.Millisecond
 	}
-	text = "回复：" + line
+	slowTail := strings.Repeat("这一条后面还有几句，好让打字机多打一会儿，看得清逐字输出的样子。", 2)
 	switch {
 	case strings.Contains(line, "开场白"):
 		text = "你好，我是开场白。"
 	case strings.Contains(line, "自我介绍"):
 		text = "大家好，我是自我介绍。"
-	}
-	switch {
-	case strings.Contains(line, "请失败一次"):
-		return http.StatusInternalServerError, "", 1500 * time.Millisecond
 	case strings.Contains(line, "慢慢想"):
+		text = "回复：" + line + "。" + slowTail
+	default:
+		text = "回复：" + cutRunes(line, 40)
+	}
+	if strings.Contains(line, "慢慢想") {
 		return http.StatusOK, text, 12 * time.Second
 	}
 	return http.StatusOK, text, 1500 * time.Millisecond
+}
+
+// cutRunes 取前 n 个字。
+func cutRunes(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n])
+	}
+	return s
 }
 
 // newE2EFakeLLM 起一个假的 OpenAI 接口：OpenAI 兼容的 chat/completions，每次「生成」要 1.5 秒。

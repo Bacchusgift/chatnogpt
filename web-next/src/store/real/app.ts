@@ -14,6 +14,8 @@ import * as plugins from './plugins';
 import * as session from './session';
 import { refreshBots } from './bots';
 import { loadModels, searchUsers } from './directory';
+// 打字机打完了：播放队列收尾、接着播下一条（见 playback.ts）
+import { onTyped } from './playback';
 
 export {
   app,
@@ -28,10 +30,6 @@ export {
 
 function toggleDrawer(_open?: boolean) {
   // 插件面板是「插件」那一步的事：这一轮真实数据里没有带面板的会话，所以这里什么都不做
-}
-
-function onTyped() {
-  // 逐字输出的播放是下一步的事；这一轮收到的消息直接显示
 }
 
 /** 「新建会话」的面板打开时：把真人的名单和机器人的名册对一遍。取不到也不影响聊天，下次打开再对 */

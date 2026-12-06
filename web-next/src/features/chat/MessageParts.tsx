@@ -61,7 +61,9 @@ export function TypingText({ text, onDone, onTick }: { text: string; onDone: () 
       }
       return;
     }
-    const pause = /[。！？\n]/.test(glyphs[count - 1]) ? rate.interval + 200 : rate.interval;
+    // 这一步新吐出来的字里有句末（句号、感叹号、问号、换行）就多停一下。一步吐好几个字的时候，句末不一定正好落在最后那个字上
+    const chunk = glyphs.slice(Math.max(0, count - rate.step), count).join('');
+    const pause = /[。！？\n]/.test(chunk) ? rate.pause : rate.interval;
     const timer = window.setTimeout(() => {
       setCount(c => Math.min(glyphs.length, c + rate.step));
       onTickRef.current?.();

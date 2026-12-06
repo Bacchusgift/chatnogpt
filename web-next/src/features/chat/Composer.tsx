@@ -170,7 +170,6 @@ export function Composer({ compact }: { compact: boolean }) {
 
   const readonly = !!conv?.peerBotDeleted;
   const isRoom = conv?.kind === 'room';
-  const memberCount = conv?.memberIds?.length ?? conv?.memberCount ?? 0;
   const target = targetId ? who(targetId) : null;
   const covered = effort === 'max';
   const myBots = useMemo(() => usableBots(bots, meId), [bots, meId]);
@@ -257,7 +256,7 @@ export function Composer({ compact }: { compact: boolean }) {
     ? [{
         key: '__members',
         style: { height: 'auto', paddingTop: 8, paddingBottom: 8, lineHeight: 1.35 },
-        label: <MenuRow avatar={<TeamOutlined className="cx-mrow-icon" />} name={`群成员 · ${memberCount} 人`} desc="添加或移除成员，机器人也算" />,
+        label: <MenuRow avatar={<TeamOutlined className="cx-mrow-icon" />} name="群成员" desc="添加或移除成员，机器人也算" />,
       }]
     : [
         {
@@ -390,7 +389,7 @@ export function Composer({ compact }: { compact: boolean }) {
     [attachment],
   );
   const canSubmit = !readonly && (!!value.trim() || !!attachment);
-  const pillLabel = isRoom ? `群聊 · ${memberCount} 人` : target ? target.nickname : '选择模型';
+  const pillLabel = isRoom ? '群聊' : target ? target.nickname : '选择模型';
 
   // 思考伪装最高档下，「正在回复谁」的那一条里也不能是原文
   const replySnippet = replyTo ? (covered ? (replyTo.own ? ownCoverText(replyTo.snippet) : coverTextFor(replyTo.msgId)) : replyTo.snippet) : '';

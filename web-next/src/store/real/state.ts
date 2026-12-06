@@ -136,8 +136,14 @@ export const listPatch = (all: AppState['messages'], convId: string, msgId: stri
 
 export const findMsg = (s: AppState, convId: string, msgId: string) => (s.messages[convId] ?? []).find(m => m.id === msgId);
 
-/** 这个会话现在是不是就在眼前、而且页面可见（这时来的消息算「读了」）。 */
-export const viewing = (convId: string) => app.get().activeId === convId && !document.hidden;
+/**
+ * 这个会话现在是不是就在眼前、而且页面可见（这时来的消息算「读了」）。
+ * 手机上侧栏抽屉盖着的时候不算在眼前：抽屉底下那段会话虽然还选中着，但人看的是抽屉。
+ */
+export const viewing = (convId: string) => {
+  const s = app.get();
+  return s.activeId === convId && !document.hidden && !s.mobileSidebar;
+};
 
 export const uniq = (xs: string[]) => [...new Set(xs)];
 

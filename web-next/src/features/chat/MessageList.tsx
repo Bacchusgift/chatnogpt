@@ -196,7 +196,7 @@ export function MessageList({ convId }: { convId: string }) {
         nickname={m.nickname}
         isBot={m.isBot ?? who(m.senderId)?.isBot}
         stamp={fmtClock(m.ts)}
-        thoughtSec={m.typing ? undefined : m.thoughtSec}
+        thoughtSec={m.thoughtSec}
         color={isRoom ? colors[m.senderId] : undefined}
         muted={isGrouped(m)}
       />
@@ -210,7 +210,8 @@ export function MessageList({ convId }: { convId: string }) {
           variant: 'borderless',
           tabIndex: 0,
           classNames: {
-            root: cls('cx-msg', 'cx-msg-ai', m.id === lastAiId && !liveThinking && 'is-last', m.id === lastId && 'is-last-any'),
+            // is-typing：这一条正在逐字输出（打字机还没打完）
+            root: cls('cx-msg', 'cx-msg-ai', m.typing && 'is-typing', m.id === lastAiId && !liveThinking && 'is-last', m.id === lastId && 'is-last-any'),
             header: 'cx-msg-header',
             body: 'cx-msg-body',
             content: 'cx-msg-content',

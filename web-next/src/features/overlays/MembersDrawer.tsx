@@ -125,10 +125,7 @@ export function MembersDrawer() {
       afterOpenChange={o => { if (!o) setQuery(''); }}
       size={400}
       title={
-        <span className="cx-drawer-title">
-          群成员
-          <Typography.Text type="secondary" className="cx-drawer-count">{memberIds?.length ?? conv?.memberCount ?? 0} 人</Typography.Text>
-        </span>
+        <span className="cx-drawer-title">群成员</span>
       }
       classNames={{ header: 'cx-drawer-head', body: 'cx-drawer-body' }}
     >

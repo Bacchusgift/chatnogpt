@@ -129,13 +129,11 @@ function convMenu(c: Conv): MenuProps {
   };
 }
 
-function SectionTitle({ title, count, extra }: { title: string; count?: number; extra?: React.ReactNode }) {
+/** 分组标题。旁边不放数量：这个站看起来不该像聊天软件，侧栏里不出现「几段会话」这类数字。 */
+function SectionTitle({ title, extra }: { title: string; extra?: React.ReactNode }) {
   return (
     <div className="cx-side-section">
-      <span className="cx-side-section-title">
-        {title}
-        {typeof count === 'number' ? <span className="cx-side-section-count cngp-tabular">{count}</span> : null}
-      </span>
+      <span className="cx-side-section-title">{title}</span>
       {extra}
     </div>
   );
@@ -234,7 +232,6 @@ export function SidebarBody({ inDrawer = false }: { inDrawer?: boolean }) {
 
         <SectionTitle
           title="群聊"
-          count={groups.rooms.length || undefined}
           extra={
             <Tooltip title="创建群聊室">
               <Button type="text" size="small" shape="circle" icon={<PlusOutlined />} className="cx-side-add" data-shot="nav-new-room" onClick={() => app.set({ modal: { kind: 'createRoom' } })} />
@@ -279,7 +276,7 @@ export function SidebarBody({ inDrawer = false }: { inDrawer?: boolean }) {
 
         <div className="cx-side-archive">
           <Button type="text" size="small" className="cx-archive-toggle" onClick={() => app.set({ showArchived: !showArchived })}>
-            <InboxOutlined /> {showArchived ? '收起归档' : `归档 ${groups.archived.length || ''}`}
+            <InboxOutlined /> {showArchived ? '收起归档' : '归档'}
             <DownOutlined rotate={showArchived ? 180 : 0} />
           </Button>
           {showArchived ? <Conversations items={groups.archived.map(convItem)} {...listProps} /> : null}
@@ -305,9 +302,9 @@ export function SidebarBody({ inDrawer = false }: { inDrawer?: boolean }) {
         <Dropdown menu={accountMenu} trigger={['click']} placement="topRight">
           <button type="button" className="cx-account" data-shot="account">
             <Avatar size={28} className="cx-user-avatar" style={{ backgroundColor: me.color }}>{me.nickname.slice(0, 1)}</Avatar>
+            {/* 名字下面不写登录名：那是一串自动生成的字母数字，看着像聊天软件的账号 */}
             <span className="cx-account-text">
               <span className="cx-account-name">{me.nickname}</span>
-              <span className="cx-account-model cngp-ellipsis">{me.username}</span>
             </span>
             <MoreOutlined className="cx-account-more" />
           </button>

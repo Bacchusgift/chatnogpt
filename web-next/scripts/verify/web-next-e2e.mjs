@@ -18,6 +18,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer-core';
 import { findChrome, REPO, sleep, startApp, startFakeLLM } from './common.mjs';
+import { changedRatio, colorfulRatio, readPNG } from './png.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SHOTS = path.resolve(process.env.SHOTS || path.join(REPO, 'web-next', '.tmp', 'shots-next'));
@@ -54,17 +55,31 @@ if (!GIVEN) {
 }
 const BASE = GIVEN || app.base;
 
+/** 一千字的长消息：量打字速度用 */
+const LONG_TEXT = '这是一段用来测试打字速度的句子。'.repeat(63).slice(0, 1000);
+/** 想 12 秒的那种回复后面多带几句：打字机多打一会儿，看得清逐字输出的样子 */
+const SLOW_TAIL = '这一条后面还有几句，好让打字机多打一会儿，看得清逐字输出的样子。'.repeat(2);
 /**
  * 假模型怎么回：开场白、进群的自我介绍各说一句固定的，其余的把它收到的最后一句原样带回来
  * （服务端把连着几句真人消息并成一段、换行隔开，群里每句前面还带着说话人的名字，所以取最后那一行）。
- * 两个暗号：最后一句里有「请失败一次」就回 500（看「模型暂时没有回应」）；有「慢慢想」就想 12 秒（看侧栏的「生成中」）。
- * Go 测试里带着跑的时候是同一套规矩。
+ * 几个暗号，都看最后一行：「请失败一次」回 500（看「模型暂时没有回应」）；「慢慢想」想 12 秒、「久想」想 32 秒
+ * （看思考行、侧栏的「生成中」）；「长文」回一千字（量打字速度）；「连发N」回一句长的、只想 0.2 秒
+ * （三条回复挤到一起，看排队）。Go 测试里带着跑的时候是同一套规矩。
  */
 function fakeReply(body) {
   const last = [...(body.messages || [])].reverse().find(m => m.role === 'user')?.content ?? '';
   const line = last.split('\n').at(-1) ?? '';
   if (line.includes('请失败一次')) return { status: 500 };
-  const text = line.includes('开场白') ? '你好，我是开场白。' : line.includes('自我介绍') ? '大家好，我是自我介绍。' : '回复：' + line.slice(0, 40);
+  if (line.includes('久想')) return { content: '想了很久，总算想完了。', delay: 32000 };
+  if (line.includes('长文')) return LONG_TEXT;
+  if (line.includes('连发')) return { content: `第${line.slice(-1)}条回复：这一条写得长一些，好让打字机多打一会儿，等下一条回复到的时候它还在打字。`, delay: 200 };
+  const text = line.includes('开场白')
+    ? '你好，我是开场白。'
+    : line.includes('自我介绍')
+      ? '大家好，我是自我介绍。'
+      : line.includes('慢慢想')
+        ? `回复：${line}。${SLOW_TAIL}`
+        : '回复：' + line.slice(0, 40);
   return line.includes('慢慢想') ? { content: text, delay: 12000 } : text;
 }
 
@@ -115,14 +130,67 @@ function TRACE_SCROLL() {
     return orig.apply(this, args);
   };
 }
+/**
+ * 调试连接用（DEBUG 的时候才注入）：在页面里记下 WebSocket 的开合、收到的事件、取消息和取会话列表的请求，什么时候发生的。
+ * 只存在页面里；哪一步出错时把最后几十条打印出来。
+ */
+function TRACE_NET() {
+  window.__net = [];
+  const origFetch = window.fetch;
+  window.fetch = async function (input, init) {
+    const url = typeof input === 'string' ? input : input.url;
+    const t = Math.round(performance.now());
+    const res = await origFetch.apply(this, arguments);
+    if (url.includes('/messages') || url.endsWith('/api/conversations')) {
+      window.__net.push([t, Math.round(performance.now()), 'fetch', url.replace(location.origin, '').replace(/\/api\/conversations\/[^/?]+/, '/api/conversations/<id>').slice(0, 90)]);
+    }
+    return res;
+  };
+  const OrigWS = window.WebSocket;
+  // 用 Proxy 包一层：WebSocket.OPEN 这些常量和 instanceof 都照常能用。
+  // （换成一个普通函数的话 OPEN 就没了，界面会以为连接一直没开、发消息改走 HTTP，「正在输入」也不发。调试工具不能改变被测的东西。）
+  window.WebSocket = new Proxy(OrigWS, {
+    construct(target, args) {
+      const ws = new target(...args);
+      window.__net.push([Math.round(performance.now()), 0, 'ws-new', String(args[0]).replace(/token=[^&]*/, 'token=…').replace(/conv=[^&]*/, 'conv=…').slice(0, 80)]);
+      ws.addEventListener('open', () => window.__net.push([Math.round(performance.now()), 0, 'ws-open', '']));
+      ws.addEventListener('close', e => window.__net.push([Math.round(performance.now()), 0, 'ws-close', String(e.code)]));
+      ws.addEventListener('message', e => {
+        let d = {};
+        try {
+          d = JSON.parse(e.data);
+        } catch {
+          /* 不是 JSON 的帧不管 */
+        }
+        window.__net.push([Math.round(performance.now()), 0, 'ws', String(d.type), String(d.id ?? d.message?.id ?? '').slice(0, 6), String(d.content ?? d.message?.content ?? '').slice(0, 8), d.elapsed_ms !== undefined ? 'elapsed=' + d.elapsed_ms : '']);
+      });
+      return ws;
+    },
+  });
+  document.addEventListener('visibilitychange', () => window.__net.push([Math.round(performance.now()), 0, 'visibility', document.visibilityState]));
+  // 每一次焦点变化（谁把焦点拿走了）
+  window.__focus = [];
+  document.addEventListener('focusin',
+    e => {
+      const el = e.target;
+      if (el instanceof HTMLElement && !el.matches('input.ant-input, textarea')) window.__focus.push([Math.round(performance.now()), el.tagName.toLowerCase() + '.' + String(el.className?.baseVal ?? el.className ?? '').slice(0, 40)]);
+    },
+    true,
+  );
+}
 /** 跑到名字以这几个字开头的那一步就停（调试单步用）：STOP_AFTER=翻历史 */
 const STOP_AFTER = process.env.STOP_AFTER || '';
 let stopped = false;
+/** 还开着的窗口，按名字：哪一步出错时把它们都拍下来 */
+const livePages = new Map();
 async function newPage(who, mobile = false) {
   const page = await (await browser.createBrowserContext()).newPage();
   await page.setViewport(mobile ? { width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true } : { width: 1440, height: 900 });
   watch(page, who);
   await page.evaluateOnNewDocument(TRACE_SCROLL);
+  if (process.env.DEBUG) await page.evaluateOnNewDocument(TRACE_NET);
+  livePages.set(who, page);
+  page.on('close', () => livePages.delete(who));
   return page;
 }
 
@@ -247,6 +315,29 @@ async function rowInfo(page, rowSel) {
     };
   }, rowSel);
 }
+/** 侧栏（桌面那一栏，或者手机的抽屉）上写了什么：查人数、分组旁的数量、登录名用 */
+const sideFacts = page =>
+  page.evaluate(() => ({
+    sections: [...document.querySelectorAll('.cx-side-section-title')].filter(e => e.getClientRects().length).map(e => e.textContent.trim()),
+    archive: [...document.querySelectorAll('.cx-archive-toggle')].find(e => e.getClientRects().length)?.textContent.replace(/\s+/g, '').trim() ?? '',
+    side: [...document.querySelectorAll('[data-shot="sidebar"]')].find(e => e.getClientRects().length)?.innerText ?? '',
+    account: [...document.querySelectorAll('[data-shot="account"]')].find(e => e.getClientRects().length)?.innerText.replace(/\s+/g, '').trim() ?? '',
+    accountLines: [...document.querySelectorAll('[data-shot="account"] .cx-account-text > *')].filter(e => e.getClientRects().length).length,
+  }));
+/** 页面里现在有哪些弹窗、抽屉、看图的窗口，各自是什么状态（调试用：查「哪个窗口没关干净」） */
+const modalsDom = page =>
+  page
+    .evaluate(() =>
+      [...document.querySelectorAll('.ant-modal-wrap, .ant-drawer, .ant-image-preview-wrap')]
+        .map(w => {
+          const cs = getComputedStyle(w);
+          const m = w.querySelector('.ant-modal, .ant-drawer-content');
+          const ms = m ? getComputedStyle(m) : null;
+          return `${w.className.split(' ').slice(0, 2).join('.')}[display=${cs.display}] 面板[opacity=${ms?.opacity}，类=${m?.className.split(' ').filter(c => /leave|enter|hidden|appear/.test(c)).join(',')}] title=${(w.querySelector('.cx-modal-title-main')?.textContent ?? '').slice(0, 12)} input=${!!w.querySelector('input')} active=${w.contains(document.activeElement)}`;
+        })
+        .join(' | '),
+    )
+    .catch(() => '');
 /** 点一枚图标按钮，等它的面板开出来（刚关掉的面板还在淡出时，这一下有时只是把它收住：没开就再点一下，像真人那样） */
 async function openTool(page, shot) {
   const shown = () =>
@@ -499,13 +590,17 @@ async function run(title, fn) {
     results.push([false, `${title}：脚本中途出错`, title]);
     say(`  ✗ 脚本中途出错：${String(e.message || e).slice(0, 400)}`);
     // 出错时各个窗口长什么样，拍下来方便查
-    for (const [who, page] of [['A', A], ['B', B]]) {
+    for (const [who, page] of livePages) {
       if (!page || page.isClosed()) continue;
       try {
         const name = `99-fail-${String(++failNo).padStart(2, '0')}-${who}`;
         await page.screenshot({ path: path.join(SHOTS, name + '.png') });
         const side = await page.evaluate(() => [...document.querySelectorAll('.cx-conv-label')].map(e => e.innerText.replace(/\n/g, ' ')).join(' ｜ '));
         say(`  （出错时的画面：${name}.png；${who} 的侧栏：${side || '（空的）'}）`);
+        if (process.env.DEBUG) {
+          const net = await page.evaluate(() => (window.__net ?? []).slice(-45).map(e => e.join(' '))).catch(() => []);
+          if (net.length) say(`  （${who} 的连接记录：${net.join('  ')}）`);
+        }
       } catch {
         /* 拍不到就算了 */
       }
@@ -915,6 +1010,7 @@ try {
 
   // ================= 会话菜单 =================
   await run('会话菜单：置顶、改标题、分组、归档、删除', async () => {
+    if (process.env.DEBUG) say(`  〔诊断〕这一步开始时页面里的弹窗：${(await modalsDom(A)) || '（没有）'}`);
     // 另开一段和乙的会话来折腾（主对话留着后面用）：从「新建会话」里选真人每次新开一段
     await tap(A, '[data-shot="nav-new"]');
     await until(A, () => !!document.querySelector('.cx-pick-row'), '新建会话的面板');
@@ -987,24 +1083,44 @@ try {
     const beforeRename = await rowInfo(A, row);
     check(beforeRename?.name === NAME_B, '和真人的私聊平时显示对方的名字（服务端给会话随机起的标题不显示）', `${beforeRename?.name}`);
     await rowMenu(A, row, '修改标题');
-    await until(A, () => !!document.querySelector('.cx-modal input'), '改标题的窗口');
+    if (process.env.DEBUG) say(`  〔诊断〕点了「修改标题」以后页面里的弹窗：${await modalsDom(A)}`);
+    await until(A, () => !!document.querySelector('[data-shot="rename"] input'), '改标题的窗口');
     await sleep(500); // 等窗口出来的那一下动画走完（它会把焦点收回窗口里）
+    // 像真人那样先点一下输入框再打字（菜单刚收起的那一下会把焦点挪回侧栏的按钮上，光靠脚本聚焦偶尔顶不住）
+    {
+      const box = await A.evaluate(() => {
+        const r = document.querySelector('[data-shot="rename"] input').getBoundingClientRect();
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+      });
+      await A.mouse.click(box.x, box.y);
+      await sleep(250);
+    }
+    const typedTrace = [];
     for (let i = 0; i < 20; i++) {
       await A.evaluate(() => {
-        const el = document.querySelector('.cx-modal input');
+        const el = document.querySelector('[data-shot="rename"] input');
         el.focus();
         el.select();
       });
+      const before = await A.evaluate(() => String(document.activeElement?.className?.baseVal ?? document.activeElement?.className ?? document.activeElement?.tagName).slice(0, 30));
       await A.keyboard.type('上线检查');
+      const after = await A.evaluate(() => String(document.activeElement?.className?.baseVal ?? document.activeElement?.className ?? document.activeElement?.tagName).slice(0, 30));
+      const got = await A.$eval('[data-shot="rename"] input', e => e.value);
+      typedTrace.push(`${i}:${got || '空'}(${before}→${after})`);
       // 敲进去的字在输入框里了才往下走
-      if ((await A.$eval('.cx-modal input', e => e.value)) === '上线检查') break;
+      if (got === '上线检查') break;
       await sleep(200);
     }
     // 窗口多开一会儿，跨过至少一轮会话列表的刷新（5 秒一轮）：正在改的名字不能被刷新冲掉
     await sleep(6500);
-    const typed = await A.$eval('.cx-modal input', e => e.value);
-    check(typed === '上线检查', '改标题的窗口开着的时候，会话列表刷新不会把正在改的名字冲掉', typed);
-    await clickReal(A, '.cx-modal .ant-btn-primary', '保存标题', '保存标题');
+    const typed = await A.$eval('[data-shot="rename"] input', e => e.value);
+    if (typed !== '上线检查') {
+      const focusLog = process.env.DEBUG ? await A.evaluate(() => (window.__focus ?? []).slice(-25).map(e => e.join(' ')).join('  ')).catch(() => '') : '';
+      const modals = process.env.DEBUG ? await modalsDom(A) : '';
+      say(`  〔诊断〕打字的过程：${typedTrace.join(' ')}${focusLog ? `\n  〔诊断〕焦点变化：${focusLog}` : ''}${modals ? `\n  〔诊断〕页面里的弹层：${modals}` : ''}`);
+    }
+    check(typed === '上线检查', '改标题的窗口开着的时候，会话列表刷新不会把正在改的名字冲掉', typed || `输入框是空的，焦点在 ${await A.evaluate(() => document.activeElement?.className?.baseVal ?? document.activeElement?.className ?? document.activeElement?.tagName)}`);
+    await clickReal(A, '[data-shot="rename"] .ant-btn-primary', '保存标题', '保存标题');
     await until(A, sel => document.querySelector(sel)?.querySelector('.cx-conv-name')?.textContent === '上线检查', '侧栏里换成新标题', 8000, row);
     check((await A.$eval('[data-shot="head-title"]', e => e.innerText.trim())) === '上线检查', '「修改标题」：侧栏和顶栏都换成新标题（只有自己看得到）');
     await shot(A, '25-a-sidebar-pinned-renamed');
@@ -1034,6 +1150,8 @@ try {
   // ================= ⑦ 机器人 =================
   /** 对话区里机器人说了几句 */
   const botSays = page => page.evaluate(name => [...document.querySelectorAll('.cx-msg-ai')].filter(e => e.querySelector('.cx-name-text')?.textContent.trim() === name).length, BOT);
+  /** 群里现在有几个人（问服务端） */
+  const countNow = async who => (await apiAs(who, 'GET', `/api/conversations/${state.roomID}`)).json.conversation?.member_count;
   const toastText = page => page.evaluate(() => [...document.querySelectorAll('.ant-message-notice')].map(e => e.textContent.trim()).join(' | '));
   async function waitToast(page, needle, what, timeout = 15000) {
     for (let i = 0; i < timeout / 100; i++) {
@@ -1230,7 +1348,7 @@ try {
     const chips = await A.evaluate(() => [...document.querySelectorAll('.cx-invite-chip')].map(e => e.textContent.replace(/\s+/g, '').trim()));
     check(chips.length === 1 && chips[0].includes(BOT), '回车选中它：只有一枚标签', chips.join(' / '));
     await clickReal(A, '.cx-modal .ant-btn-primary', '创建房间', '创建房间');
-    await waitText(A, '[data-shot="head-title"]', '2 人', '群建立（甲和机器人）');
+    await waitText(A, '[data-shot="head-title"]', ROOM, '群建立（甲和机器人）');
     await waitText(A, '.cx-stage-body', '大家好，我是自我介绍。', '机器人进群的自我介绍', 25000);
     check(true, '建群时把机器人拉进来：它做了自我介绍');
     state.roomID = (await rowOf(A, ROOM)).replace('conv-', '');
@@ -1238,7 +1356,7 @@ try {
     // 成员管理：群主把乙加进来
     await tap(A, '[data-shot="head-more"]');
     await until(A, () => [...document.querySelectorAll('.ant-dropdown-menu-item')].some(e => e.textContent.includes('群成员')), '「…」里的菜单');
-    await clickReal(A, '.ant-dropdown-menu-item', '群成员 · 2 人', '群成员', false);
+    await clickReal(A, '.ant-dropdown-menu-item', '群成员', '群成员');
     await until(A, () => !!document.querySelector('.cx-members'), '群成员抽屉');
     await sleep(500);
     const before = await textOf(A, '.cx-members');
@@ -1247,15 +1365,31 @@ try {
     await A.keyboard.type(NAME_B);
     await A.waitForFunction(() => [...document.querySelectorAll('.ant-select-dropdown')].some(d => !d.classList.contains('ant-select-dropdown-hidden') && d.querySelector('.ant-select-item-option')), { timeout: 8000 });
     await A.keyboard.press('Enter');
-    await waitText(A, '.cx-drawer-title', '3 人', '乙被加进来', 10000);
+    await waitText(A, '.cx-members', NAME_B, '乙被加进来', 10000);
     check((await textOf(A, '.cx-members')).includes(NAME_B), '群主搜索并添加成员：乙加进来了');
     await shot(A, '40-a-members');
+    // 伪装底线延伸到侧栏以外：人数、分组旁的数量、登录名都不再出现。趁群成员抽屉开着，桌面上的几处一起查
+    const shown = await A.evaluate(() => ({
+      drawer: document.querySelector('.cx-members')?.closest('.ant-drawer')?.querySelector('.cx-drawer-title')?.textContent.trim() ?? '',
+      members: (document.querySelector('.cx-members')?.innerText ?? '').replace(/\s+/g, ' '),
+      side: document.querySelector('[data-shot="sidebar"]')?.innerText ?? '',
+      sections: [...document.querySelectorAll('.cx-side-section-title')].map(e => e.textContent.trim()),
+      archive: document.querySelector('.cx-archive-toggle')?.textContent.replace(/\s+/g, '').trim() ?? '',
+      account: document.querySelector('[data-shot="account"]')?.innerText.replace(/\s+/g, '').trim() ?? '',
+      accountLines: document.querySelectorAll('[data-shot="account"] .cx-account-text > *').length,
+      headMeta: document.querySelectorAll('.cx-head-meta').length,
+    }));
+    check(shown.drawer === '群成员', '群成员抽屉的标题只有「群成员」，旁边没有人数', shown.drawer);
+    check(shown.sections.length > 0 && !/\d/.test(shown.sections.join('')), '侧栏分组标题旁没有数量（不再有「群聊 1」这种）', shown.sections.join(' / '));
+    check(shown.archive === '归档', '「归档」旁边没有数字', shown.archive);
+    check(!/\d+ 人/.test(shown.side) && !/\d+ 人/.test(shown.members) && shown.headMeta === 0, '侧栏、群成员抽屉、顶栏里都找不到「N 人」');
+    check(shown.account.endsWith(NAME_A) && shown.accountLines === 1 && !/u-[a-z0-9]{4,}/i.test(shown.side), '底部账号行只有名字，下面不再写登录名', shown.account);
     await closeOverlays(A);
     // 乙打开群
     await waitRow(B, ROOM);
     await openConv(B, ROOM);
     await waitText(B, '.cx-stage-body', '大家好，我是自我介绍。', '乙打开群，看到自我介绍');
-    check((await textOf(B, '[data-shot="head-title"]')).includes('3 人'), '乙那边：群里 3 个人');
+    check((await textOf(B, '[data-shot="head-title"]')).trim() === ROOM && (await countNow(B)) === 3, '乙那边：打开的就是这个群；群里是 3 个人（人数只在接口里，界面上不显示）', `顶栏「${await textOf(B, '[data-shot="head-title"]')}」，接口 ${await countNow(B)} 人`);
     // 普通消息：不回
     const said0 = await botSays(B);
     await send(B, '大家好');
@@ -1264,6 +1398,7 @@ try {
     // 被 @ 才回，而且只回一次
     await send(B, `@${BOT} 几点了`);
     await waitBots(B, said0, '被 @ 以后回了一句', 25000);
+    await until(B, () => !document.querySelector('.cx-msg.is-typing') && !document.querySelector('[data-shot="thinking"]'), '它回的那句打完', 20000);
     const said1 = await botSays(B);
     await sleep(LLM_DELAY + 1500);
     const mentioned = `回复：${NAME_B}：@验收助手 几点了`;
@@ -1298,7 +1433,7 @@ try {
     await authed(B);
     await openConv(B, ROOM);
     await waitText(B, '.cx-stage-body', '大家好，我是自我介绍。', '乙重新打开群');
-    check((await textOf(B, '[data-shot="head-title"]')).includes('2 人'), '群里只剩下甲乙两个人（机器人退出了）', await textOf(B, '[data-shot="head-title"]'));
+    check((await countNow(B)) === 2 && (await textOf(B, '.cx-members').catch(() => '')).indexOf(BOT) === -1, '群里只剩下甲乙两个人（机器人退出了）', `接口 ${await countNow(B)} 人`);
     check((await botSays(B)) >= 3, '它在群里说过的话还在', `${await botSays(B)} 句`);
     // 乙那段私聊：历史还在，但它不再回
     await openConv(B, BOT);
@@ -1324,17 +1459,304 @@ try {
     check(true, '甲自己的私聊照常回复');
   });
 
+  // ================= 伪装播放（第 3 步） =================
+  /** 对话里机器人说的最后一条：原文、是不是在打字、「已思考」写的是几秒 */
+  const lastBubble = () =>
+    A.evaluate(() => {
+      const el = [...document.querySelectorAll('.cx-msg-ai')].at(-1);
+      return { text: el?.querySelector('.cx-real .cx-text, .cx-text')?.textContent ?? '', typing: el?.classList.contains('is-typing') ?? false, thought: el?.querySelector('.cx-thought')?.textContent.trim() ?? '' };
+    });
+  await run('伪装播放：机器人的回复走「思考中 → 已思考 → 逐字输出」', async () => {
+    await A.bringToFront();
+    check((await A.evaluate(() => document.visibilityState)) === 'visible', '甲的窗口在前台（下面要计时）');
+    // 页面里的一支笔：每一帧记下现在的样子（思考行的秒数、几条在打字、最后一条「已思考」、侧栏那一行是不是处理中），
+    // 变了才记一笔；正在打字的那条每长一截也记一笔（量打字快慢、句末停多久）
+    const rowBot = `[data-shot="conv-${(await rowOf(A, BOT))?.replace('conv-', '')}"]`;
+    await A.evaluate(row => {
+      const pb = (window.__pb = { events: [], typing: [], reveals: 0 });
+      let lastSig = '';
+      let lastLen = -1;
+      const loop = () => {
+        const t = Math.round(performance.now());
+        const th = document.querySelector('[data-shot="thinking"]');
+        const typing = [...document.querySelectorAll('.cx-msg.is-typing')];
+        const thought = [...document.querySelectorAll('.cx-thought')].at(-1)?.textContent.trim() ?? '';
+        const busy = document.querySelector(row)?.getAttribute('data-busy') ?? '';
+        const sig = `${th ? th.querySelector('.cx-thinking-sec')?.textContent.trim() : '-'}|${typing.length}|${thought}|${busy}`;
+        if (sig !== lastSig) {
+          lastSig = sig;
+          pb.events.push([t, sig]);
+        }
+        // 正在打字的那一条要是露了原文（圆孔亮了，或者原文层没藏住），记一笔。别的消息被鼠标悬停着露出圆孔是正常的，不算
+        if (typing.length) {
+          const stack = typing.at(-1).querySelector(".cx-stack");
+          if (stack && (stack.classList.contains("is-reveal") || stack.classList.contains("is-flash") || getComputedStyle(typing.at(-1).querySelector(".cx-real")).visibility !== "hidden")) pb.reveals++;
+        }
+        if (typing.length) {
+          const el = typing.at(-1);
+          const txt = el.querySelector('.cx-cover .cx-text')?.textContent ?? el.querySelector('.cx-real .cx-text')?.textContent ?? el.querySelector('.cx-text')?.textContent ?? '';
+          if (txt.length !== lastLen) {
+            pb.typing.push([t, txt.length, txt.slice(Math.max(0, lastLen))]);
+            lastLen = txt.length;
+          }
+        } else lastLen = -1;
+        requestAnimationFrame(loop);
+      };
+      requestAnimationFrame(loop);
+    }, rowBot);
+    const reset = () => A.evaluate(() => { window.__pb.events.length = 0; window.__pb.typing.length = 0; window.__pb.reveals = 0; });
+    const snapshot = () => A.evaluate(() => ({ events: window.__pb.events.slice(), typing: window.__pb.typing.slice(), reveals: window.__pb.reveals }));
+    const waitIdle = (what, timeout = 30000) => until(A, () => !document.querySelector('.cx-msg.is-typing') && !document.querySelector('[data-shot="thinking"]'), what, timeout);
+    const typingNow = () => A.evaluate(() => document.querySelectorAll('.cx-msg.is-typing').length);
+    const thinkingSec = () => A.evaluate(() => document.querySelector('[data-shot="thinking"] .cx-thinking-sec')?.textContent.trim() ?? '');
+    /** 这一段时间里：同时在打的最多几条、思考行或打字有没有出现过、从开始到结束侧栏那一行是不是一直是「bot」 */
+    const digest = snap => {
+      const active = snap.events.map((e, i) => ({ i, t: e[0], sec: e[1].split('|')[0], typing: Number(e[1].split('|')[1]), busy: e[1].split('|')[3] })).filter(e => e.sec !== '-' || e.typing > 0);
+      return {
+        maxTyping: active.reduce((m, e) => Math.max(m, e.typing), 0),
+        seen: active.length > 0,
+        start: active[0]?.t,
+        end: active.at(-1)?.t,
+        busyAll: active.length > 0 && active.every(e => e.busy === 'bot'),
+      };
+    };
+
+    // ①② 想得久的一条：思考行 1 秒内出现、秒数每秒加一；消息到了换成「已思考 N 秒」
+    await reset();
+    const said0 = await botSays(A);
+    const slowLine = '慢慢想：看播放';
+    const slowReply = `回复：${slowLine}。${'这一条后面还有几句，好让打字机多打一会儿，看得清逐字输出的样子。'.repeat(2)}`;
+    const tSend = Date.now();
+    await send(A, slowLine);
+    await until(A, () => !!document.querySelector('[data-shot="thinking"]'), '思考行出现', 5000);
+    const tThink = Date.now();
+    check(tThink - tSend <= 1000, '① 它开始生成，1 秒内出现「思考中 · Ns」', `${tThink - tSend} 毫秒`);
+    check((await rowInfo(A, rowBot))?.busy === 'bot', '这时候侧栏那一行已经在处理中（微光条）');
+    const secAt = async want => {
+      await until(A, w => (document.querySelector('[data-shot="thinking"] .cx-thinking-sec')?.textContent.trim() ?? '') === w, `秒数到 ${want}`, 8000, want);
+      return Date.now();
+    };
+    const t2 = await secAt('· 2s');
+    const t4 = await secAt('· 4s');
+    check(Math.abs(t4 - t2 - 2000) <= 400, '① 秒数每秒加一', `从「· 2s」到「· 4s」用了 ${t4 - t2} 毫秒`);
+    await shot(A, '46-a-play-thinking');
+    await until(A, () => document.querySelectorAll('.cx-msg.is-typing').length === 1, '开始逐字输出', 20000);
+    const tType = Date.now();
+    const first = await lastBubble();
+    const n = Number(first.thought.match(/\d+/)?.[0]);
+    const thoughtFor = (tType - tThink) / 1000;
+    check(first.typing && !!n && Math.abs(n - thoughtFor) <= 1, '② 消息到了换成「已思考 N 秒」，N 和它实际想的时长相差不超过 1 秒', `「${first.thought}」，量到约 ${thoughtFor.toFixed(1)} 秒`);
+    const cursorNow = await A.evaluate(() => {
+      const el = document.querySelector('.cx-msg.is-typing');
+      return { typing: document.querySelectorAll('.cx-msg.is-typing').length, cursor: !!el?.querySelector('.cx-cursor'), text: el?.querySelector('.cx-real .cx-text, .cx-text')?.textContent ?? '', tail: el?.querySelector('.cx-text')?.innerHTML.slice(-70) ?? '' };
+    });
+    check(cursorNow.typing === 1 && cursorNow.cursor && Array.from(cursorNow.text).length <= 20, '逐字输出：字后面跟着光标', `打了 ${Array.from(cursorNow.text).length} 个字${process.env.DEBUG ? '；' + cursorNow.tail : ''}`);
+    const typingRow = await rowInfo(A, rowBot);
+    check(typingRow?.busy === 'bot' && !typingRow.excerpt.includes('慢慢想：看播放。这一条'), '打字的这段时间侧栏那一行是微光条（处理中），不露出还没打完的半句', `${typingRow?.busy}｜${typingRow?.excerpt}`);
+    await shot(A, '47-a-play-typing');
+    await waitIdle('那一条打完');
+    await shot(A, '48-a-play-done');
+    const done = await lastBubble();
+    const d0 = digest(await snapshot());
+    check(done.text === slowReply && !done.typing && done.thought === first.thought && (await botSays(A)) === said0 + 1, '打完：这一条是完整的，「已思考 N 秒」留着', `${Array.from(done.text).length} 个字`);
+    check((await rowInfo(A, rowBot))?.busy !== 'bot', '打完就停：侧栏那一行不再是处理中');
+    check(d0.busyAll, '它在想、在打的这一整段里，侧栏那一行一直是处理中', `从 ${d0.start} 到 ${d0.end} 毫秒`);
+    // ⑥ 句号之后停一下：拿刚才那一条的打字记录量
+    const tx0 = (await snapshot()).typing;
+    const gaps0 = tx0.slice(1).map((x, i) => ({ gap: x[0] - tx0[i][0], chunk: tx0[i][2] }));
+    const afterMark0 = gaps0.filter(g => /[。！？\n]/.test(g.chunk)).map(g => g.gap);
+    const plain0 = gaps0.filter(g => !/[。！？\n]/.test(g.chunk)).map(g => g.gap).sort((x, y) => x - y);
+    const med = xs => xs[Math.floor(xs.length / 2)];
+    if (process.env.DEBUG) say(`  〔调试〕打字记录 ${tx0.length} 条，头几条 ${JSON.stringify(tx0.slice(0, 5))}`);
+    check(tx0.length >= 60 && afterMark0.length >= 2 && afterMark0.every(g => g >= 110) && med(plain0) < 60, '⑥ 句号之后停顿至少 110 毫秒，别的地方不停', `句末后 ${afterMark0.join('/')} 毫秒；平常 ${med(plain0)} 毫秒`);
+
+    // ③ 连发三条：一次只播一条，严格按先后来
+    await reset();
+    const base3 = await botSays(A);
+    await send(A, '连发1');
+    await sleep(900);
+    await send(A, '连发2');
+    await sleep(900);
+    await send(A, '连发3');
+    await waitBots(A, base3 + 2, '三条回复都到了', 30000);
+    await waitIdle('三条都打完', 30000);
+    const s3 = await snapshot();
+    const d3 = digest(s3);
+    const last3 = await A.evaluate(() => [...document.querySelectorAll('.cx-msg-ai')].slice(-3).map(e => (e.querySelector('.cx-real .cx-text, .cx-text')?.textContent ?? '').slice(0, 3) + '｜' + (e.querySelector('.cx-thought')?.textContent.trim() || '没有「已思考」')));
+    check(d3.maxTyping === 1 && last3.map(t => t.slice(0, 3)).join(',') === '第1条,第2条,第3条', '③ 连发三条：一次只播一条，按先后来', `${last3.join(' / ')}；同时在打的最多 ${d3.maxTyping} 条`);
+    check(last3.every(t => t.includes('已思考')), '③ 三条都带着自己的「已思考 N 秒」');
+    check(d3.busyAll, '三条从头播到尾，侧栏那一行一直是处理中（中间不闪断）');
+    await shot(A, '49-a-play-three');
+
+    // ⑤ 一千字的长消息：10 秒内打完
+    await reset();
+    const baseL = await botSays(A);
+    await send(A, '长文');
+    await until(A, () => document.querySelectorAll('.cx-msg.is-typing').length === 1, '长文开始打字', 20000);
+    await waitIdle('长文打完', 30000);
+    const sL = await snapshot();
+    const tx = sL.typing;
+    // 页面里那支笔每看到字数变了记一笔：第一笔到最后一笔就是打字用的时间
+    const typedMs = tx.length > 1 ? tx.at(-1)[0] - tx[0][0] : NaN;
+    const longBubble = await lastBubble();
+    check(Array.from(longBubble.text).length === 1000 && tx.length >= 100 && typedMs > 1500 && typedMs <= 10000 && !longBubble.typing, '⑤ 一千字的消息 10 秒内打完', `${Array.from(longBubble.text).length} 个字，打了 ${typedMs} 毫秒，记到 ${tx.length} 次变化`);
+    check(!!(await A.evaluate(() => document.querySelector('.cx-msg-ai:last-of-type .cx-text')?.textContent?.includes('打字速度的句子'))), '长消息一个字不少', '');
+
+    // ④ 打到一半切到别的会话：落成完整消息，不在那边冒出来；切回来不重放
+    await reset();
+    const baseS = await botSays(A);
+    await send(A, '长文');
+    await until(A, () => document.querySelectorAll('.cx-msg.is-typing').length === 1, '长文开始打字', 20000);
+    await sleep(1500);
+    await openConv(A, NAME_B);
+    await sleep(600);
+    await reset();
+    const elsewhere = await A.evaluate(name => [...document.querySelectorAll('.cx-msg-ai')].filter(e => e.querySelector('.cx-name-text')?.textContent.trim() === name).length, BOT);
+    check(elsewhere === 0 && (await typingNow()) === 0 && !(await A.evaluate(() => !!document.querySelector('[data-shot="thinking"]'))), '④ 打到一半切到和乙的会话：那边没有冒出机器人的话、思考行或打字');
+    await sleep(2500);
+    const leaked = digest(await snapshot());
+    check(!leaked.seen, '之后这几秒，和乙的会话里也没有再冒出来', '');
+    await openConv(A, BOT);
+    await sleep(800);
+    const back = await lastBubble();
+    const countBack = await botSays(A);
+    await sleep(2500);
+    const later = await lastBubble();
+    check(countBack === baseS + 1 && Array.from(back.text).length === 1000 && !back.typing && !later.typing && (await botSays(A)) === countBack, '④ 切回来：那条长文是完整的（一千字），没有在打的，也没有重放', `${Array.from(back.text).length} 个字`);
+
+    // 人不在眼前时到的回复：不进队列，直接是完整消息
+    await reset();
+    const baseAway = await botSays(A);
+    await openConv(A, NAME_B);
+    await sleep(500);
+    await reset();
+    const botConv = (await apiAs(A, 'GET', '/api/conversations')).json.conversations.find(c => c.peer_id === state.botID)?.id;
+    await apiAs(A, 'POST', `/api/conversations/${botConv}/send`, { content: '人不在的时候问一句', client_msg_id: 'play-away' });
+    await sleep(2500 + LLM_DELAY + 2000);
+    const awaySeen = digest(await snapshot());
+    check(!awaySeen.seen, '人不在那段会话里时它回了：这段会话（和乙的）里没有思考行、没有打字');
+    await openConv(A, BOT);
+    await sleep(800);
+    const away = await lastBubble();
+    check((await botSays(A)) === baseAway + 1 && away.text === '回复：人不在的时候问一句' && !away.typing && !away.thought, '回到那段会话：那条已经是完整的，不重放，也没有「已思考」', `${away.thought || '没有「已思考」'}`);
+    await sleep(1500);
+    check(!(await lastBubble()).typing, '再等一会儿也没有开始打字', '');
+
+    // ⑦ 想得很久（三十秒以上）也不出错
+    await reset();
+    const baseSlow = await botSays(A);
+    await send(A, '久想');
+    await until(A, () => !!document.querySelector('[data-shot="thinking"]'), '久想：思考行出现', 5000);
+    await sleep(32000);
+    const still = { sec: await thinkingSec(), toast: await toastText(A) };
+    check(/^· \d+s$/.test(still.sec) && Number(still.sec.match(/\d+/)?.[0]) >= 32 && !still.toast.includes('没有回应'), '⑦ 想了三十多秒：思考行还在，秒数照涨，不报错', still.sec);
+    await shot(A, '50-a-play-thinking-31s');
+    await waitBots(A, baseSlow, '久想的那条到了', 20000);
+    await waitIdle('久想的那条打完', 20000);
+    const slowBubble = await lastBubble();
+    check(slowBubble.text === '想了很久，总算想完了。' && Number(slowBubble.thought.match(/\d+/)?.[0]) >= 32, '⑦ 想完照常打出来，「已思考」是真实的时长', slowBubble.thought);
+
+    // 最高档下：打字机打在密文层上，原文层从头到尾盖着
+    await reset();
+    await openTool(A, 'tool-effort');
+    await clickReal(A, '.ant-segmented-item', '最高', '思考强度');
+    await until(A, () => document.querySelector('.cx-work')?.getAttribute('data-effort') === 'max', '切成密文', 8000);
+    await A.mouse.click(700, 150);
+    await sleep(500);
+    const baseC = await botSays(A);
+    await send(A, '长文');
+    // 鼠标停在输入框上：列表滚动的时候浏览器会补一下鼠标事件，停在消息区的话会落在某条消息上，把它的圆孔照亮
+    await A.mouse.move(700, 832);
+    await until(A, () => document.querySelectorAll('.cx-msg.is-typing').length === 1, '密文开始打字', 20000);
+    const coverNow = await A.evaluate(() => {
+      const el = document.querySelector('.cx-msg.is-typing');
+      return { vis: getComputedStyle(el.querySelector('.cx-real')).visibility, cover: (el.querySelector('.cx-cover .cx-text')?.textContent ?? '').length, reveal: !!el.querySelector('.cx-stack.is-reveal') };
+    });
+    await shot(A, '51-a-play-cover-typing');
+    await waitIdle('密文那一条打完', 30000);
+    const coverSnap = await snapshot();
+    check(coverNow.vis === 'hidden' && coverNow.cover > 0 && !coverNow.reveal, '最高档：从第一个字起打的就是密文，原文层一直在盖着', JSON.stringify(coverNow));
+    check(coverSnap.reveals === 0 && (await botSays(A)) === baseC + 1, '整段打字的过程中，没有一帧露出过原文', `露出来 ${coverSnap.reveals} 帧`);
+    await shot(A, '52-a-play-cover-done');
+    await openTool(A, 'tool-effort');
+    await clickReal(A, '.ant-segmented-item', '关闭', '思考强度');
+    await until(A, () => document.querySelector('.cx-work')?.getAttribute('data-effort') === 'off', '回到原文', 8000);
+    await A.mouse.click(700, 150);
+    await sleep(400);
+    // 刷新以后：「已思考 N 秒」还在历史消息上；不重放
+    const beforeReload = await A.evaluate(() => [...document.querySelectorAll('.cx-msg-ai .cx-thought')].map(e => e.textContent.trim()).join('/'));
+    await A.reload({ waitUntil: 'domcontentloaded' });
+    await authed(A);
+    await openConv(A, BOT);
+    await sleep(1500);
+    const afterReload = await A.evaluate(() => ({ thoughts: [...document.querySelectorAll('.cx-msg-ai .cx-thought')].map(e => e.textContent.trim()).join('/'), typing: document.querySelectorAll('.cx-msg.is-typing').length, thinking: !!document.querySelector('[data-shot="thinking"]') }));
+    check(afterReload.thoughts === beforeReload && !afterReload.typing && !afterReload.thinking && beforeReload.includes('已思考'), '刷新以后：历史消息上的「已思考 N 秒」还在（只存了 id 和秒数在本机），不重放', `${afterReload.thoughts.split('/').length} 条`);
+  });
+
+  await run('④ 断线重连时机器人的回复：补拉回来的是完整的一条，不重放、不重复', async () => {
+    const EXPECT_OFFLINE = `回复：慢慢想：断线的时候想。${'这一条后面还有几句，好让打字机多打一会儿，看得清逐字输出的样子。'.repeat(2)}`;
+    const probe = () =>
+      A.evaluate(() => ({
+        typing: document.querySelectorAll('.cx-msg.is-typing').length,
+        thinking: !!document.querySelector('[data-shot="thinking"]'),
+        count: document.querySelectorAll('.cx-msg-ai').length,
+        lastLen: [...document.querySelectorAll('.cx-msg-ai')].at(-1)?.querySelector('.cx-real .cx-text, .cx-text')?.textContent.length ?? 0,
+      }));
+    // 上一条先打完，再开始
+    await until(A, () => !document.querySelector('.cx-msg.is-typing') && !document.querySelector('[data-shot="thinking"]'), '发之前先空闲', 40000);
+    const base = await botSays(A);
+    await send(A, '慢慢想：断线的时候想');
+    await until(A, () => !!document.querySelector('[data-shot="thinking"]'), '它开始想了', 5000);
+    const cdp = await A.createCDPSession();
+    await cdp.send('Network.enable');
+    try {
+      await cdp.send('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 });
+      // 断开的这十几秒里它想完了（假模型想 12 秒）、也回了，只是这条消息没送到
+      await sleep(14500);
+      const gone = await probe();
+      check(gone.count === base && !gone.typing, '断开期间：那条回复没送到，界面上没有多出半句', `多了 ${gone.count - base} 条`);
+      await shot(A, '53-a-play-offline-thinking');
+      await cdp.send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+      // 重新连上以后的这几秒里盯着：那条回复出现的时候是不是一上来就完整的，只出现一次；出现以后思考行要收起
+      let ever = { typing: 0, partial: false, maxCount: base };
+      const t0 = Date.now();
+      while (Date.now() - t0 < 9000 && ever.maxCount < base + 1) {
+        const s = await probe();
+        ever.typing = Math.max(ever.typing, s.typing);
+        ever.maxCount = Math.max(ever.maxCount, s.count);
+        ever.partial = ever.partial || (s.count > base && s.lastLen < EXPECT_OFFLINE.length);
+        await sleep(60);
+      }
+      await sleep(700);
+      const after = await probe();
+      await sleep(1500);
+      const got = await lastBubble();
+      const again = await probe();
+      check(ever.maxCount === base + 1 && got.text === EXPECT_OFFLINE && ever.typing === 0 && !ever.partial, '重新连上以后按时间补拉：那条回复一上来就是完整的一条，不重放，只出现一次', `出现过打字 ${ever.typing} 次、半句 ${ever.partial ? '有' : '没有'}，一共 ${ever.maxCount - base} 条`);
+      check(after.count === base + 1 && !after.thinking && !after.typing && again.count === base + 1, '回复补回来以后：思考行收起，没有在打的，再等一会儿也不多出一条', after.thinking ? '思考行还在' : '');
+      const rowNow = `[data-shot="conv-${(await rowOf(A, BOT))?.replace('conv-', '')}"]`;
+      check((await rowInfo(A, rowNow))?.busy !== 'bot', '侧栏那一行的处理中也停了');
+    } finally {
+      await cdp.send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+    }
+  });
+
   await run('机器人回不了话：对话里提示「模型暂时没有回应」', async () => {
+    const rowBot = `[data-shot="conv-${(await rowOf(A, BOT))?.replace('conv-', '')}"]`;
     const said = await botSays(A);
     await send(A, '请失败一次');
+    await until(A, () => !!document.querySelector('[data-shot="thinking"]'), '失败之前它也在想', 5000);
     await waitToast(A, '模型暂时没有回应', '失败的提示', LLM_DELAY + 10000);
-    await sleep(600);
-    check((await botSays(A)) === said, '模型出错时提示「模型暂时没有回应，请稍后再试」，对话里不多出半句', (await toastText(A)).slice(0, 40));
+    await sleep(400);
+    const failed = await A.evaluate(() => ({ thinking: !!document.querySelector('[data-shot="thinking"]'), typing: document.querySelectorAll('.cx-msg.is-typing').length }));
+    check((await botSays(A)) === said && !failed.thinking && failed.typing === 0, '模型出错时提示「模型暂时没有回应，请稍后再试」：思考行收起，对话里不多出半句', (await toastText(A)).slice(0, 40));
+    check((await rowInfo(A, rowBot))?.busy !== 'bot', '侧栏那一行的处理中也停了', '');
     await shot(A, '45-a-bot-failed');
     // 接着问，照常回
     await send(A, '再问一句');
     await waitBots(A, said, '再问照常回', 25000);
-    check(true, '下一条照常回复');
+    await until(A, () => !document.querySelector('.cx-msg.is-typing') && !document.querySelector('[data-shot="thinking"]'), '下一条打完', 20000);
+    check((await lastBubble()).text === '回复：再问一句', '下一条照常回复，而且是完整的一条', '');
   });
 
   // ================= ⑥ 旧界面同时在线 =================
@@ -1466,11 +1888,19 @@ try {
     const rowBot = `[data-shot="conv-${(await rowOf(A, BOT))?.replace('conv-', '')}"]`;
     // 甲在和机器人的私聊里；乙在主对话里说话 → 甲的侧栏那一行是小圆点
     await openConv(B, NAME_A, state.convAB);
+    // 这段会话里有以前没读的：打开它，服务端要记成已读；过一轮列表刷新（5 秒）圆点也不该回来
+    const unreadOf = async () => (await apiAs(A, 'GET', '/api/conversations')).json.conversations.find(c => c.id === state.convAB)?.unread_count;
+    await openConv(A, NAME_B, state.convAB);
+    await sleep(300);
+    const readNow = await unreadOf();
+    await sleep(6000);
+    const stillRead = await unreadOf();
+    check(readNow === 0 && stillRead === 0 && (await rowInfo(A, rowAB))?.unread === false, '打开有未读的会话：服务端记成已读，过一轮列表刷新圆点也不回来', `服务端的未读数 ${readNow} → ${stillRead}`);
     await openConv(A, BOT);
     await send(B, '甲不在时收到的');
     await waitUntil(async () => (await rowInfo(A, rowAB))?.unread === true, '未读的小圆点', 15000);
     const unread = await rowInfo(A, rowAB);
-    check(unread.unread && !/\d/.test(unread.excerpt) && unread.excerpt === '乙也还在', '有没读的：名字那一行不显示数字，摘要行右边一个小圆点', JSON.stringify(unread));
+    check(unread.unread && !/\d/.test(unread.excerpt) && unread.excerpt === '甲不在时收到的', '有没读的：名字那一行不显示数字，摘要换成新来的那句，右边一个小圆点', JSON.stringify(unread));
     await shot(A, '70-b2-unread-desktop');
     // 乙一直在输入（不发送）：甲那一行写「小满乙正在输入…」，这时不算未读
     await B.focus(inputOf(B));
@@ -1767,9 +2197,51 @@ try {
     await sleep(1500);
     // 侧栏抽屉开着：底下那段会话虽然还选中着，但人看的是侧栏。乙在和甲的主对话里说话 → 小满乙那一行亮起圆点
     await openConv(B, NAME_A, state.convAB);
+    // 甲的账号在电脑上也开着（窗口甲），它要是正停在和乙的会话上，消息一到这里就算看过了，服务端不会再记未读。
+    // 这一段查的是「手机上没在看」，所以先让电脑那个窗口挪到别的会话去
+    await openConv(A, BOT);
     await tap(Q, '[data-shot="menu"]');
     await until(Q, () => !!document.querySelector('.cx-side-drawer .cx-sidebar'), '甲的侧栏抽屉');
-    await sleep(700);
+    await sleep(900);
+    // 手机抽屉里也找不到人数、分组旁的数量、登录名
+    {
+      const f = await sideFacts(Q);
+      check(f.sections.length > 0 && !/\d/.test(f.sections.join('')) && f.archive === '归档', '手机抽屉：分组标题旁没有数量，「归档」旁没有数字', `${f.sections.join(' / ')}｜${f.archive}`);
+      check(!/\d+ 人/.test(f.side) && f.account.endsWith(NAME_A) && f.accountLines === 1 && !/u-[a-z0-9]{4,}/i.test(f.side), '手机抽屉：找不到「N 人」，底部账号行只有名字、不写登录名', f.account);
+    }
+    // 抽屉不透底：底下铺一块刺眼的洋红色（在抽屉下面、页面上面），抽屉这一块前后两张截图应该一模一样。
+    // 抽屉自己铺着壁纸，和桌面一样有光晕：这一块里带颜色的像素不能太少
+    {
+      const facts = await Q.evaluate(() => {
+        const paper = document.querySelector('.cx-side-paper');
+        const wrap = document.querySelector('.cx-side-drawer .ant-drawer-content-wrapper') ?? document.querySelector('.cx-side-drawer');
+        const r = (wrap ?? paper)?.getBoundingClientRect();
+        return { rect: r ? { x: r.left, y: r.top, w: r.width, h: r.height } : null, vw: innerWidth, vh: innerHeight, bg: paper ? getComputedStyle(paper).backgroundImage : '' };
+      });
+      await shot(Q, '97d-m-sidebar-paper');
+      check(!!facts.rect && facts.bg.startsWith('url('), '手机抽屉自己铺着壁纸（和桌面同一张）', facts.bg.slice(0, 40));
+      if (facts.rect) {
+        const dpr = await Q.evaluate(() => devicePixelRatio);
+        const clip = { x: Math.max(0, facts.rect.x), y: Math.max(0, facts.rect.y), width: facts.rect.w, height: Math.min(facts.rect.h, facts.vh - Math.max(0, facts.rect.y)) };
+        const before = await Q.screenshot({ clip });
+        await Q.evaluate(() => {
+          const o = document.createElement('div');
+          o.id = '__underlay';
+          o.style.cssText = 'position:fixed;inset:0;z-index:900;background:#ff00ff;pointer-events:none';
+          document.body.appendChild(o);
+        });
+        await sleep(400);
+        const after = await Q.screenshot({ clip });
+        await Q.evaluate(() => document.getElementById('__underlay')?.remove());
+        const rect = { x0: clip.x * dpr, y0: clip.y * dpr, x1: (clip.x + clip.width) * dpr, y1: (clip.y + clip.height) * dpr };
+        const a = readPNG(before);
+        const b = readPNG(after);
+        const leak = changedRatio(a, b, rect);
+        const glow = colorfulRatio(a, rect);
+        check(leak < 0.005, '手机抽屉不透底：底下铺一块洋红色，抽屉这一块的截图一点没变', `${(leak * 100).toFixed(2)}% 的像素变了`);
+        check(glow > 0.02, '手机抽屉里有壁纸的光晕（带颜色的像素占一定比例）', `${(glow * 100).toFixed(1)}%`);
+      }
+    }
     const rowAB = `[data-shot="conv-${state.convAB}"]`;
     const rowBotM = `[data-shot="conv-${(await apiAs(A, 'GET', '/api/conversations')).json.conversations.find(c => c.peer_id === state.botID)?.id ?? ''}"]`;
     await send(B, '甲不在时收到的');
@@ -1817,6 +2289,57 @@ try {
     await until(Q, () => !!document.querySelector('.cx-bot-profile'), '设置面板');
     await sleep(700);
     await shot(Q, '99-m-bot-panel');
+    await Q.keyboard.press('Escape');
+    await sleep(600);
+    const openDrawer = async () => {
+      await tap(Q, '[data-shot="menu"]');
+      await until(Q, () => !!document.querySelector('.cx-side-drawer .cx-sidebar'), '侧栏抽屉');
+      await sleep(600);
+    };
+    // 抽屉开着的时候底下那段会话来了消息，不算已读；抽屉关上、会话露出来了，这时才记成已读
+    {
+      // 甲的账号在电脑上也开着（窗口甲）。那个窗口要是正停在和乙的会话上，它会把消息记成已读——那是另一个窗口的事。
+      // 这里查的是手机这一个窗口，先让电脑那边挪到别的会话去
+      await openConv(A, BOT);
+      const unreadAt = async () =>
+        (await apiAs(A, 'GET', '/api/conversations')).json.conversations.find(c => c.id === state.convAB)?.unread_count;
+      await openDrawer();
+      await Q.evaluate(sel => document.querySelector(sel)?.click(), rowAB);
+      await until(Q, name => document.querySelector('[data-shot="head-title"]')?.textContent.trim() === name, '手机上打开和乙的会话', 10000, NAME_B);
+      await sleep(600);
+      await openDrawer();
+      await send(B, '抽屉开着的时候来的');
+      await waitUntil(async () => (await rowInfo(Q, rowAB))?.unread === true, '抽屉里这一行亮起未读的圆点', 15000);
+      await sleep(1200);
+      const held = await unreadAt();
+      check(held >= 1, '抽屉开着时来了消息：不算已读（服务端那边也还是未读）', `服务端的未读数是 ${held}`);
+      await shot(Q, '97e-m-sidebar-unread-held');
+      await Q.keyboard.press('Escape');
+      await sleep(500);
+      await waitUntil(async () => (await rowInfo(Q, rowAB))?.unread === false || !(await Q.evaluate(() => !!document.querySelector('.cx-side-drawer .cx-sidebar'))), '抽屉关上', 8000).catch(() => undefined);
+      await sleep(1200);
+      const freed = await unreadAt();
+      check(freed === 0, '抽屉关上、会话露出来了：这时才记成已读', `服务端的未读数是 ${freed}`);
+    }
+    // 手机上看播放：思考中 → 已思考 → 逐字输出
+    {
+      await openDrawer();
+      await Q.evaluate(sel => document.querySelector(sel)?.click(), rowBotM);
+      await until(Q, () => !!document.querySelector('.cx-bot-head'), '手机上打开和机器人的对话', 10000);
+      await Q.bringToFront();
+      await sleep(800);
+      await send(Q, '慢慢想：手机上看你思考');
+      await until(Q, () => !!document.querySelector('[data-shot="thinking"]'), '手机上：思考行出现', 5000);
+      await sleep(1500);
+      await shot(Q, '98c-m-play-thinking');
+      await until(Q, () => document.querySelectorAll('.cx-msg.is-typing').length === 1, '手机上：开始逐字输出', 20000);
+      await sleep(900);
+      await shot(Q, '98d-m-play-typing');
+      await until(Q, () => !document.querySelector('.cx-msg.is-typing') && !document.querySelector('[data-shot="thinking"]'), '手机上：那一条打完', 20000);
+      await sleep(400);
+      await shot(Q, '98e-m-play-done');
+      check((await textOf(Q, '.cx-msg-ai.is-last .cx-thought')).includes('已思考'), '手机上：回复走的是「思考中 → 已思考 → 逐字输出」，打完留着「已思考 N 秒」', (await textOf(Q, '.cx-msg-ai.is-last .cx-thought')).trim());
+    }
     await Q.close();
   });
 } catch (e) {

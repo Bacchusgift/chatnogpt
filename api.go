@@ -6,7 +6,6 @@ import (
 
 	"chatnogpt/plugins/pluginbase"
 	"io"
-	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -692,7 +691,6 @@ func (s *server) handleConvSub(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"message": m})
 	case len(parts) == 2 && parts[1] == "project" && r.Method == http.MethodPut:
-		log.Println("DEBUG conv project case:", convID, u.ID)
 		var req struct {
 			ProjectID string `json:"project_id"`
 		}

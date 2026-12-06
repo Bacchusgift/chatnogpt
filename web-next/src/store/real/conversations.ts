@@ -5,10 +5,10 @@
 
 import { api, errMsg } from '../../api/http';
 import { toast } from '../../lib/toast';
-import { app, activeConv, notePeople, patchConv, putConv, sessionId, settle, OK, FAIL } from './state';
+import { app, activeConv, notePeople, patchConv, putConv, sessionId, settle, viewing, OK, FAIL } from './state';
 import { loadModels } from './directory';
 import { avatarOf, type ApiConvDetail, type ApiConvSummary } from './format';
-import { bindOpenFresh, closeSocket, loadOlder, openInMessages, pruneStale } from './messages';
+import { bindOpenFresh, closeSocket, loadOlder, markRead, openInMessages, pruneStale } from './messages';
 import { refreshBots } from './bots';
 import type { Bot, Conv, Gate, Project } from '../types';
 
@@ -95,6 +95,13 @@ export function refreshConvs(): Promise<void> {
       const activeGone =
         !!s.activeId && !newborn.has(s.activeId) && s.convs.some(c => c.id === s.activeId) && !listed.some(c => c.id === s.activeId);
       app.set({ convs, bots: withStubs(convs, s.bots) });
+      // 人正看着的会话，列表里却带着未读（打开的时候漏记了，或者在别处也记着）：现在就记成已读，
+      // 不然圆点会在人正看着的会话上亮着，一直到下一次切回这个页面
+      const watching = app.get().activeId;
+      if (watching && viewing(watching) && listed.some(c => c.id === watching && (c.unread ?? 0) > 0)) {
+        patchConv(watching, c => ({ ...c, unread: 0 }));
+        markRead(watching, true);
+      }
       pruneStale(convs);
       void hydrateRooms(listed);
       if (activeGone && s.activeId) settleAfterRemoval(s.activeId);
@@ -228,10 +235,10 @@ export async function openConversation(id: string, opts: { botPanel?: boolean } 
     // 私聊：输入框里的模型就是对方
     targetId: conv?.kind === 'dm' ? conv.peerId ?? null : s.targetId,
   });
-  // 界面上先清成已读；服务端那边等消息读出来以后再记
+  // 界面上先清成已读；服务端那边等消息读出来、人确实在看着它的时候再记（见下面）
   if (conv?.unread) patchConv(id, c => ({ ...c, unread: 0 }));
   // 成员名单、对方是不是已删除的机器人，都在会话详情里；和机器人的私聊第一次打开时，也是这一次请求让它先开口
-  const [detail] = await Promise.all([fetchDetail(id), openInMessages(id).catch(() => null)]);
+  const [detail, loaded] = await Promise.all([fetchDetail(id), openInMessages(id).catch(() => false)]);
   if (my !== openGen) return;
   if (!detail) {
     // 已经不是这段会话的成员了（被移出群、或者在别处删掉了）
@@ -250,6 +257,10 @@ export async function openConversation(id: string, opts: { botPanel?: boolean } 
     });
   }
   if (detail.peer_id && app.get().activeId === id) app.set({ targetId: detail.peer_id });
+  // 告诉服务端「这段读过了」。不看界面上有没有未读：那一笔在打开前就先清成 0 了，照它判断的话服务端一直收不到，
+  // 下一轮列表刷新又把未读带回来。列表还没来得及带来的未读（消息刚到不到一轮）也靠这一次记上。
+  // 手机上侧栏抽屉还盖着的时候不算看过，这时不记（抽屉关上时见 messages.ts 的 revealActive）
+  if (loaded && app.get().activeId === id && viewing(id)) markRead(id, true);
 }
 
 bindOpenFresh(async (convId, peerId) => {

@@ -51,22 +51,34 @@
   backdrop-filter: var(--cngp-blur-side);
   border-right: 1px solid var(--cngp-line-strong);
 }
-/* 手机上侧栏是从左滑出的抽屉：同一块玻璃，只是遮得更实一点（80%）——
-   竖屏时壁纸是放大了取中间一段的，抽屉底下可能是比较亮的星星，甚至是那团星云 */
-.cx-side-drawer .ant-drawer-section,
-.cx-side-drawer .ant-drawer-content {
-  background: var(--cngp-glass-side-drawer);
-  -webkit-backdrop-filter: var(--cngp-blur-side);
-  backdrop-filter: var(--cngp-blur-side);
+/* 手机上侧栏是从左滑出的抽屉。抽屉不透：自己铺一张壁纸（.cx-side-paper，和页面那张铺得一样大、左缘对齐），
+   上面再盖一层玻璃——和桌面的侧栏是同一个样子，底下页面的气泡和文字不会透出来。
+   玻璃遮得比桌面实一点（80%）：竖屏时壁纸是放大了取中间一段的，抽屉这一条里可能有比较亮的星星，甚至是那团星云 */
+.cx-side-drawer .ant-drawer-body {
+  position: relative;
+  overflow: hidden;
+  background: var(--cngp-n1);
   box-shadow: inset -1px 0 0 var(--cngp-line-strong);
 }
+.cx-side-paper {
+  position: absolute;
+  left: 0;
+  top: 0;
+  /* 按视口的大小铺（抽屉贴着视口的左上角），和页面那张壁纸对得上 */
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  background: var(--cngp-n1) var(--cngp-wallpaper) 60% 90% / cover no-repeat;
+  pointer-events: none;
+}
 .cx-sidebar.is-drawer {
+  position: relative;
+  z-index: 1;
   width: 100%;
   height: 100%;
   border-right: 0;
-  /* 玻璃是外面那层抽屉画的（上面那条规则）。里面这一层不再叠一层半透明的底和一层背景模糊：
-     两层叠起来比设计的更黑，背景模糊也要多算一遍 */
-  background: transparent;
+  background: var(--cngp-glass-side-drawer);
+  /* 底下只有壁纸，没有要模糊的东西，不用背景模糊 */
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
@@ -141,10 +153,6 @@
   font-size: 12px;
   font-weight: 500;
   letter-spacing: 0.04em;
-  color: var(--cngp-t3);
-}
-.cx-side-section-count {
-  font-weight: 400;
   color: var(--cngp-t3);
 }
 .cx-sidebar .cx-side-add.ant-btn {
@@ -522,10 +530,6 @@
   font-size: 14px;
   color: var(--cngp-t1);
 }
-.cx-account-model {
-  font-size: 12px;
-  color: var(--cngp-t3);
-}
 .cx-account-more {
   color: var(--cngp-t3);
   font-size: 16px;
@@ -649,11 +653,6 @@
 .cx-head-name {
   font-size: 14px;
   font-weight: 600;
-}
-.cx-head-meta {
-  flex: none;
-  font-size: 14px;
-  color: var(--cngp-t3);
 }
 .cx-head-actions {
   flex: none;
