@@ -50,30 +50,30 @@ type Bot struct {
 	Bio       string `json:"bio,omitempty"`
 	Persona   string `json:"persona,omitempty"`
 	Public    bool   `json:"public"`
-	ReplyAll  bool   `json:"reply_all"`
 	CreatedAt int64  `json:"created_at"`
 	DeletedAt int64  `json:"deleted_at,omitempty"` // 非 0 = 已删除
 }
 
 // BotProfile 是创建机器人时填写的字段（名字单独传）。
 type BotProfile struct {
-	Emoji    string
-	Bio      string
-	Persona  string
-	Public   bool
-	ReplyAll bool
+	Emoji   string
+	Bio     string
+	Persona string
+	Public  bool
 }
 
 // BotPatch 是修改机器人时的部分字段，nil 表示不改。
+// Public 从 true 改成 false（可见范围改回「私人」）时，机器人会退出它所在的全部群聊。
 type BotPatch struct {
-	Name     *string
-	Emoji    *string
-	Bio      *string
-	Persona  *string
-	Public   *bool
-	ReplyAll *bool
+	Name    *string
+	Emoji   *string
+	Bio     *string
+	Persona *string
+	Public  *bool
 }
 
+// botUsableBy 这个人能不能用这个机器人：创建者本人，或者机器人是公开的（「团队」）。
+// 改回「私人」以后别人就用不了了——选不进会话、不再回话。
 func botUsableBy(b *Bot, userID string) bool { return b.OwnerID == userID || b.Public }
 
 type Member struct {

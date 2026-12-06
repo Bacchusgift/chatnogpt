@@ -1271,7 +1271,7 @@ func (s *fileStore) CreateBot(ownerID, name string, p BotProfile) (*Bot, error) 
 	u.Salt = base64.StdEncoding.EncodeToString(randomBytes(16))
 	u.Hash = base64.StdEncoding.EncodeToString(randomBytes(32))
 	b := &Bot{ID: id, OwnerID: ownerID, Emoji: p.Emoji, Bio: p.Bio, Persona: p.Persona,
-		Public: p.Public, ReplyAll: p.ReplyAll, CreatedAt: u.CreatedAt}
+		Public: p.Public, CreatedAt: u.CreatedAt}
 	s.d.Users[id] = u
 	s.d.ByName[u.Username] = id
 	s.d.ByNick[strings.ToLower(name)] = id
@@ -1332,13 +1332,23 @@ func (s *fileStore) UpdateBot(botID, actorID string, patch BotPatch) (*Bot, erro
 		b.Persona = prof.Persona
 	}
 	if patch.Public != nil {
+		if b.Public && !*patch.Public {
+			s.botLeaveGroupsLocked(botID)
+		}
 		b.Public = *patch.Public
-	}
-	if patch.ReplyAll != nil {
-		b.ReplyAll = *patch.ReplyAll
 	}
 	s.saveLocked()
 	return s.withName(b), nil
+}
+
+// botLeaveGroupsLocked 从所有群聊里退出：成员列表和人数里不再有它。一对一的会话不动，
+// 历史消息都还在（需持锁）。删除机器人、把可见范围改回「私人」时都走这里。
+func (s *fileStore) botLeaveGroupsLocked(botID string) {
+	for _, c := range s.d.Convs {
+		if c.Kind == 1 {
+			delete(c.Members, botID)
+		}
+	}
 }
 
 func (s *fileStore) DeleteBot(botID, actorID string) error {
@@ -1354,12 +1364,7 @@ func (s *fileStore) DeleteBot(botID, actorID string) error {
 	b.DeletedAt = now()
 	// 名字释放；一对一 会话和历史消息原样保留，只是它再也不说话
 	delete(s.d.ByNick, strings.ToLower(s.botNameLocked(botID)))
-	// 从所有群聊里退出：成员列表和人数里不再有它
-	for _, c := range s.d.Convs {
-		if c.Kind == 1 {
-			delete(c.Members, botID)
-		}
-	}
+	s.botLeaveGroupsLocked(botID)
 	s.saveLocked()
 	return nil
 }

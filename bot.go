@@ -11,6 +11,10 @@ package main
 //   - 生成期间每隔几秒以机器人身份广播一次 typing，前端的“思考中”就不会消失。
 //   - 任务只在内存里：服务重启后不恢复。
 //   - 机器人自己的消息不再触发任何机器人。
+//   - 什么时候回：私聊里有问必答；群里被 @ 或者被引用才回。机器人是参与者，
+//     没有专属的聊天规则开关。
+//   - 一对一会话里只回用得了它的人的话：别人创建的机器人改回「私人」以后，对其他人不再回话
+//     （生成做到一半被改回去，那条回复也不发）；群聊里不看这个，改回「私人」时它已经退群了。
 
 import (
 	"context"
@@ -41,7 +45,7 @@ type botTaskKind int
 
 const (
 	botTaskReply botTaskKind = iota // 回应会话里的新消息
-	botTaskGreet                    // 创建者第一次进入空的私聊：开场白
+	botTaskGreet                    // 有人打开和机器人的私聊、会话里还没有消息：开场白
 	botTaskIntro                    // 被拉进群聊：自我介绍
 )
 
@@ -107,19 +111,24 @@ func (e *botEngine) onMessage(convID string, m *Message) {
 			repliedBot = sender
 		}
 	}
+	// 发送者眼里的会话：一对一的还是群聊。它刚发出消息，一定是现存的成员
+	conv, err := s.GetConv(convID, m.SenderID)
+	if err != nil {
+		return
+	}
+	private := conv.Kind == 0
 	any := false
 	for i := range bots {
 		b := &bots[i]
-		switch {
-		case b.ReplyAll:
-			// 群里设了“每条都回”
-		case hasText && mentionsName(text, b.Name):
-		case b.ID == repliedBot:
-		default:
+		// 一对一会话里只回用得了它的人的话：别人创建的机器人改回「私人」以后，那段旧对话还在，但它不再回话。
+		// 群里不看这个——它只会在用得了它的人建的群里（改回「私人」的时候已经退群了）。
+		if private && !botUsableBy(b, m.SenderID) {
 			continue
 		}
-		any = true
-		e.enqueue(convID, botTaskReply, b.ID, m.ID)
+		if (hasText && mentionsName(text, b.Name)) || b.ID == repliedBot {
+			any = true
+			e.enqueue(convID, botTaskReply, b.ID, m.ID)
+		}
 	}
 	if any {
 		return
@@ -127,13 +136,14 @@ func (e *botEngine) onMessage(convID string, m *Message) {
 	if !hasText && m.ImageID == "" {
 		return
 	}
-	// 没点名任何人：私聊里有问必答
-	conv, err := s.GetConv(convID, m.SenderID)
-	if err != nil || conv.Kind != 0 {
+	// 没点到任何人：私聊里有问必答
+	if !private {
 		return
 	}
 	for i := range bots {
-		e.enqueue(convID, botTaskReply, bots[i].ID, m.ID)
+		if botUsableBy(&bots[i], m.SenderID) {
+			e.enqueue(convID, botTaskReply, bots[i].ID, m.ID)
+		}
 	}
 }
 
@@ -174,16 +184,27 @@ func isMentionBreak(r rune) bool {
 	return unicode.IsSpace(r) || unicode.IsPunct(r) || unicode.IsSymbol(r)
 }
 
-// maybeGreet 创建者打开与自己的机器人的私聊、且会话里还没有任何消息时，让机器人先开口。
+// maybeGreet 有人打开与机器人的私聊、会话里还没有任何消息时，让机器人先开口。
+// 谁打开都算——创建者，或者用这个机器人的其他人；每个会话只做一次。
 func (e *botEngine) maybeGreet(convID, userID string, c convOut) {
 	if !e.enabled() || c.Kind != 0 || !c.PeerBot || c.PeerBotDeleted || c.PeerID == "" {
 		return
 	}
-	bot, ok := e.srv.store.BotByID(c.PeerID)
-	if !ok || bot.OwnerID != userID {
+	e.greet(convID, userID, c.PeerID)
+}
+
+// greet 在 userID 和机器人 botID 的私聊 convID 里打招呼。会话详情那一层用 maybeGreet；
+// 从 /api/conversations/with、/new 打开时手头只有会话 id 和对方是谁，直接调这里。
+// 真正开口之前还会再看一眼这个会话是不是真的还空着（见 buildPrompt）。
+func (e *botEngine) greet(convID, userID, botID string) {
+	if !e.enabled() {
 		return
 	}
-	if !e.markOnce("greet:" + convID) {
+	bot, ok := e.srv.store.BotByID(botID)
+	if !ok || !botUsableBy(bot, userID) {
+		return // 别人改回「私人」的机器人：那段旧对话还在，但它不再对这个人开口
+	}
+	if !e.markOnce(onceKey(convID, botTaskGreet, botID)) {
 		return
 	}
 	e.enqueue(convID, botTaskGreet, bot.ID, "")
@@ -194,10 +215,18 @@ func (e *botEngine) intro(convID, botID string) {
 	if !e.enabled() {
 		return
 	}
-	if !e.markOnce("intro:" + convID + "|" + botID) {
+	if !e.markOnce(onceKey(convID, botTaskIntro, botID)) {
 		return
 	}
 	e.enqueue(convID, botTaskIntro, botID, "")
+}
+
+// onceKey 一次性任务在登记里的名字：开场白按会话，进群介绍按会话加机器人。
+func onceKey(convID string, kind botTaskKind, botID string) string {
+	if kind == botTaskIntro {
+		return "intro:" + convID + "|" + botID
+	}
+	return "greet:" + convID
 }
 
 func (e *botEngine) markOnce(key string) bool {
@@ -208,6 +237,13 @@ func (e *botEngine) markOnce(key string) bool {
 	}
 	e.once[key] = true
 	return true
+}
+
+// forget 撤回一次性的登记：这次没能开口，下次还可以来。
+func (e *botEngine) forget(key string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	delete(e.once, key)
 }
 
 // ---- 排队：每个会话一个协程，按先后跑任务 ----
@@ -295,7 +331,8 @@ func (e *botEngine) pause(d time.Duration, t *botTask) bool {
 func (e *botEngine) run(convID string, t *botTask) {
 	// 开场白和进群介绍稍等一下：对方通常是刚打开会话，等它连上再开始“思考中”
 	if t.kind != botTaskReply && !e.pause(botOpenDelay, t) {
-		return // 还没显示思考中，静默丢弃
+		e.forget(onceKey(convID, t.kind, t.botID)) // 排队太久没能开口：不算做过，下次打开会话时还会打招呼
+		return
 	}
 	started := time.Now()
 	stop := e.startTyping(convID, t.botID, started)
@@ -464,23 +501,20 @@ type botPrompt struct {
 
 func (e *botEngine) buildPrompt(convID string, bot *Bot, t *botTask, cfg *llmConfig) (*botPrompt, error) {
 	s := e.srv.store
-	conv, err := s.GetConv(convID, bot.ID)
-	if err != nil {
+	// 从机器人自己的角度看这个会话：它还在不在里面、是什么类型、对方是谁
+	d, err := s.ConvDetail(convID, bot.ID)
+	if err != nil || !maySpeakIn(bot, d) {
 		return nil, errBotGone
 	}
 	joinMark, ok := s.ConvMemberJoinMark(convID, bot.ID)
 	if !ok {
 		return nil, errBotGone
 	}
-	group := conv.Kind == 1
+	group := d.Kind == 1
 
 	if t.kind != botTaskReply {
 		ask := "（请发送你的开场白）"
 		if t.kind == botTaskGreet {
-			d, err := s.ConvDetail(convID, bot.ID)
-			if err != nil {
-				return nil, errBotGone
-			}
 			// 会话里已经有消息就不再打招呼：那条消息走普通回复
 			if msgs, err := s.HistoryMessages(convID, bot.ID, 0, 0, "", 1); err != nil || len(msgs) > 0 {
 				return nil, errBotGone
@@ -492,7 +526,7 @@ func (e *botEngine) buildPrompt(convID string, bot *Bot, t *botTask, cfg *llmCon
 			}, nil
 		}
 		return &botPrompt{
-			system: botSystemPrompt(bot, true) + "\n\n你刚被邀请加入群聊「" + conv.Title +
+			system: botSystemPrompt(bot, true) + "\n\n你刚被邀请加入群聊「" + d.Title +
 				"」。在群里发一条简短的自我介绍：一两句话，说说你是谁、能帮大家做什么。",
 			history: []llmMessage{{Role: "user", Content: "（请发送你的自我介绍）"}},
 		}, nil
@@ -639,10 +673,21 @@ func renderHistory(msgs []*Message, joinMark, triggerID string, bot *Bot, group 
 	return nil
 }
 
+// maySpeakIn 机器人此刻在这个会话里还能不能说话。d 是它自己读到的会话（读不到就不在会话里了）：
+// 群聊里只要是成员就行；一对一会话里，对方得是用得了它的人——创建者本人，或者它是公开的。
+func maySpeakIn(bot *Bot, d convOut) bool {
+	return d.Kind != 0 || botUsableBy(bot, d.PeerID)
+}
+
 // say 以机器人的身份把回复发进会话。走的是和人发消息同一个函数。
 func (e *botEngine) say(convID, botID, text string) {
 	bot, ok := e.srv.store.BotByID(botID)
 	if !ok || !e.llm.Enabled() {
+		e.errorEvent(convID, botID, "gone")
+		return
+	}
+	// 生成做到一半，可见范围被改回「私人」：对别人不再回话，这条不发
+	if d, err := e.srv.store.ConvDetail(convID, bot.ID); err != nil || !maySpeakIn(bot, d) {
 		e.errorEvent(convID, botID, "gone")
 		return
 	}
@@ -657,7 +702,7 @@ func (e *botEngine) say(convID, botID, text string) {
 func botView(b *Bot, actorID string) map[string]any {
 	v := map[string]any{
 		"id": b.ID, "name": b.Name, "emoji": b.Emoji, "bio": b.Bio,
-		"public": b.Public, "reply_all": b.ReplyAll, "owner_id": b.OwnerID,
+		"public": b.Public, "owner_id": b.OwnerID,
 		"mine": b.OwnerID == actorID, "created_at": b.CreatedAt,
 	}
 	if b.OwnerID == actorID {
@@ -691,19 +736,18 @@ func (s *server) handleBots(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var req struct {
-			Name     string `json:"name"`
-			Emoji    string `json:"emoji"`
-			Bio      string `json:"bio"`
-			Persona  string `json:"persona"`
-			Public   bool   `json:"public"`
-			ReplyAll bool   `json:"reply_all"`
+			Name    string `json:"name"`
+			Emoji   string `json:"emoji"`
+			Bio     string `json:"bio"`
+			Persona string `json:"persona"`
+			Public  bool   `json:"public"`
 		}
 		if err := readJSON(r, &req); err != nil {
 			writeErr(w, http.StatusBadRequest, err)
 			return
 		}
 		bot, err := s.store.CreateBot(u.ID, req.Name, BotProfile{
-			Emoji: req.Emoji, Bio: req.Bio, Persona: req.Persona, Public: req.Public, ReplyAll: req.ReplyAll,
+			Emoji: req.Emoji, Bio: req.Bio, Persona: req.Persona, Public: req.Public,
 		})
 		if err != nil {
 			writeErr(w, statusOf(err), err)
@@ -740,23 +784,22 @@ func (s *server) handleBotSub(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodPatch:
 		var req struct {
-			Name     *string `json:"name"`
-			Emoji    *string `json:"emoji"`
-			Bio      *string `json:"bio"`
-			Persona  *string `json:"persona"`
-			Public   *bool   `json:"public"`
-			ReplyAll *bool   `json:"reply_all"`
+			Name    *string `json:"name"`
+			Emoji   *string `json:"emoji"`
+			Bio     *string `json:"bio"`
+			Persona *string `json:"persona"`
+			Public  *bool   `json:"public"`
 		}
 		if err := readJSON(r, &req); err != nil {
 			writeErr(w, http.StatusBadRequest, err)
 			return
 		}
-		if req.Name == nil && req.Emoji == nil && req.Bio == nil && req.Persona == nil && req.Public == nil && req.ReplyAll == nil {
+		if req.Name == nil && req.Emoji == nil && req.Bio == nil && req.Persona == nil && req.Public == nil {
 			writeErr(w, http.StatusBadRequest, errors.New("没有要修改的内容"))
 			return
 		}
 		bot, err := s.store.UpdateBot(id, u.ID, BotPatch{
-			Name: req.Name, Emoji: req.Emoji, Bio: req.Bio, Persona: req.Persona, Public: req.Public, ReplyAll: req.ReplyAll,
+			Name: req.Name, Emoji: req.Emoji, Bio: req.Bio, Persona: req.Persona, Public: req.Public,
 		})
 		if err != nil {
 			writeErr(w, botStatusOf(err), err)

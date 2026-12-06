@@ -82,9 +82,9 @@ func migrateFromJSON(path string, db *sql.DB) error {
 		if b == nil {
 			continue
 		}
-		if _, err := tx.Exec(`INSERT INTO bots (id, owner_id, emoji, bio, persona, is_public, reply_all, created_at, deleted_at)
-			VALUES (?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE owner_id=VALUES(owner_id)`,
-			b.ID, b.OwnerID, b.Emoji, b.Bio, nullStr(b.Persona), b.Public, b.ReplyAll, b.CreatedAt, b.DeletedAt); err != nil {
+		if _, err := tx.Exec(`INSERT INTO bots (id, owner_id, emoji, bio, persona, is_public, created_at, deleted_at)
+			VALUES (?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE owner_id=VALUES(owner_id)`,
+			b.ID, b.OwnerID, b.Emoji, b.Bio, nullStr(b.Persona), b.Public, b.CreatedAt, b.DeletedAt); err != nil {
 			return err
 		}
 	}

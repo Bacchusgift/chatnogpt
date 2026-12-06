@@ -230,8 +230,11 @@ func TestBotCreateGreetAndPrivateChat(t *testing.T) {
 	bot := created["bot"].(map[string]any)
 	botID := bot["id"].(string)
 	dm := convIDOf(created)
-	if bot["name"] != "小助手" || bot["mine"] != true || bot["public"] != false || bot["reply_all"] != false {
+	if bot["name"] != "小助手" || bot["mine"] != true || bot["public"] != false {
 		t.Fatalf("bot view = %v", bot)
+	}
+	if _, has := bot["reply_all"]; has {
+		t.Fatalf("reply_all is gone (bots answer when mentioned or quoted, no per-bot switch): %v", bot)
 	}
 	if bot["persona"] != "你说话总是很简短。" {
 		t.Fatalf("owner should see the persona: %v", bot)
@@ -379,17 +382,30 @@ func TestBotCreateGreetAndPrivateChat(t *testing.T) {
 
 	_, withB := doJSON(t, "POST", ts.URL+"/api/conversations/with", tokB, map[string]any{"peer_id": botID})
 	dmB := convIDOf(withB)
-	// B 打开与别人机器人的私聊：不会触发开场白（只有创建者第一次进入才有）
+	// B 第一次打开与别人机器人的私聊：机器人也先开口打招呼（不再只有创建者才有），而且只此一次
 	doJSON(t, "GET", ts.URL+"/api/conversations/"+dmB, tokB, nil)
 	env.idle()
-	if n := len(env.llm.requests()); n != 2 {
-		t.Fatalf("non-owner opening the chat must not trigger a greeting: %d calls", n)
+	if got := contentsOf(env.history(tokB, dmB), botID); len(got) != 1 || len(env.llm.requests()) != 3 {
+		t.Fatalf("non-owner's first open should trigger exactly one greeting: messages %v, %d calls", got, len(env.llm.requests()))
+	}
+	if reqs := env.llm.requests(); !strings.Contains(reqs[2].Messages[0].Content, "这是你和"+"bot-user-b"+"的第一次对话") {
+		t.Fatalf("greeting for a non-owner should be addressed to them: %v", texts(reqs[2]))
+	}
+	doJSON(t, "GET", ts.URL+"/api/conversations/"+dmB, tokB, nil)
+	env.idle()
+	if n := len(env.llm.requests()); n != 3 {
+		t.Fatalf("greeting repeated on reopen: %d model calls", n)
 	}
 	before := len(env.llm.requests())
+	env.tick() // 开场白和这句话各占一秒：数据库后端里同一秒内的先后不确定
 	env.send(tokB, dmB, "帮我起个名字", "")
 	env.idle()
-	if got := contentsOf(env.history(tokB, dmB), botID); len(got) != 1 || len(env.llm.requests()) != before+1 {
+	if got := contentsOf(env.history(tokB, dmB), botID); len(got) != 2 || len(env.llm.requests()) != before+1 {
 		t.Fatalf("public bot should answer B: %v", got)
+	}
+	// 开场白是机器人自己说的、前面没有对应提问：不进历史
+	if got := texts(env.llm.requests()[3])[1:]; len(got) != 1 || got[0] != "user:帮我起个名字" {
+		t.Fatalf("private history for a non-owner = %v", got)
 	}
 }
 
@@ -500,15 +516,23 @@ func TestBotGroupTriggers(t *testing.T) {
 		t.Fatal("bot replied to a quote of someone else's message")
 	}
 	// 机器人自己的消息不会再触发（一次 @ 只产生一次模型调用，上面每步都已断言）
-	// 改成「每条都回」：普通消息也回
-	if code, out := doJSON(t, "PATCH", ts.URL+"/api/bots/"+botID, tokA, map[string]any{"reply_all": true}); code != http.StatusOK {
-		t.Fatalf("patch reply_all: %d %v", code, out)
+	// 「每条都回」这个行为已经去掉：旧界面保存设置时还会带一个 reply_all，后端当没看见，普通消息照样不回
+	if code, out := doJSON(t, "PATCH", ts.URL+"/api/bots/"+botID, tokA, map[string]any{"bio": "群里的助手", "reply_all": true}); code != http.StatusOK {
+		t.Fatalf("patch with a stale reply_all field: %d %v", code, out)
+	} else if _, has := out["bot"].(map[string]any)["reply_all"]; has {
+		t.Fatalf("reply_all must not come back: %v", out)
 	}
 	base = calls()
 	env.send(tokB, roomID, "随便聊聊", "")
 	env.idle()
-	if calls() != base+1 {
-		t.Fatalf("reply-all bot should answer plain messages, got %d", calls()-base)
+	if calls() != base {
+		t.Fatalf("a plain group message must not be answered, got %d extra calls", calls()-base)
+	}
+	// 只 @ 另一个不存在的人、或者 @ 的不是它：不回
+	env.send(tokB, roomID, "@别人 在吗", "")
+	env.idle()
+	if calls() != base {
+		t.Fatalf("mentioning someone else must not trigger the bot, got %d extra calls", calls()-base)
 	}
 	// 从群成员管理里移除：之后 @ 它也没反应
 	if code, out := doJSON(t, "DELETE", ts.URL+"/api/conversations/"+roomID+"/members/"+botID, tokA, nil); code != http.StatusOK {
@@ -988,10 +1012,10 @@ func TestBotPermissions(t *testing.T) {
 
 	// 创建者可以改全部字段
 	if code, out := doJSON(t, "PATCH", ts.URL+"/api/bots/"+privID, tokA, map[string]any{
-		"name": "新名字", "emoji": "🦊", "bio": "新介绍", "persona": "新人设", "public": true, "reply_all": true,
+		"name": "新名字", "emoji": "🦊", "bio": "新介绍", "persona": "新人设", "public": true,
 	}); code != http.StatusOK {
 		t.Fatalf("owner patch: %d %v", code, out)
-	} else if b := out["bot"].(map[string]any); b["name"] != "新名字" || b["emoji"] != "🦊" || b["bio"] != "新介绍" || b["persona"] != "新人设" || b["public"] != true || b["reply_all"] != true {
+	} else if b := out["bot"].(map[string]any); b["name"] != "新名字" || b["emoji"] != "🦊" || b["bio"] != "新介绍" || b["persona"] != "新人设" || b["public"] != true {
 		t.Fatalf("patched bot = %v", b)
 	}
 	// 改名后旧名字释放、会话标题跟着走

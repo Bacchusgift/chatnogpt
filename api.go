@@ -288,7 +288,17 @@ func (s *server) handleConvWith(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, statusOf(err), err)
 		return
 	}
+	s.greetOnOpen(u.ID, req.PeerID, brief)
 	writeJSON(w, http.StatusOK, map[string]any{"conversation": brief})
+}
+
+// greetOnOpen 刚打开（或者刚建好）一段和机器人的私聊：让它先开口打个招呼。
+// 只对一对一的会话生效；会话里已经有消息、或者这个会话打过招呼了，就什么都不做。
+func (s *server) greetOnOpen(userID, peerID string, c convBrief) {
+	if c.Kind != 0 {
+		return
+	}
+	s.bots.greet(c.ID, userID, peerID)
 }
 
 func (s *server) handleConvNew(w http.ResponseWriter, r *http.Request) {
@@ -312,11 +322,19 @@ func (s *server) handleConvNew(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, ErrBotDisabled)
 		return
 	}
-	brief, err := s.store.NewConvWith(u.ID, req.PeerID)
+	var brief convBrief
+	var err error
+	if _, isBot := s.store.BotByID(req.PeerID); isBot {
+		// 和一个机器人只有一段主对话：已经有就打开它，不再多开一段（真人照旧每点一次多一段）
+		brief, err = s.store.ConvWith(u.ID, req.PeerID)
+	} else {
+		brief, err = s.store.NewConvWith(u.ID, req.PeerID)
+	}
 	if err != nil {
 		writeErr(w, statusOf(err), err)
 		return
 	}
+	s.greetOnOpen(u.ID, req.PeerID, brief)
 	writeJSON(w, http.StatusOK, map[string]any{"conversation": brief})
 }
 
@@ -632,7 +650,7 @@ func (s *server) handleConvSub(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, statusOf(err), err)
 			return
 		}
-		// 创建者第一次点开与自己的机器人的私聊：让机器人先开口打招呼
+		// 有人打开与机器人的私聊、会话里还没有消息：让机器人先开口打招呼（谁打开都算，只此一次）
 		s.bots.maybeGreet(convID, u.ID, detail)
 		writeJSON(w, http.StatusOK, map[string]any{"conversation": detail})
 	case len(parts) == 1 && r.Method == http.MethodPatch:

@@ -117,7 +117,6 @@ CREATE TABLE IF NOT EXISTS bots (
   bio VARCHAR(255) NOT NULL DEFAULT '',
   persona TEXT NULL,
   is_public TINYINT NOT NULL DEFAULT 0,
-  reply_all TINYINT NOT NULL DEFAULT 0,
   created_at BIGINT NOT NULL,
   deleted_at BIGINT NOT NULL DEFAULT 0,
   KEY idx_bots_owner (owner_id)
@@ -760,21 +759,7 @@ func (s *dbStore) ConvWith(aID, bID string) (convBrief, error) {
 var conversationTitles = []string{"需求与方案", "技术讨论", "问题排查", "实现思路", "功能规划", "测试与验证"}
 
 func (s *dbStore) convWith(aID, bID string, createNew bool) (convBrief, error) {
-	if !createNew {
-		var id, myTitle, code string
-		var kind int
-		err := s.db.QueryRow(`SELECT c.id, me.title, c.code, c.kind FROM convs c
-			JOIN conv_members me ON me.conv_id=c.id AND me.user_id=? AND me.deleted_at=0 AND me.archived_at=0
-			JOIN conv_members pe ON pe.conv_id=c.id AND pe.user_id=? AND pe.user_id<>me.user_id
-			WHERE c.kind=0 AND (SELECT COUNT(*) FROM conv_members x WHERE x.conv_id=c.id)=2
-			ORDER BY c.created_ns DESC LIMIT 1`, aID, bID).Scan(&id, &myTitle, &code, &kind)
-		if err == nil {
-			return convBrief{ID: id, Title: myTitle, Code: code, Kind: kind}, nil
-		}
-		if !errors.Is(err, sql.ErrNoRows) {
-			return convBrief{}, err
-		}
-	}
+	// 先确认对方现在还能不能选，再找旧的那段：改回「私人」的机器人，别人连以前的对话也打不开了
 	var aBot, bBot int
 	if err := s.db.QueryRow("SELECT COALESCE(is_bot,0) FROM users WHERE id=?", aID).Scan(&aBot); err != nil {
 		return convBrief{}, ErrUserNotFound
@@ -790,6 +775,21 @@ func (s *dbStore) convWith(aID, bID string, createNew bool) (convBrief, error) {
 	}
 	if bBot != 0 {
 		if err := s.botPickAllowed(aID, bID); err != nil {
+			return convBrief{}, err
+		}
+	}
+	if !createNew {
+		var id, myTitle, code string
+		var kind int
+		err := s.db.QueryRow(`SELECT c.id, me.title, c.code, c.kind FROM convs c
+			JOIN conv_members me ON me.conv_id=c.id AND me.user_id=? AND me.deleted_at=0 AND me.archived_at=0
+			JOIN conv_members pe ON pe.conv_id=c.id AND pe.user_id=? AND pe.user_id<>me.user_id
+			WHERE c.kind=0 AND (SELECT COUNT(*) FROM conv_members x WHERE x.conv_id=c.id)=2
+			ORDER BY c.created_ns DESC LIMIT 1`, aID, bID).Scan(&id, &myTitle, &code, &kind)
+		if err == nil {
+			return convBrief{ID: id, Title: myTitle, Code: code, Kind: kind}, nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
 			return convBrief{}, err
 		}
 	}
@@ -1429,11 +1429,11 @@ func (s *dbStore) SetPluginDisabled(userID, plugin string, disabled bool) error 
 
 // botCols 机器人档案的查询列（b = bots，u = 对应的 users 行）。
 const botCols = `b.id, b.owner_id, COALESCE(u.nickname,''), COALESCE(b.emoji,''), COALESCE(b.bio,''),
-	COALESCE(b.persona,''), b.is_public, b.reply_all, b.created_at`
+	COALESCE(b.persona,''), b.is_public, b.created_at`
 
 func scanBot(row interface{ Scan(dest ...any) error }) (*Bot, error) {
 	var b Bot
-	err := row.Scan(&b.ID, &b.OwnerID, &b.Name, &b.Emoji, &b.Bio, &b.Persona, &b.Public, &b.ReplyAll, &b.CreatedAt)
+	err := row.Scan(&b.ID, &b.OwnerID, &b.Name, &b.Emoji, &b.Bio, &b.Persona, &b.Public, &b.CreatedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -1495,10 +1495,10 @@ func (s *dbStore) CreateBot(ownerID, name string, p BotProfile) (*Bot, error) {
 		return nil, err
 	}
 	b := &Bot{ID: id, OwnerID: ownerID, Name: name, Emoji: p.Emoji, Bio: p.Bio, Persona: p.Persona,
-		Public: p.Public, ReplyAll: p.ReplyAll, CreatedAt: u.CreatedAt}
-	if _, err := tx.Exec(`INSERT INTO bots (id, owner_id, emoji, bio, persona, is_public, reply_all, created_at)
-		VALUES (?,?,?,?,?,?,?,?)`,
-		b.ID, b.OwnerID, b.Emoji, b.Bio, nullStr(b.Persona), b.Public, b.ReplyAll, b.CreatedAt); err != nil {
+		Public: p.Public, CreatedAt: u.CreatedAt}
+	if _, err := tx.Exec(`INSERT INTO bots (id, owner_id, emoji, bio, persona, is_public, created_at)
+		VALUES (?,?,?,?,?,?,?)`,
+		b.ID, b.OwnerID, b.Emoji, b.Bio, nullStr(b.Persona), b.Public, b.CreatedAt); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -1565,10 +1565,13 @@ func (s *dbStore) UpdateBot(botID, actorID string, patch BotPatch) (*Bot, error)
 		sets, args = append(sets, "persona=?"), append(args, nullStr(prof.Persona))
 	}
 	if patch.Public != nil {
+		// 可见范围改回「私人」：退出它所在的全部群聊（一对一的会话不动）
+		if b.Public && !*patch.Public {
+			if err := botLeaveGroups(tx, botID); err != nil {
+				return nil, err
+			}
+		}
 		sets, args = append(sets, "is_public=?"), append(args, *patch.Public)
-	}
-	if patch.ReplyAll != nil {
-		sets, args = append(sets, "reply_all=?"), append(args, *patch.ReplyAll)
 	}
 	if len(sets) > 0 {
 		args = append(args, botID)
@@ -1607,11 +1610,18 @@ func (s *dbStore) DeleteBot(botID, actorID string) error {
 		return err
 	}
 	// 从所有群聊里退出：成员列表和人数里不再有它（一对一 会话保留）
-	if _, err := tx.Exec(`DELETE cm FROM conv_members cm JOIN convs c ON c.id=cm.conv_id
-		WHERE cm.user_id=? AND c.kind=1`, botID); err != nil {
+	if err := botLeaveGroups(tx, botID); err != nil {
 		return err
 	}
 	return tx.Commit()
+}
+
+// botLeaveGroups 让机器人从所有群聊里退出：成员列表和人数里不再有它。一对一的会话不动，
+// 历史消息都还在。删除机器人、把可见范围改回「私人」时都走这里。
+func botLeaveGroups(tx *sql.Tx, botID string) error {
+	_, err := tx.Exec(`DELETE cm FROM conv_members cm JOIN convs c ON c.id=cm.conv_id
+		WHERE cm.user_id=? AND c.kind=1`, botID)
+	return err
 }
 
 func (s *dbStore) ListBots(actorID string) []Bot {
