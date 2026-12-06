@@ -352,8 +352,32 @@ const gamePluginCalls = actions => (api, conv) => [
   ['POST', `${api}/games`, { conv_id: conv, players: [{ id: 'x' }, { id: 'y' }, { id: 'z' }] }],
   ...actions.map(([action, body]) => ['POST', `${api}/games/${conv}/${action}`, body]),
 ];
-const UC_CALLS = gamePluginCalls([['described', {}], ['vote', { target: 'x' }]]);
-const DX_CALLS = gamePluginCalls([['story', { card: 1 }], ['clue', { clue: 'x' }], ['pick', { card: 1 }], ['vote', { pos: 1 }], ['next', {}]]);
+const UC_CALLS = gamePluginCalls([['described', {}], ['vote', { target: 'x' }], ['end', {}]]);
+const DX_CALLS = gamePluginCalls([['story', { card: 1 }], ['clue', { clue: 'x' }], ['pick', { card: 1 }], ['vote', { pos: 1 }], ['next', {}], ['end', {}]]);
+// 旧界面的确认弹窗：等它出现，读出标题、正文和确定按钮上的字
+async function confirmShown(page) {
+  const handle = await page.waitForFunction(() => {
+    const modal = document.querySelector('#modalRoot .confirm-modal');
+    return modal && {
+      title: modal.querySelector('h3').textContent,
+      body: modal.querySelector('.confirm-body').textContent,
+      ok: modal.querySelector('.confirm-ok').textContent,
+    };
+  }, { timeout: 10000 });
+  return handle.jsonValue();
+}
+// 在确认弹窗上点「取消」或「确定」，等弹窗关上
+async function answerConfirm(page, ok) {
+  const selector = ok ? '#modalRoot .confirm-modal .confirm-ok' : '#modalRoot .confirm-modal .confirm-cancel';
+  for (let i = 0; i < 100; i++) {
+    const node = (await page.evaluateHandle(sel => document.querySelector(sel), selector)).asElement();
+    if (node) {
+      try { await node.click(); break; } catch (e) { /* 弹窗刚重画，再找 */ }
+    }
+    await sleep(100);
+  }
+  await until(page, () => !document.querySelector('#modalRoot .confirm-modal'), ok ? '点确定后' : '点取消后').catch(() => { throw new Error(`确认弹窗没有关上`); });
+}
 
 try {
   step('三个账号各自注册');
@@ -421,8 +445,8 @@ try {
         `${label(who)}面板上的词语节点是 CNGP.secureBlock 返回的伪装块`, node ? `class="${node.className}" key=${node.key}` : '没有词语节点');
     }
     for (const who of WHO) {
-      const buttons = await countInDrawer(P[who], 'button');
-      check(buttons === 1 && /我说完了/.test(await drawerText(P[who])), `${label(who)}的面板上有「我说完了」`, `面板里 ${buttons} 个按钮`);
+      const text = await drawerText(P[who]);
+      check(/我说完了/.test(text) && (await buttonState(P[who], '结束本局')) === 'enabled', `${label(who)}的面板上有「我说完了」和「结束本局」`);
       await shot(P[who], `undercover-playing-${who}`);
     }
 
@@ -467,6 +491,28 @@ try {
     const dead = [];
     for (const who of WHO) if (/（出局）/.test(await drawerText(P[who]))) dead.push(label(who));
     check(dead.length === 0, '上一局出局的人这一局又活了', dead.join('、'));
+
+    step('谁是卧底：中途「结束本局」，然后重新开局');
+    await clickInDrawer(P.yi, 'button', '结束本局', '乙点「结束本局」');
+    const dialog = await confirmShown(P.yi);
+    check(dialog.title === '结束本局' && /重新开局/.test(dialog.body) && dialog.ok === '结束本局',
+      '点了先弹确认，写明结束后回到开局面板、可以重新开局', `${dialog.title}：${dialog.body}`);
+    await shot(P.yi, 'undercover-end-confirm-yi');
+    await answerConfirm(P.yi, false);
+    await waitDrawer(P.yi, /第 1 轮 · 描述阶段/, '乙');
+    check(true, '点「取消」：对局还在');
+    await clickInDrawer(P.yi, 'button', '结束本局', '乙再点「结束本局」');
+    await confirmShown(P.yi);
+    await answerConfirm(P.yi, true);
+    for (const who of WHO) await waitDrawer(P[who], /谁是卧底 · 未开始[\s\S]*还没有对局/, label(who));
+    check((await Promise.all(WHO.map(who => buttonState(P[who], '开始游戏')))).every(s => s === 'enabled'),
+      '确定后：三个人的面板都回到开局面板，「开始游戏」可以点');
+    await clickInDrawer(P.jia, 'button', '开始游戏', '开始游戏');
+    await waitDrawerAll(/第 1 轮 · 描述阶段/);
+    const restarted = {};
+    for (const who of WHO) restarted[who] = await wordOf(P[who]);
+    check(Object.values(restarted).every(w => w) && new Set(Object.values(restarted)).size === 2,
+      '结束后按群里的现有成员重新开局：三个人重新拿到词', Object.entries(restarted).map(([w, v]) => `${label(w)}=${v}`).join('、'));
   }
 
   if (run('dixit')) {
@@ -592,6 +638,21 @@ try {
     ]);
     await waitDrawerAll(/结算/);
     check(true, '乙、丙同时投票：两票都算上，进入结算');
+
+    step('只言片语：中途「结束本局」，然后重新开局');
+    check((await Promise.all(WHO.map(who => buttonState(P[who], '结束本局')))).every(s => s === 'enabled'), '在局的三个人面板上都有「结束本局」');
+    await clickInDrawer(P.bing, 'button', '结束本局', '丙点「结束本局」');
+    const dialog = await confirmShown(P.bing);
+    check(dialog.title === '结束本局' && /重新开局/.test(dialog.body), '点了先弹确认', `${dialog.title}：${dialog.body}`);
+    await shot(P.bing, 'dixit-end-confirm-bing');
+    await answerConfirm(P.bing, true);
+    for (const who of WHO) await waitDrawer(P[who], /只言片语 · 未开始[\s\S]*还没有对局/, label(who));
+    check(true, '确定后：三个人的面板都回到开局面板');
+    await clickInDrawer(P.yi, 'button', '开始游戏', '开始游戏');
+    await waitDrawer(P.yi, /你是讲者/, '乙');
+    await waitDrawer(P.jia, /等待讲者出牌/, '甲');
+    await waitDrawer(P.bing, /等待讲者出牌/, '丙');
+    check((await countInDrawer(P.yi, '.dx-hand-card')) === 10, '结束后能重新开局：乙开局并成为讲者，拿到 10 张手牌');
   }
   if (run('turtlesoup')) {
     step('海龟汤：建群（全新的数据目录、文件存储）');

@@ -41,6 +41,7 @@ function boot({ members, respond }) {
   const events = {};
   const toasts = [];
   const sent = [];
+  const confirms = [];
   let panel = null;
   let interval = null;
   const body = node('div');
@@ -52,6 +53,8 @@ function boot({ members, respond }) {
     toast: msg => toasts.push(msg),
     send: text => sent.push(text),
     api: async (path, opts) => { calls.push({ path, opts }); return respond(path, opts); },
+    // 确认弹窗：只记下参数，由测试决定什么时候点确定
+    confirm: opts => confirms.push(opts),
     drawer: {
       setPanel: spec => { panel = spec; },
       refresh: () => { if (panel) { body.replaceChildren(); panel.render(body); } },
@@ -62,7 +65,7 @@ function boot({ members, respond }) {
     setInterval: fn => { interval = fn; return 1; }, clearInterval: () => { interval = null; },
   });
   return {
-    calls, toasts, sent, body, document,
+    calls, toasts, sent, confirms, body, document,
     open: () => { events['conv-opened']({ id: CONV, conv: { id: CONV, kind: 1 } }); },
     createRoom: mode => { events['room-created']({ mode, conv: { id: CONV } }); },
     tick: () => interval && interval(),
@@ -301,6 +304,7 @@ test('结算：看得出每张牌是谁出的、这回合的得分，点「下�
   assert.match(textOf(dom), /全员猜中/);
   assert.equal(withClass(dom, 'dx-who').map(textOf).join(','), '甲,乙,丙');
   assert.deepEqual(buttonTexts(dom, 'primary'), ['下一轮']);
+  assert.deepEqual(withClass(dom, 'dx-btn-row')[0].children.map(textOf), ['下一轮', '结束本局'], '结算以后「下一轮」和「结束本局」并排');
   withClass(dom, 'primary')[0].click();
   await flush();
   assert.ok(app.calls.some(c => c.path === GAMES + '/next' && isPost(c.opts)));
@@ -336,6 +340,43 @@ test('群成员以接口返回的为准：基座手里的会话信息是旧的�
   assert.equal(withClass(dom, 'primary')[0].disabled, true);
   assert.doesNotMatch(textOf(dom), /已经退群/);
   assert.match(textOf(dom), /还差 1 人/);
+});
+
+test('在局的人随时可以点「结束本局」：先弹确认，确认后回到开局面板；旁观的人没有这个按钮', async () => {
+  const endOf = dom => withClass(dom, 'dx-btn').filter(b => textOf(b) === '结束本局')[0];
+  const app = boot({
+    members: MEMBERS,
+    respond: (path, opts) => {
+      if (path === GAMES + '/end') return { game: null };
+      return isPost(opts) ? { game: game() } : { dixit: true, game: game() };
+    },
+  });
+  app.open();
+  await flush();
+  let dom = app.draw();
+  assert.ok(endOf(dom), '讲者出牌阶段就有「结束本局」');
+  endOf(dom).click();
+  assert.equal(app.confirms.length, 1, '点了先弹确认');
+  assert.equal(app.confirms[0].title, '结束本局');
+  assert.equal(app.confirms[0].danger, true);
+  assert.equal(app.calls.filter(c => c.path === GAMES + '/end').length, 0, '还没确认，不发请求');
+  app.confirms[0].onOk();
+  await flush();
+  const posts = app.calls.filter(c => c.path === GAMES + '/end');
+  assert.equal(posts.length, 1);
+  assert.equal(json(posts[0].opts.body), '{}');
+  dom = app.draw();
+  assert.match(textOf(dom), /还没有对局/);
+  assert.deepEqual(buttonTexts(dom, 'primary'), ['开始游戏'], '回到开局面板，可以重新开局');
+  assert.equal(endOf(dom), undefined);
+
+  // 开局时不在群里的人（旁观）：没有「结束本局」
+  const spectate = game({ me: {} });
+  const other = boot({ members: MEMBERS, respond: () => ({ dixit: true, game: spectate }) });
+  other.open();
+  await flush();
+  assert.equal(endOf(other.draw()), undefined);
+  assert.match(textOf(other.draw()), /观战中/);
 });
 
 test('写到一半的描述，面板重画（轮询拿到新状态）时不丢', async () => {

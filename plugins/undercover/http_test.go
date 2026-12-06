@@ -647,3 +647,90 @@ func TestHTTPMembership(t *testing.T) {
 	ucWantErr(t, ucDo(t, bare, http.MethodGet, root+"?conv=cv1", "u1", ""), http.StatusForbidden, "无权访问该群聊")
 	ucWantErr(t, ucDo(t, bare, http.MethodPost, root+"/rooms", "u1", `{"conv_id":"cv1"}`), http.StatusForbidden, "无权访问该群聊")
 }
+
+// 中途结束本局：只有在局的人能结束（已出局的也算）；结束后回到开局面板（对局删掉、落盘），
+// 可以按群里现在的成员重新开局
+func TestHTTPEndGame(t *testing.T) {
+	p := ucTestPlugin(t.TempDir())
+	ts := newUCTestServer(t, p, false)
+	const root = Prefix
+	lobby := func(who string) {
+		t.Helper()
+		if r := ucDo(t, ts, http.MethodGet, root+"?conv=cv1", who, ""); r.status != 200 || r.body["uc"] != true || r.body["game"] != nil {
+			t.Fatalf("%s 看到的不是开局面板: %d %s", who, r.status, r.raw)
+		}
+	}
+	ids := []string{"u1", "u2", "u3", "u4"}
+	ucDo(t, ts, http.MethodPost, root+"/rooms", "u1", `{"conv_id":"cv1"}`)
+
+	// 还没有对局
+	ucWantErr(t, ucDo(t, ts, http.MethodPost, root+"/games/cv1/end", "u1", "{}"), http.StatusNotFound, "本房间还没有开始谁是卧底")
+	ucGame(t, ucDo(t, ts, http.MethodPost, root+"/games", "u1", ucStartBody("cv1", ucNick, ids...)))
+	ucGame(t, ucDo(t, ts, http.MethodPost, root+"/games/cv1/described", "u1", "{}"))
+
+	// 不在局里的人不能结束：在群里观战的 s1、不在群里的 x1；被拒时进度不变
+	ucWantErr(t, ucDo(t, ts, http.MethodPost, root+"/games/cv1/end", "s1", "{}"), http.StatusForbidden, "你不是本局玩家")
+	ucWantErr(t, ucDo(t, ts, http.MethodPost, root+"/games/cv1/end", "x1", "{}"), http.StatusForbidden, "无权访问该群聊")
+	if g := ucGame(t, ucDo(t, ts, http.MethodGet, root+"?conv=cv1", "u2", "")); g["phase"] != phaseDescribe || ucNum(t, g, "described") != 1 {
+		t.Fatalf("被拒的结束改动了进度: phase=%v described=%v", g["phase"], g["described"])
+	}
+
+	// 在局的人结束：返回 game=null；大家都回到开局面板，房间登记还在
+	if r := ucDo(t, ts, http.MethodPost, root+"/games/cv1/end", "u4", "{}"); r.status != 200 || r.body["game"] != nil {
+		t.Fatalf("结束本局 = %d %s，应为 200、game=null", r.status, r.raw)
+	}
+	for _, who := range []string{"u1", "u4", "s1"} {
+		lobby(who)
+	}
+	ucWantErr(t, ucDo(t, ts, http.MethodPost, root+"/games/cv1/described", "u2", "{}"), http.StatusNotFound, "本房间还没有开始谁是卧底")
+	// 重新加载实例（模拟重启）：对局确实删掉了
+	if r := ucDo(t, newUCTestServer(t, ucTestPlugin(p.cfg.Dir), false), http.MethodGet, root+"?conv=cv1", "u1", ""); r.body["uc"] != true || r.body["game"] != nil {
+		t.Fatalf("重新加载后: %s", r.raw)
+	}
+
+	// 已出局的人也能结束：开一局，第一轮放逐一个平民（对局继续），由他来结束
+	ucGame(t, ucDo(t, ts, http.MethodPost, root+"/games", "u2", ucStartBody("cv1", ucNick, ids...)))
+	for _, id := range ids {
+		ucGame(t, ucDo(t, ts, http.MethodPost, root+"/games/cv1/described", id, "{}"))
+	}
+	st, _ := p.loadState("cv1")
+	under, target := "", ""
+	for i := range st.Players {
+		if st.Players[i].IsUnder {
+			under = st.Players[i].ID
+		}
+	}
+	for _, id := range ids {
+		if id != under {
+			target = id
+			break
+		}
+	}
+	for _, id := range ids {
+		to := target
+		if id == target {
+			to = under
+		}
+		ucGame(t, ucDo(t, ts, http.MethodPost, root+"/games/cv1/vote", id, `{"target":"`+to+`"}`))
+	}
+	st, _ = p.loadState("cv1")
+	evicted := false
+	for i := range st.Players {
+		if st.Players[i].ID == target {
+			evicted = !st.Players[i].Alive
+		}
+	}
+	if st.Phase != phaseDescribe || st.Round != 2 || !evicted {
+		t.Fatalf("第一轮放逐平民后 phase=%s round=%d 出局=%v", st.Phase, st.Round, evicted)
+	}
+	if r := ucDo(t, ts, http.MethodPost, root+"/games/cv1/end", target, "{}"); r.status != 200 || r.body["game"] != nil {
+		t.Fatalf("已出局的人结束本局 = %d %s，应为 200、game=null", r.status, r.raw)
+	}
+	lobby(target)
+
+	// 按群里现在的成员重新开局（这次三个人玩）
+	g := ucGame(t, ucDo(t, ts, http.MethodPost, root+"/games", "u3", ucStartBody("cv1", ucNick, "u1", "u2", "u3")))
+	if g["phase"] != phaseDescribe || ucNum(t, g, "round") != 1 || ucNum(t, g, "alive") != 3 || len(g["players"].([]any)) != 3 {
+		t.Fatalf("重新开局后 phase=%v round=%v alive=%v players=%d", g["phase"], g["round"], g["alive"], len(g["players"].([]any)))
+	}
+}

@@ -25,7 +25,7 @@ const (
 	Name       = "undercover"
 	Title      = "谁是卧底"
 	Desc       = "经典派对游戏：暗词描述与投票放逐，找出卧底"
-	FrontendJS = "/plugins/undercover/undercover.js?v=2.5.0.6"
+	FrontendJS = "/plugins/undercover/undercover.js?v=2.5.0.7"
 )
 
 // WithUser / userIDFrom 为 pluginbase 统一身份契约的薄封装（与门禁注入一致）。
@@ -102,6 +102,7 @@ func (p *Plugin) Meta() pluginbase.Meta {
 			{Type: "step", Text: "按轮在聊天里用一句话描述自己的词——既能让队友明白，也别暴露给卧底；"},
 			{Type: "step", Text: "全员描述完进入投票，得票最高者出局（平票无人出局）；"},
 			{Type: "step", Text: "找出卧底则平民胜；卧底存活到最后则卧底胜利；"},
+			{Type: "step", Text: "一局还没结束时，在局的人可以点「结束本局」回到开局面板，按群里现在的成员重新开局；"},
 			{Type: "note", Text: "你的词语只有你自己可见，发言时注意不要直接说出词本身。"},
 		},
 	}
@@ -459,6 +460,42 @@ func (p *Plugin) Vote(convID, userID, target string) (*UState, error) {
 	return st, p.saveState(st)
 }
 
+// EndGame 中途结束本局：在局的人（含已出局的）都能结束。对局删掉，房间回到「还没有对局」，
+// 可以按群里现在的成员重新开局（有人退群、对局卡住时靠它解开）。
+func (p *Plugin) EndGame(convID, userID string) error {
+	p.tx.Lock()
+	defer p.tx.Unlock()
+	st, err := p.loadState(convID)
+	if err != nil {
+		return err
+	}
+	for i := range st.Players {
+		if st.Players[i].ID == userID {
+			return p.deleteState(convID)
+		}
+	}
+	return errNotPlayer
+}
+
+// deleteState 删掉一个房间的对局（房间登记保留）
+func (p *Plugin) deleteState(convID string) error {
+	if p.cfg.DB != nil {
+		_, err := p.cfg.DB.Exec(`DELETE FROM uc_games WHERE conv_id=?`, convID)
+		return err
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	fd, err := p.loadFile()
+	if err != nil {
+		return err
+	}
+	if _, ok := fd.Games[convID]; !ok {
+		return nil
+	}
+	delete(fd.Games, convID)
+	return p.saveFile(fd)
+}
+
 // resolve 得票最高者出局（平票无人出局），并判定胜负
 func (p *Plugin) resolve(st *UState) {
 	tally := map[string]int{}
@@ -750,12 +787,19 @@ func (p *Plugin) handleSub(w http.ResponseWriter, r *http.Request) {
 			_, err = p.MarkDescribed(convID, user)
 		case "vote":
 			_, err = p.Vote(convID, user, req.Target)
+		case "end":
+			err = p.EndGame(convID, user)
 		default:
 			http.NotFound(w, r)
 			return
 		}
 		if err != nil {
 			writeErr(w, ucErrStatus(err), err)
+			return
+		}
+		if action == "end" {
+			// 对局已经不在了：返回 game=null，面板回到开局面板
+			writeJSONOK(w, map[string]any{"game": nil})
 			return
 		}
 		v, _ := p.View(convID, user)

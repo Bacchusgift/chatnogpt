@@ -34,6 +34,7 @@ function boot({ members, respond, noSecureBlock }) {
   const events = {};
   const toasts = [];
   const secure = [];
+  const confirms = [];
   let panel = null;
   let interval = null;
   const body = node('div');
@@ -51,6 +52,8 @@ function boot({ members, respond, noSecureBlock }) {
       secure.push({ text, opts, node: n });
       return n;
     },
+    // 确认弹窗：只记下参数，由测试决定什么时候点确定
+    confirm: opts => confirms.push(opts),
     drawer: {
       setPanel: spec => { panel = spec; },
       refresh: () => { if (panel) { body.replaceChildren(); panel.render(body); } },
@@ -62,7 +65,7 @@ function boot({ members, respond, noSecureBlock }) {
     setInterval: fn => { interval = fn; return 1; }, clearInterval: () => { interval = null; },
   });
   return {
-    calls, toasts, body, secure,
+    calls, toasts, body, secure, confirms,
     open: () => { events['conv-opened']({ id: CONV, conv: { id: CONV, kind: 1 } }); },
     createRoom: mode => { events['room-created']({ mode, conv: { id: CONV } }); },
     tick: () => interval && interval(),
@@ -228,25 +231,74 @@ test('操作按钮只给在局里、没出局的人；投完票「投他」就�
   assert.equal(withClass(dom, 'uc-word').length, 0, '旁观的人没有词语，也就没有伪装块');
   assert.equal(app.secure.length, 0);
   assert.match(textOf(dom), /观战中，没有词语/);
-  assert.deepEqual(buttonTexts(dom, 'dx-btn'), [], '旁观的人不该有「投他」');
+  assert.deepEqual(buttonTexts(dom, 'dx-btn'), [], '旁观的人不该有「投他」和「结束本局」');
 
-  // 在局的人：只有其他存活玩家那一行有「投他」
+  // 在局的人：只有其他存活玩家那一行有「投他」；在局的人还有「结束本局」
   const oneDead = voteView({ voted_count: 1, alive: 2 });
   oneDead.players[2].alive = false;
   app = boot({ members: MEMBERS, respond: apiReplies(oneDead) });
   app.open();
   await flush();
   dom = app.draw();
-  assert.deepEqual(buttonTexts(dom, 'dx-btn'), ['投他']);
+  assert.deepEqual(buttonTexts(dom, 'dx-btn'), ['投他', '结束本局']);
   assert.match(textOf(dom), /已投 1\/2/);
 
-  // 投完票：按钮没了
+  // 投完票：「投他」没了，「结束本局」还在
   app = boot({ members: MEMBERS, respond: apiReplies(voteView({ voted: 1, voted_count: 1 })) });
   app.open();
   await flush();
   dom = app.draw();
-  assert.deepEqual(buttonTexts(dom, 'dx-btn'), []);
+  assert.deepEqual(buttonTexts(dom, 'dx-btn'), ['结束本局']);
   assert.match(textOf(dom), /你已投票/);
+
+  // 已出局的人也算在局的人：还能点「结束本局」，但没有「投他」
+  const iAmDead = voteView({});
+  iAmDead.players[0].alive = false;
+  iAmDead.alive = 2;
+  app = boot({ members: MEMBERS, respond: apiReplies(iAmDead) });
+  app.open();
+  await flush();
+  assert.deepEqual(buttonTexts(app.draw(), 'dx-btn'), ['结束本局']);
+});
+
+test('一局进行中点「结束本局」：先弹确认，确认后才结束，面板回到开局面板', async () => {
+  const app = boot({
+    members: MEMBERS,
+    respond: (path, opts) => (path.endsWith('/end') ? { game: null } : apiReplies(game())(path, opts)),
+  });
+  app.open();
+  await flush();
+  const endButtonOf = dom => withClass(dom, 'dx-btn').filter(b => textOf(b) === '结束本局')[0];
+  endButtonOf(app.draw()).click();
+  assert.equal(app.confirms.length, 1, '点了先弹确认');
+  assert.equal(app.confirms[0].title, '结束本局');
+  assert.equal(app.confirms[0].danger, true);
+  assert.match(app.confirms[0].body, /重新开局/);
+  assert.equal(app.calls.filter(c => c.path.endsWith('/end')).length, 0, '还没确认，不发请求');
+  assert.match(textOf(app.draw()), /第 1 轮 · 描述阶段/, '还没确认，对局还在');
+  app.confirms[0].onOk();
+  await flush();
+  const posts = app.calls.filter(c => c.path === API + '/games/' + CONV + '/end');
+  assert.equal(posts.length, 1);
+  assert.equal(json(posts[0].opts.body), '{}');
+  const dom = app.draw();
+  assert.match(textOf(dom), /还没有对局/);
+  assert.deepEqual(buttonTexts(dom, 'primary'), ['开始游戏'], '回到开局面板，可以按群里的现有成员重新开局');
+  assert.equal(endButtonOf(dom), undefined);
+  // 被拒时（比如别人已经结束了）：原因显示出来，面板对一次最新的状态
+  const refused = boot({
+    members: MEMBERS,
+    respond: (path, opts) => {
+      if (path.endsWith('/end')) throw new Error('本房间还没有开始谁是卧底');
+      return apiReplies(game())(path, opts);
+    },
+  });
+  refused.open();
+  await flush();
+  endButtonOf(refused.draw()).click();
+  refused.confirms[0].onOk();
+  await flush();
+  assert.deepEqual(refused.toasts, ['本房间还没有开始谁是卧底']);
 });
 
 test('结束以后出「再来一局」，点下去重新开局', async () => {
@@ -256,6 +308,7 @@ test('结束以后出「再来一局」，点下去重新开局', async () => {
   const dom = app.draw();
   assert.match(textOf(dom), /平民胜利/);
   assert.deepEqual(buttonTexts(dom, 'primary'), ['再来一局']);
+  assert.deepEqual(buttonTexts(dom, 'dx-btn'), ['再来一局'], '分出胜负以后没有「结束本局」，只有「再来一局」');
   withClass(dom, 'primary')[0].click();
   await flush();
   assert.ok(app.calls.some(c => c.path === API + '/games' && c.opts && c.opts.body));

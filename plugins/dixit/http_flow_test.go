@@ -548,3 +548,48 @@ func TestHTTPMembership(t *testing.T) {
 	dxWantErr(t, dxDo(t, bare, http.MethodGet, root+"?conv=cv1", "u1", ""), http.StatusForbidden, "无权访问该群聊")
 	dxWantErr(t, dxDo(t, bare, http.MethodPost, root+"/rooms", "u1", `{"conv_id":"cv1"}`), http.StatusForbidden, "无权访问该群聊")
 }
+
+// 中途结束这一局：只有在局的人能结束；结束后回到开局面板（对局删掉、落盘），可以按群里现在的成员重新开局
+func TestHTTPEndGame(t *testing.T) {
+	p := dxTestPlugin(t.TempDir())
+	ts := newDixitTestServer(t, p, false)
+	const root = Prefix
+	lobby := func(who string) {
+		t.Helper()
+		if r := dxDo(t, ts, http.MethodGet, root+"?conv=cv1", who, ""); r.status != 200 || r.body["dixit"] != true || r.body["game"] != nil {
+			t.Fatalf("%s 看到的不是开局面板: %d %s", who, r.status, r.raw)
+		}
+	}
+	dxDo(t, ts, http.MethodPost, root+"/rooms", "u1", `{"conv_id":"cv1"}`)
+
+	// 还没有对局
+	dxWantErr(t, dxDo(t, ts, http.MethodPost, root+"/games/cv1/end", "u1", "{}"), http.StatusNotFound, "本房间还没有开始只言片语")
+	dxGame(t, dxDo(t, ts, http.MethodPost, root+"/games", "u1", dxStartBody("cv1", dxIDs...)))
+
+	// 不在局里的人不能结束：在群里观战的 s1、不在群里的 x1；被拒时对局不变
+	dxWantErr(t, dxDo(t, ts, http.MethodPost, root+"/games/cv1/end", "s1", "{}"), http.StatusForbidden, "你不是本局玩家")
+	dxWantErr(t, dxDo(t, ts, http.MethodPost, root+"/games/cv1/end", "x1", "{}"), http.StatusForbidden, "无权访问该群聊")
+	if g := dxGame(t, dxDo(t, ts, http.MethodGet, root+"?conv=cv1", "u2", "")); g["phase"] != phaseStory || g["story_nickname"] != "甲" {
+		t.Fatalf("被拒的结束改动了对局: phase=%v story=%v", g["phase"], g["story_nickname"])
+	}
+
+	// 在局的人结束：返回 game=null；大家都回到开局面板，房间登记还在
+	if r := dxDo(t, ts, http.MethodPost, root+"/games/cv1/end", "u3", "{}"); r.status != 200 || r.body["game"] != nil {
+		t.Fatalf("结束本局 = %d %s，应为 200、game=null", r.status, r.raw)
+	}
+	for _, who := range []string{"u1", "u3", "s1"} {
+		lobby(who)
+	}
+	dxWantErr(t, dxDo(t, ts, http.MethodPost, root+"/games/cv1/story", "u1", `{"card":1}`), http.StatusNotFound, "本房间还没有开始只言片语")
+	dxWantErr(t, dxDo(t, ts, http.MethodPost, root+"/games/cv1/next", "u1", "{}"), http.StatusNotFound, "本房间还没有开始只言片语")
+	// 重新加载实例（模拟重启）：对局确实删掉了
+	if r := dxDo(t, newDixitTestServer(t, dxTestPlugin(p.cfg.Dir), false), http.MethodGet, root+"?conv=cv1", "u1", ""); r.body["dixit"] != true || r.body["game"] != nil {
+		t.Fatalf("重新加载后: %s", r.raw)
+	}
+
+	// 按群里现在的成员重新开局：换乙当讲者，手牌重新发
+	g := dxGame(t, dxDo(t, ts, http.MethodPost, root+"/games", "u2", dxStartBody("cv1", dxIDs...)))
+	if g["phase"] != phaseStory || g["story_nickname"] != "乙" || len(dxHand(t, g)) != HandSize {
+		t.Fatalf("重新开局后 phase=%v story=%v hand=%d", g["phase"], g["story_nickname"], len(dxHand(t, g)))
+	}
+}

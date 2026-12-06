@@ -177,6 +177,14 @@
     }
     wrap.appendChild(h);
 
+    // 中途结束：一局还没分出胜负时，在局的人（含已出局的）都能点，点了先确认。
+    // 有人退群、对局卡住时靠它回到开局面板
+    if (mine && !g.winner) {
+      const bar = el('div', 'dx-actions');
+      bar.appendChild(endButton('这一局还没分出胜负。结束后回到开局面板，可以按群里现在的成员重新开局。'));
+      wrap.appendChild(bar);
+    }
+
     // 再来一局
     if (g.winner) {
       const bar = el('div', 'dx-actions');
@@ -196,6 +204,20 @@
       b.disabled = true;
       apiAction('/games/' + encodeURIComponent(curConv()) + action, body).then(d => { if (!d) b.disabled = false; });
     };
+    return b;
+  }
+
+  // 「结束本局」：先弹确认，确认后删掉这一局，面板回到开局面板
+  function endButton(body) {
+    const b = el('button', 'dx-btn', '结束本局');
+    b.type = 'button';
+    b.onclick = () => CNGP.confirm({
+      title: '结束本局',
+      body,
+      okText: '结束本局',
+      danger: true,
+      onOk: () => apiAction('/games/' + encodeURIComponent(curConv()) + '/end', {}),
+    });
     return b;
   }
 

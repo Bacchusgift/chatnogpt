@@ -79,7 +79,7 @@
 .dx-clue-input { width: 100%; margin: 4px 0 10px; padding: 9px 11px; border-radius: 9px; font: inherit; font-size: 13.5px;
   color: #e6e6e6; background: #1e1e1e; border: 1px solid rgba(255,255,255,.14); outline: none; }
 .dx-clue-input:focus { border-color: rgba(155,231,196,.6); }
-.dx-clue-actions { display: flex; gap: 8px; }
+.dx-btn-row { display: flex; gap: 8px; }
 .dx-panel .dx-hand-card.picked { cursor: default; }
 .dx-panel .dx-hand-card.picked:hover { transform: none; box-shadow: none; }
 .dx-panel .dx-btn:disabled { opacity: .5; cursor: not-allowed; }
@@ -279,15 +279,25 @@
     const act = el('div', 'dx-actions');
     if (g.phase === 'story' && iAmStory) renderStoryHand(act, g, hadFocus);
     else if (g.phase === 'pick' && inGame && !iAmStory && !g.me.played) renderPickHand(act, g);
+    if (g.phase === 'reveal') wrap.appendChild(el('div', 'dx-clue', g.last_result || '本回合结束。'));
+    // 结算以后有「下一轮」；在局的人随时有「结束本局」（点了先确认）。旁观的人两个都没有
+    const buttons = [];
     if (g.phase === 'reveal') {
-      wrap.appendChild(el('div', 'dx-clue', g.last_result || '本回合结束。'));
       const nx = el('button', 'dx-btn primary', '下一轮');
       nx.type = 'button';
       nx.onclick = () => {
         nx.disabled = true;
         apiAction('/games/' + encodeURIComponent(curConv()) + '/next', {}).then(d => { if (!d) nx.disabled = false; });
       };
-      act.appendChild(nx);
+      buttons.push(nx);
+    }
+    if (inGame) {
+      buttons.push(endButton('结束后这一局的手牌和比分清掉，回到开局面板，可以按群里现在的成员重新开局。'));
+    }
+    if (buttons.length) {
+      const row = el('div', 'dx-btn-row');
+      row.append(...buttons);
+      act.appendChild(row);
     }
     wrap.appendChild(act);
 
@@ -300,6 +310,20 @@
       }
       wrap.appendChild(sc);
     }
+  }
+
+  // 「结束本局」：先弹确认，确认后删掉这一局，面板回到开局面板
+  function endButton(body) {
+    const b = el('button', 'dx-btn', '结束本局');
+    b.type = 'button';
+    b.onclick = () => CNGP.confirm({
+      title: '结束本局',
+      body,
+      okText: '结束本局',
+      danger: true,
+      onOk: () => apiAction('/games/' + encodeURIComponent(curConv()) + '/end', {}),
+    });
+    return b;
   }
 
   // 讲者出牌：先点一张手牌，再写一句描述
@@ -331,7 +355,7 @@
     input.setAttribute('aria-label', '描述这张牌的一句话');
     input.value = gs.draft;
     input.oninput = () => { gs.draft = input.value; ok.disabled = !input.value.trim(); };
-    const row = el('div', 'dx-clue-actions');
+    const row = el('div', 'dx-btn-row');
     const ok = el('button', 'dx-btn primary', '打出这张牌');
     ok.type = 'submit';
     ok.disabled = !gs.draft.trim();

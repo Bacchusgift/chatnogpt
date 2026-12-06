@@ -30,7 +30,7 @@ const (
 	Name       = "dixit"
 	Title      = "只言片语"
 	Desc       = "Dixit 桌游：讲者出暗牌并描述，其他人出牌猜谜，经典计分"
-	FrontendJS = "/plugins/dixit/dixit.js?v=2.5.0.4"
+	FrontendJS = "/plugins/dixit/dixit.js?v=2.5.0.5"
 )
 
 // 阶段：story=讲者出牌待描述 pick=成员选牌 vote=投票 reveal=结算展示
@@ -126,6 +126,7 @@ func (p *Plugin) Meta() pluginbase.Meta {
 			{Type: "step", Text: "其他人从自己的手牌里选一张最贴合的牌打出，全部出完之前桌上的牌都是暗着的；"},
 			{Type: "step", Text: "全部出牌后桌面亮牌，在面板里投票：猜哪一张是讲者的牌（不能投自己出的那张）；"},
 			{Type: "step", Text: "经典 Dixit 计分：讲者骗过所有人 0 分，部分猜中讲者 +3；"},
+			{Type: "step", Text: "在局的人随时可以点「结束本局」：手牌和比分清掉，回到开局面板，按群里现在的成员重新开局；"},
 			{Type: "note", Text: "卡牌插画为程序化生成的原创艺术 SVG，每张独一无二。"},
 		},
 	}
@@ -636,6 +637,42 @@ func (p *Plugin) Next(convID, userID string) (*DixitState, error) {
 	return st, p.saveState(st)
 }
 
+// EndGame 中途结束这一局：在局的人都能结束。对局删掉（手牌和比分清掉），房间回到「还没有对局」，
+// 可以按群里现在的成员重新开局。
+func (p *Plugin) EndGame(convID, userID string) error {
+	p.tx.Lock()
+	defer p.tx.Unlock()
+	st, err := p.loadState(convID)
+	if err != nil {
+		return err
+	}
+	for i := range st.Players {
+		if st.Players[i].ID == userID {
+			return p.deleteState(convID)
+		}
+	}
+	return errNotPlayer
+}
+
+// deleteState 删掉一个房间的对局（房间登记保留）
+func (p *Plugin) deleteState(convID string) error {
+	if p.cfg.DB != nil {
+		_, err := p.cfg.DB.Exec(`DELETE FROM dx_games WHERE conv_id=?`, convID)
+		return err
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	fd, err := p.loadFile()
+	if err != nil {
+		return err
+	}
+	if _, ok := fd.Games[convID]; !ok {
+		return nil
+	}
+	delete(fd.Games, convID)
+	return p.saveFile(fd)
+}
+
 // View 按查看者裁剪的视图：自己的手牌；暗牌/归属在揭示前隐藏
 func (p *Plugin) View(convID, userID string) (map[string]any, error) {
 	st, err := p.loadState(convID)
@@ -860,12 +897,19 @@ func (p *Plugin) handleSub(w http.ResponseWriter, r *http.Request) {
 			_, err = p.Vote(convID, user, req.Pos)
 		case "next":
 			_, err = p.Next(convID, user)
+		case "end":
+			err = p.EndGame(convID, user)
 		default:
 			http.NotFound(w, r)
 			return
 		}
 		if err != nil {
 			writeErr(w, dxErrStatus(err), err)
+			return
+		}
+		if action == "end" {
+			// 对局已经不在了：返回 game=null，面板回到开局面板
+			writeJSONOK(w, map[string]any{"game": nil})
 			return
 		}
 		v, verr := p.View(convID, user)
