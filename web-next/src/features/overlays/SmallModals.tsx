@@ -16,9 +16,14 @@ export function RenameModal() {
   const conv = app.use(s => s.convs.find(c => c.id === convId));
   const [value, setValue] = useState('');
 
+  // 打开的时候（开着的时候换了会话也算）把现在的名字带进来。只认打开和会话 id：
+  // 会话列表每几秒刷新一次，每次都是新的会话对象，跟着它走会把正在改的名字冲掉
   useEffect(() => {
-    if (open && conv) setValue(convName(conv, app.get().bots));
-  }, [open, conv]);
+    if (!open) return;
+    const current = app.get().convs.find(c => c.id === convId);
+    if (current) setValue(convName(current, app.get().bots));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, convId]);
 
   const save = () => {
     const next = value.trim();

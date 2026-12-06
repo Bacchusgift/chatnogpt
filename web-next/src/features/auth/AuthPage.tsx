@@ -69,6 +69,8 @@ export function AuthPage() {
 
   return (
     <div className="cx-auth" data-shot="auth">
+      {/* 桌面壳里没有系统标题栏：卡片上头那一条就是拖窗口的地方（浏览器里没有这一条的样式，等于不存在） */}
+      <div className="cx-auth-drag" data-app-drag aria-hidden />
       <div className="cx-auth-card">
         <div className="cx-auth-brand">
           <span className="cx-logo" aria-hidden>

@@ -99,7 +99,7 @@ export function BotsPanel() {
 
   return (
     <div className="cx-page cx-roster-page" data-shot="bots-page">
-      <header className="cx-page-head">
+      <header className="cx-page-head" data-app-drag>
         <Button type="text" shape="circle" icon={<ArrowLeftOutlined />} aria-label="返回聊天" onClick={() => openView('chat')} />
         <div className="cx-page-title">
           <h1>机器人</h1>

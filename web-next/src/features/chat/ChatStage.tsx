@@ -221,7 +221,18 @@ export function ChatStage({ isMobile }: { isMobile: boolean }) {
     <div className={cls('cx-work', docked && 'has-drawer', docked && botPanelOpen && botChat && 'is-bot-panel')} data-halo={halo} data-effort={effort}>
       <div className="cx-chat">
         <div className="cx-halo" aria-hidden />
-        {conv ? <ChatHeader isMobile={isMobile} /> : <div className="cx-head" />}
+        {conv ? (
+          <ChatHeader isMobile={isMobile} />
+        ) : isMobile ? (
+          // 手机上还没有选中任何会话（刚注册、或者会话都删了）：侧栏是抽屉，得留一个打开它的按钮
+          <header className="cx-head" data-app-drag>
+            <div className="cx-head-inner cx-column">
+              <Button type="text" shape="circle" className="cx-head-btn" icon={<MenuOutlined />} aria-label="打开会话列表" data-shot="menu" onClick={() => app.set({ mobileSidebar: true })} />
+            </div>
+          </header>
+        ) : (
+          <div className="cx-head" />
+        )}
         <div className="cx-stage-body">
           {conv && !loaded ? null : conv && hasMessages ? (
             <MessageList key={conv.id} convId={conv.id} />

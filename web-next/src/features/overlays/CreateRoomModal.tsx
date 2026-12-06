@@ -112,7 +112,16 @@ export function CreateRoomModal() {
               className="cx-invite"
               value={invite}
               onChange={(vals: { value: string; label?: React.ReactNode }[]) => {
-                setInvite(vals.map(v => ({ value: v.value, label: String(v.label ?? nameOf(v.value)) })));
+                // 手敲进来、正好是某个成员名字的那一项，和这个成员是同一个人：只留先选的那个
+                const seen = new Set<string>();
+                const next: Picked[] = [];
+                for (const v of vals) {
+                  const key = candidates.find(c => c.id === v.value || c.name === v.value)?.id ?? v.value;
+                  if (seen.has(key)) continue;
+                  seen.add(key);
+                  next.push({ value: v.value, label: String(v.label ?? nameOf(v.value)) });
+                }
+                setInvite(next);
                 setSearch('');
               }}
               options={options}
@@ -122,6 +131,9 @@ export function CreateRoomModal() {
               onSearch={setSearch}
               searchValue={search}
               filterOption={false}
+              optionFilterProp={['value', 'label']}
+              // 敲的就是某个成员的名字时，不再多给一项「回车添加「某某」」（那是个对不上人的名字）；其余时候真人排在前面，回车选中的是人
+              filterSort={(a, b) => Number(!a.candidate) - Number(!b.candidate)}
               notFoundContent={null}
               suffix={null}
               placeholder="搜索模型名或机器人，回车确认"

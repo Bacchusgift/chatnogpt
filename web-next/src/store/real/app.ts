@@ -13,7 +13,7 @@ import * as rooms from './rooms';
 import * as plugins from './plugins';
 import * as session from './session';
 import { refreshBots } from './bots';
-import { searchUsers } from './directory';
+import { loadModels, searchUsers } from './directory';
 
 export {
   app,
@@ -32,6 +32,11 @@ function toggleDrawer(_open?: boolean) {
 
 function onTyped() {
   // 逐字输出的播放是下一步的事；这一轮收到的消息直接显示
+}
+
+/** 「新建会话」的面板打开时：把真人的名单和机器人的名册对一遍。取不到也不影响聊天，下次打开再对 */
+async function refreshDirectory() {
+  await Promise.all([loadModels().catch(() => undefined), refreshBots().catch(() => undefined)]);
 }
 
 function setVote(msgId: string, vote: Vote | null) {
@@ -62,6 +67,7 @@ export const real: AppApi = {
   },
   selectTarget: conv.selectTarget,
   startChatWith: conv.startChatWith,
+  refreshDirectory,
   sendMessage,
   onTyped,
   toggleReaction,

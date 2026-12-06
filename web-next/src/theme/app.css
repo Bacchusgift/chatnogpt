@@ -277,13 +277,24 @@
     background-position: -130% 0;
   }
 }
-/* 处理中（真人在输入）：这一行写「某某正在输入…」 */
+/* 处理中（真人在输入）：这一行写「某某正在输入…」。中文没有真正的斜体（硬拧出来的不好看），
+   所以字体照旧，只是轻轻地呼吸一下 */
 .cx-conv-excerpt.is-typing {
-  font-style: italic;
   color: var(--cngp-t2);
+  animation: cx-typing-breathe 1.6s ease-in-out infinite;
+}
+@keyframes cx-typing-breathe {
+  0%,
+  100% {
+    opacity: 0.6;
+  }
+  50% {
+    opacity: 1;
+  }
 }
 @media (prefers-reduced-motion: reduce) {
-  .cx-conv-shimmer {
+  .cx-conv-shimmer,
+  .cx-conv-excerpt.is-typing {
     animation: none;
   }
 }

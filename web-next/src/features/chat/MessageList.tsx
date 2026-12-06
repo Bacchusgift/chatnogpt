@@ -109,11 +109,18 @@ export function MessageList({ convId }: { convId: string }) {
   /** 取更早的消息之前记下的滚动位置：接上以后用它把眼前的那条消息按在原处 */
   const anchor = useRef<{ firstId: string; height: number; top: number } | null>(null);
 
-  /** 滚到底。列表刚挂载的那一帧滚动容器还没就绪，所以推到下一帧再做。 */
+  /**
+   * 滚到底。列表刚挂载的那一帧滚动容器还没就绪，所以推到下一帧再做。
+   * 直接用滚动容器自己的 scrollTo，不经过 Bubble.List 给的那个：它里头有一段给 Safari 用的兼容逻辑，
+   * 「调用过它以后的 50 毫秒里内容变了，就再滚一次到底」。翻历史时更早的消息接上来、列表重画得久一点，
+   * 那 50 毫秒的定时器被挡在后面，内容一变它就把眼前拉到了底下。
+   */
   const scrollBottom = useCallback((behavior: ScrollBehavior = 'auto') => {
     requestAnimationFrame(() => {
-      if (!listRef.current?.scrollBoxNativeElement) return;
-      listRef.current.scrollTo({ top: 'bottom', behavior });
+      // 这一帧还没到就有人往上翻了（列表刚出来那一瞬间）：那就不跟了
+      const el = listRef.current?.scrollBoxNativeElement;
+      if (!stick.current || !el) return;
+      el.scrollTo({ top: el.scrollHeight, behavior });
     });
   }, []);
 
@@ -155,6 +162,7 @@ export function MessageList({ convId }: { convId: string }) {
   useEffect(() => {
     if (!flashMsgId) return;
     stick.current = false;
+    // 这一处照旧走 Bubble.List 的 scrollTo（按消息找到那个元素再滚过去）：滚到的不是最后一条，它那段兼容逻辑不会再滚到底
     requestAnimationFrame(() => listRef.current?.scrollTo({ key: flashMsgId, block: 'center', behavior: 'smooth' }));
   }, [flashMsgId]);
 

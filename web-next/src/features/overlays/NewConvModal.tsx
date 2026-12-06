@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Button, Empty, Input, Modal } from 'antd';
 import { ArrowRightOutlined, PlusOutlined, SearchOutlined } from '@ant-design/icons';
-import { app, refreshBots, startChatWith } from '../../store/app';
-import { loadModels, usableBots } from '../../store/real/directory';
+import { app, refreshDirectory, startChatWith } from '../../store/app';
+import { usableBots } from '../../store/real/directory';
 import { ModalTitle, useModal } from '../ui/ModalTitle';
 import { PersonAvatar } from '../ui/PersonAvatar';
 import { BotTag } from '../ui/BotTag';
@@ -33,12 +33,10 @@ export function NewConvModal() {
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
 
-  // 每次打开都对一次名单：别人后来才注册的、刚建好的机器人，也要马上能选到
+  // 每次打开都对一次名单：别人后来才注册的、刚建好的机器人，也要马上能选到。
+  // 走门面：设计稿里这一下什么都不做，不去请求接口
   useEffect(() => {
-    if (open) {
-      void loadModels().catch(() => undefined);
-      void refreshBots();
-    }
+    if (open) void refreshDirectory();
   }, [open]);
 
   // 真人：名字就是昵称（也就是登录用的那个模型名）；设计稿里大字是登录名、关键词是昵称

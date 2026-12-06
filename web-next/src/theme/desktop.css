@@ -7,26 +7,34 @@
  *
  * 有可用的材质时：不铺整页的壁纸，侧栏变成压了一层暗色的透明面，桌面（系统已经模糊过）从后面透出来；
  * 对话区、内嵌页、弹层照旧是不透明的——要读的字都落在不透明的东西上。
- * 材质不可用（none）、浏览器不支持背景模糊、系统要求减少透明度、低端设备：下面一条都不生效，照常用壁纸。
+ * 材质不可用（none）、浏览器不支持背景模糊、系统要求减少透明度、低端设备：下面「真正的玻璃」那一段一条都不生效，照常用壁纸。
  *
- * 这一块是照着约定写的，还没有在桌面壳里实测过（见 MIGRATION.md）。 */
+ * 这一块是照着约定写的，没有在桌面壳里实测过（见 MIGRATION.md）。在普通浏览器里可以用
+ * ?desktop=acrylic|none 这样的参数把这些标记打上去，看它各自的样子（见 main.tsx）。 */
 
 /* ---- 拖动窗口：侧栏顶上的品牌行和对话区的顶栏就是窗口的标题栏（data-app-drag 标在元素上，壳自己处理） ---- */
+/* 登录页没有顶栏：卡片上头 40 高的一条就是拖窗口的地方。它在卡片底下，卡片压到它身上的部分照常可点 */
+html.is-desktop .cx-auth-drag {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 40px;
+}
 
 /* ---- 给系统按钮让位（和有没有材质无关） ---- */
 /* Windows 11：最小化、最大化、关闭在右上角，盖在页面上。按钮占了多宽由系统告诉页面，不写死。
-   顶栏底下的对话区是不透明的，所以按钮底下那一条本来就是深色 */
+   顶栏底下的对话区是不透明的，所以按钮底下那一条本来就是深色。
+   环境变量拿不到时（系统没报）退回 --cngp-titlebar-width，谁都没说就是 0、不让位。 */
 html[data-desktop-controls='overlay'] .cx-head {
-  padding-right: calc(100vw - env(titlebar-area-width, 0px));
+  padding-right: calc(100vw - env(titlebar-area-width, var(--cngp-titlebar-width, 0px)));
 }
 /* 机器人设置、插件面板挂在右边时，窗口的右上角是它的标题栏：关闭按钮要让开 */
 html[data-desktop-controls='overlay'] .cx-bot-panel .ant-drawer-header,
 html[data-desktop-controls='overlay'] .cx-plugin-drawer .ant-drawer-header {
-  padding-right: calc(100vw - env(titlebar-area-width, 0px) + 8px);
+  padding-right: calc(100vw - env(titlebar-area-width, var(--cngp-titlebar-width, 0px)) + 8px);
 }
 /* 内嵌页（机器人、插件）的页头在右上角有一颗按钮 */
 html[data-desktop-controls='overlay'] .cx-page-head {
-  padding-right: calc(100vw - env(titlebar-area-width, 0px));
+  padding-right: calc(100vw - env(titlebar-area-width, var(--cngp-titlebar-width, 0px)));
 }
 /* macOS：红绿灯在左上角，侧栏顶上的品牌行让出约 80 × 32 */
 html[data-desktop-controls='traffic'] .cx-side-brand {
@@ -47,9 +55,15 @@ html[data-desktop-controls='traffic'] .cx-side-brand {
     html.is-desktop:not(.cngp-lite)[data-desktop-material]:not([data-desktop-material='none']) .cx-shell {
       background: transparent;
     }
-    /* 壁纸只画在该不透明的那一块上（侧栏右边的对话区、内嵌页），侧栏背后留空 */
+    /* 壁纸只画在该不透明的那一块上（侧栏右边的对话区、内嵌页），侧栏背后留空。
+       窗口窄到侧栏变成抽屉时，抽屉是盖在整个页面上的，壁纸照旧铺满 */
     html.is-desktop:not(.cngp-lite)[data-desktop-material]:not([data-desktop-material='none']) .cx-wallpaper {
-      left: 304px;
+      left: 0;
+    }
+    @media (min-width: 768px) {
+      html.is-desktop:not(.cngp-lite)[data-desktop-material]:not([data-desktop-material='none']) .cx-wallpaper {
+        left: 304px;
+      }
     }
     html.is-desktop:not(.cngp-lite)[data-desktop-material]:not([data-desktop-material='none']) .cx-sidebar {
       border-right-color: rgba(255, 255, 255, 0.06);

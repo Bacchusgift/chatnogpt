@@ -70,8 +70,10 @@ function insertSorted(list: Msg[], msg: Msg): Msg[] {
 /**
  * 把服务端给的一批消息并进界面，返回其中新放进来的那几条。
  * 已经有的跳过；自己发出去还没被认领的那条，换成服务端的版本。
+ * place 是 before 时，这一页都在手里最上面那条的前面（翻历史取回来的）：按服务端给的先后整段接在最前面。
+ * 按时间插不行：同一秒里的消息会插到已有那几条的后面，看起来跑到了游标的下一条去。
  */
-function ingest(convId: string, apiMsgs: ApiMessage[]): ApiMessage[] {
+function ingest(convId: string, apiMsgs: ApiMessage[], place: 'sorted' | 'before' = 'sorted'): ApiMessage[] {
   const known = seen.get(convId) ?? new Set<string>();
   seen.set(convId, known);
   const added: ApiMessage[] = [];
@@ -97,7 +99,8 @@ function ingest(convId: string, apiMsgs: ApiMessage[]): ApiMessage[] {
       added.push(m);
     }
     if (!fresh.length && list === s.messages[convId]) return {};
-    for (const msg of fresh) list = insertSorted(list, msg);
+    if (place === 'before') list = [...fresh, ...list];
+    else for (const msg of fresh) list = insertSorted(list, msg);
     return { messages: { ...s.messages, [convId]: list } };
   });
   const last = lastOf(convId);
@@ -132,7 +135,10 @@ export async function openInMessages(convId: string): Promise<void> {
   if (ok && app.get().convs.some(c => c.id === convId && c.unread)) markRead(convId, true);
 }
 
-/** 往上翻到头了再取更早的 100 条，接在前面。返回「有没有接上」（接上了要把滚动位置补回去）。 */
+/**
+ * 往上翻到头了再取更早的 100 条，接在前面。返回「有没有接上」（接上了要把滚动位置补回去）。
+ * 游标是手里最上面那条：文件后端按存着的先后取它前面的那一段，数据库后端按（时间、id），两边都能一页一页取到头。
+ */
 export async function loadOlder(convId: string): Promise<boolean> {
   const h = app.get().history[convId];
   if (!h?.loaded || h.loading || h.done) return false;
@@ -152,12 +158,13 @@ export async function loadOlder(convId: string): Promise<boolean> {
   try {
     let older = await page(`before_ts=${first.ts}&before_id=${encodeURIComponent(first.id)}`);
     if (my !== sessionId()) return false;
-    let added = ingest(convId, older);
+    let added = ingest(convId, older, 'before');
     if (!added.length && older.length >= OLDER && first.ts > 0) {
-      // 一整页都是手里已有的：这一秒里的消息太多，游标的前后和列表的先后对不上。把这一秒整个跳过去再来一次
+      // 一整页都是手里已有的（服务端要是按时间、id 比而不是按先后取，同一秒里消息太多时会这样）：
+      // 把这一秒整个跳过去再来一次，免得卡在这儿一次次白取
       older = await page(`before_ts=${first.ts - 1}`);
       if (my !== sessionId()) return false;
-      added = ingest(convId, older);
+      added = ingest(convId, older, 'before');
     }
     // 到头了：这一页没装满
     setHistory(convId, { loading: false, done: older.length < OLDER });

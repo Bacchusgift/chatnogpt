@@ -176,6 +176,9 @@ export async function startChatWith(peerId: string, opts: { botPanel?: boolean }
   return conv.id;
 }
 
+/** 「新建会话」的面板打开时对一遍名单。假数据的名单是现成的，什么都不做，也不去请求接口。 */
+export async function refreshDirectory(): Promise<void> {}
+
 /** 机器人的开场白（真实实现里这句由模型生成，这里用固定文案代替）。 */
 export function greetingFor(bot: Bot) {
   if (bot.persona.includes('深夜')) return '……你好，我是' + bot.name + '。睡不着的话，可以跟我说说。';

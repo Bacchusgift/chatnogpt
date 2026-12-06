@@ -453,8 +453,9 @@ export function Composer({ compact }: { compact: boolean }) {
               if (event.key === 'Escape' && mention) dismissedAt.current = mention.at;
               // 联想面板开着时，上下键在候选里移动（这件仍交给 Suggestion）
               onKeyDown(event);
-              // 别的按键不再往外传：Suggestion 外面套着一层 Cascader，它会把空格键当成「展开」拦下来，字就打不进去了
-              event.stopPropagation();
+              // 不带修饰键的按键不再往外传：Suggestion 外面套着一层 Cascader，它会把空格键当成「展开」拦下来，字就打不进去了。
+              // 带修饰键的（Ctrl+P 搜会话这类全局快捷键）照常往外传
+              if (!event.ctrlKey && !event.metaKey && !event.altKey) event.stopPropagation();
             }}
             onSubmit={submit}
             header={

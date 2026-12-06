@@ -4,6 +4,7 @@
  */
 
 import { Input, Segmented } from 'antd';
+import { app } from '../../store/app';
 import { BOT_VISIBILITY, type Bot } from '../../store/types';
 import { BOT_AVATARS, DEFAULT_BOT_AVATAR } from '../../assets/avatars';
 import { BotAvatar } from './BotAvatar';
@@ -23,8 +24,9 @@ export interface BotFormValue {
   isPublic: boolean;
 }
 
+/** 新建时的空白表单：模型一栏先写这个站点自己的那个（后端给的 model_name），还不知道就写「本地模型」。 */
 export const emptyBotForm = (): BotFormValue => ({
-  avatar: DEFAULT_BOT_AVATAR, name: '', bio: '', persona: '', model: DEFAULT_MODEL_NAME, isPublic: false,
+  avatar: DEFAULT_BOT_AVATAR, name: '', bio: '', persona: '', model: app.get().modelName || DEFAULT_MODEL_NAME, isPublic: false,
 });
 
 export const botFormOf = (bot?: Partial<Bot>): BotFormValue => ({
@@ -32,7 +34,7 @@ export const botFormOf = (bot?: Partial<Bot>): BotFormValue => ({
   name: bot?.name ?? '',
   bio: bot?.bio ?? '',
   persona: bot?.persona ?? '',
-  model: bot?.model || DEFAULT_MODEL_NAME,
+  model: bot?.model || app.get().modelName || DEFAULT_MODEL_NAME,
   isPublic: !!bot?.isPublic,
 });
 
@@ -43,7 +45,7 @@ export function normalizeBotForm(value: BotFormValue): Omit<Bot, 'id' | 'ownerId
     name: value.name.trim(),
     bio: value.bio.trim(),
     persona: value.persona.trim(),
-    model: value.model || DEFAULT_MODEL_NAME,
+    model: value.model || app.get().modelName || DEFAULT_MODEL_NAME,
     isPublic: value.isPublic,
   };
 }
@@ -118,7 +120,7 @@ export function BotFormFields({ value, onChange, nameError, autoFocusName }: Pro
       {/* 它背后用的哪个模型是站点统一配的，这里只显示名字；地址和密钥都在服务端，这里没有也不该有填它们的地方 */}
       <div className="cx-field">
         <span className="cx-field-label">模型</span>
-        <div className="cx-bot-model-static" data-shot="bot-model">{value.model || DEFAULT_MODEL_NAME}</div>
+        <div className="cx-bot-model-static" data-shot="bot-model">{value.model || app.get().modelName || DEFAULT_MODEL_NAME}</div>
         <div className="cx-field-desc">由站点统一配置；地址和密钥由站点保管。</div>
       </div>
 

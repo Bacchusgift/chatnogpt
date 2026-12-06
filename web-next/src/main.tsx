@@ -45,6 +45,24 @@ if ((nav.hardwareConcurrency && nav.hardwareConcurrency <= 4) || (nav.deviceMemo
 // 截图和对比度自查用：?lite=1 强制走低端方案
 if (new URLSearchParams(location.search).get('lite')) document.documentElement.classList.add('cngp-lite');
 
+/*
+ * 桌面端的标记（约定见 desktop/INTEGRATION.md，样式见 theme/desktop.css）平时由桌面壳在首帧之前打上。
+ * 在普通浏览器里可以用参数模拟，看它在桌面壳里各自的样子（验收脚本也靠这个）：
+ *   ?desktop=acrylic|mica|none  再加 &controls=overlay|traffic   &caption=136 是系统按钮占了多宽
+ */
+{
+  const params = new URLSearchParams(location.search);
+  const material = params.get('desktop');
+  if (material) {
+    document.documentElement.classList.add('is-desktop');
+    document.documentElement.dataset.desktopMaterial = material;
+    document.documentElement.dataset.desktopControls = params.get('controls') ?? 'none';
+    if (material !== 'none') document.documentElement.dataset.desktopPlatform = params.get('controls') === 'traffic' ? 'darwin' : 'win32';
+    const caption = Number(params.get('caption'));
+    if (caption > 0) document.documentElement.style.setProperty('--cngp-titlebar-width', `calc(100vw - ${caption}px)`);
+  }
+}
+
 function Root() {
   const accent = app.use(s => s.accent);
   const theme = useMemo(() => buildTheme(accent), [accent]);

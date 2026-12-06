@@ -54,12 +54,18 @@ if (!GIVEN) {
 }
 const BASE = GIVEN || app.base;
 
-/** 假模型怎么回：开场白、进群的自我介绍各说一句固定的，其余的把它收到的最后一句原样带回来。和 Go 测试里是同一套规矩。 */
+/**
+ * 假模型怎么回：开场白、进群的自我介绍各说一句固定的，其余的把它收到的最后一句原样带回来
+ * （服务端把连着几句真人消息并成一段、换行隔开，群里每句前面还带着说话人的名字，所以取最后那一行）。
+ * 两个暗号：最后一句里有「请失败一次」就回 500（看「模型暂时没有回应」）；有「慢慢想」就想 12 秒（看侧栏的「生成中」）。
+ * Go 测试里带着跑的时候是同一套规矩。
+ */
 function fakeReply(body) {
   const last = [...(body.messages || [])].reverse().find(m => m.role === 'user')?.content ?? '';
-  if (last.includes('开场白')) return '你好，我是开场白。';
-  if (last.includes('自我介绍')) return '大家好，我是自我介绍。';
-  return '回复：' + last.slice(0, 40);
+  const line = last.split('\n').at(-1) ?? '';
+  if (line.includes('请失败一次')) return { status: 500 };
+  const text = line.includes('开场白') ? '你好，我是开场白。' : line.includes('自我介绍') ? '大家好，我是自我介绍。' : '回复：' + line.slice(0, 40);
+  return line.includes('慢慢想') ? { content: text, delay: 12000 } : text;
 }
 
 // ---------- 浏览器 ----------
@@ -85,10 +91,38 @@ const watch = (page, who) => {
     if (r.status() >= 400 && !expected) problems[who].push(`[${stepName}] HTTP ${r.status()} ${r.request().method()} ${url.slice(0, 120)}`);
   });
 };
+/**
+ * 调试翻历史用：在页面里记下每一次改消息列表滚动位置的调用（什么时候、是直接改 scrollTop 还是 scrollTo、从哪儿调的）。
+ * 只存在页面里；翻历史那一步没通过时才打印出来。
+ */
+function TRACE_SCROLL() {
+  window.__scrolls = [];
+  const box = el => el.classList && el.classList.contains('ant-bubble-list-scroll-box');
+  const desc = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');
+  Object.defineProperty(Element.prototype, 'scrollTop', {
+    get() {
+      return desc.get.call(this);
+    },
+    set(v) {
+      if (box(this)) window.__scrolls.push(`${Math.round(performance.now())} scrollTop=${Math.round(v)}`);
+      return desc.set.call(this, v);
+    },
+    configurable: true,
+  });
+  const orig = Element.prototype.scrollTo;
+  Element.prototype.scrollTo = function (...args) {
+    if (box(this)) window.__scrolls.push(`${Math.round(performance.now())} scrollTo ${JSON.stringify(args[0]).slice(0, 40)}`);
+    return orig.apply(this, args);
+  };
+}
+/** 跑到名字以这几个字开头的那一步就停（调试单步用）：STOP_AFTER=翻历史 */
+const STOP_AFTER = process.env.STOP_AFTER || '';
+let stopped = false;
 async function newPage(who, mobile = false) {
   const page = await (await browser.createBrowserContext()).newPage();
   await page.setViewport(mobile ? { width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true } : { width: 1440, height: 900 });
   watch(page, who);
+  await page.evaluateOnNewDocument(TRACE_SCROLL);
   return page;
 }
 
@@ -160,6 +194,8 @@ async function tap(page, selector, what = selector) {
   throw new Error(`等不到可以点的：${what}`);
 }
 const shot = async (page, name) => {
+  // 等一小会儿再拍：刚点开的浮层、刚加进来的成员还在出来的那一下动画里
+  await sleep(500);
   await page.screenshot({ path: path.join(SHOTS, name + '.png') });
   say(`  📷 ${name}.png`);
 };
@@ -279,9 +315,31 @@ async function locate(page, selector, text, exact = true) {
       const hits = [...document.querySelectorAll(selector)].filter(e => (exact ? label(e) === flat(text) : label(e).includes(flat(text))));
       // 只要看得见的那个：正在淡出的旧菜单不算（它还留在页面里一小会儿，位置和内容都是旧的）
       const el = hits.find(e => e.getClientRects().length > 0 && !e.closest('.ant-dropdown-hidden'));
-      if (!el) return null;
+      if (!el) return { miss: `候选 ${hits.length} 个，看得见的没有` };
       const b = el.getBoundingClientRect();
-      return { x: b.left + b.width / 2, y: b.top + b.height / 2 };
+      // 被滚动容器裁在外面的（候选名单长的时候，靠下的要往下滚才看得到）：像真人那样先滚到眼前，下一轮再点
+      const scroller = el.closest('.cx-pick, .cx-modal-body, .ant-drawer-body, .cx-page-body');
+      if (scroller) {
+        const sr = scroller.getBoundingClientRect();
+        if (b.top < sr.top || b.bottom > sr.bottom) {
+          el.scrollIntoView({ block: 'center' });
+          return { miss: '在滚动容器里看不见，先滚过去' };
+        }
+      }
+      // 点下去要落在这个元素自己身上：正中被别的东西盖着（比如还开着的候选浮层压住了窗口底下的按钮）就换一个点，
+      // 全被盖住就先不算找到，等盖着的东西走了再说
+      const mine = (x, y) => el.contains(document.elementsFromPoint(x, y)[0]);
+      for (const [fx, fy] of [[0.5, 0.5], [0.2, 0.5], [0.5, 0.2], [0.2, 0.2], [0.8, 0.5], [0.5, 0.8], [0.8, 0.8]]) {
+        const x = b.left + b.width * fx;
+        const y = b.top + b.height * fy;
+        if (mine(x, y)) return { x, y };
+      }
+      const top = document.elementsFromPoint(b.left + b.width / 2, b.top + b.height / 2)[0];
+      return {
+        miss: `在 ${Math.round(b.left)},${Math.round(b.top)}（${Math.round(b.width)}×${Math.round(b.height)}），正中压着 ${
+          top ? `${top.tagName.toLowerCase()}.${String(top.className).slice(0, 50)}` : '什么都没有'
+        }`,
+      };
     },
     selector,
     text,
@@ -293,9 +351,10 @@ async function locate(page, selector, text, exact = true) {
 async function clickReal(page, selector, text, what = text, exact = true) {
   let last = '';
   let stable = 0;
+  let miss = '没有这样的元素';
   for (let i = 0; i < 150; i++) {
     const p = await locate(page, selector, text, exact);
-    if (p) {
+    if (p && !p.miss) {
       const key = `${Math.round(p.x)}:${Math.round(p.y)}`;
       stable = key === last ? stable + 1 : 0;
       last = key;
@@ -310,10 +369,11 @@ async function clickReal(page, selector, text, what = text, exact = true) {
     } else {
       last = '';
       stable = 0;
+      miss = p?.miss ?? miss;
     }
     await sleep(120);
   }
-  throw new Error(`找不到文字是「${text}」的元素（${what}）`);
+  throw new Error(`找不到能点的「${text}」（${what}）：${miss}`);
 }
 /**
  * 点悬停操作条上的某个按钮（真鼠标）。每条消息的操作条平时都在页面里（只是看不见），所以要的是鼠标底下那一条的：
@@ -431,6 +491,7 @@ function bmp(w, h) {
 /** 这一步里要做的事；出错记一笔，接着做后面的。 */
 let failNo = 0;
 async function run(title, fn) {
+  if (stopped) return;
   step(title);
   try {
     await fn();
@@ -450,11 +511,16 @@ async function run(title, fn) {
       }
     }
   }
+  if (STOP_AFTER && title.startsWith(STOP_AFTER)) {
+    stopped = true;
+    say(`  （按 STOP_AFTER 停在这一步，后面的不跑了）`);
+  }
   await sleep2();
 }
 
 let A;
 let B;
+let C;
 const NAME_A = '柚子甲';
 const NAME_B = '小满乙';
 const BOT = '验收助手';
@@ -748,17 +814,28 @@ try {
   await run('翻历史：一开始只有最近 200 条，翻到顶上接着取更早的', async () => {
     const token = await B.evaluate(() => localStorage.getItem('cngp_token'));
     const conv = state.convAB;
-    const post = n =>
-      fetch(`${BASE}/api/conversations/${conv}/send`, {
+    const text = n => `历史消息 ${String(n).padStart(3, '0')}`;
+    /** 乙用接口往一段会话里补一条「历史消息 N」（走界面太慢）。tag 用来区分是哪一段会话的 */
+    const postTo = (convId, n, tag) =>
+      fetch(`${BASE}/api/conversations/${convId}/send`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
-        body: JSON.stringify({ content: `历史消息 ${String(n).padStart(3, '0')}`, client_msg_id: `seed-${n}` }),
-      });
-    // 乙用接口补 230 条（走界面太慢）。服务端按秒给消息排先后，同一秒里的先后不保证，
-    // 所以让「更早的 30 条」和「最近的 200 条」各占不同的秒，翻页的游标才落在干净的地方
-    for (let n = 1; n <= 30; n += 10) await Promise.all(Array.from({ length: 10 }, (_, k) => post(n + k)));
+        body: JSON.stringify({ content: text(n), client_msg_id: `seed-${tag}-${n}` }),
+      }).then(r => r.status);
+    /** 十个一批地补。哪一条没被收下都要说出来：不然后面「应有多少条」的账对不上，查起来绕远 */
+    const seed = async (convId, from, to, tag) => {
+      for (let n = from; n <= to; n += 10) {
+        const done = await Promise.all(Array.from({ length: 10 }, (_, k) => postTo(convId, n + k, tag)));
+        if (done.some(s => s !== 200)) throw new Error(`补 ${text(n)} 起的这一批里有没发出去的：${done.join(' / ')}`);
+      }
+    };
+    // 服务端按秒给消息排先后（数据库后端同一秒里按 id），所以让「更早的 30 条」和「最近的 200 条」各占不同的秒。
+    // 最近 200 条的头一批（031–040）后面停一秒多：翻页的游标落在只有它们 10 条的那一秒里
+    await seed(conv, 1, 30, 'a');
     await sleep(1300);
-    for (let n = 31; n <= 230; n += 10) await Promise.all(Array.from({ length: 10 }, (_, k) => post(n + k)));
+    await seed(conv, 31, 40, 'a');
+    await sleep(1100);
+    await seed(conv, 41, 230, 'a');
     /** 对话区里现在有哪几条「历史消息 N」 */
     const seeded = () =>
       A.evaluate(() => [
@@ -773,6 +850,11 @@ try {
     for (let i = 0; i < 100 && (await seeded()).length < 200; i++) await sleep(100);
     let have = await seeded();
     check(have.length === 200 && have.includes(230), '重新打开：只读最近的 200 条', `${have.length} 条，最晚的一条是 ${Math.max(...have)}`);
+    // 刚打开那一下「滚到底」是推到下一帧做的：先等它停稳，不然刚翻到顶上就被它拉回底下
+    await until(A, () => {
+      const el = document.querySelector('.ant-bubble-list-scroll-box');
+      return !!el && el.scrollHeight - el.scrollTop - el.clientHeight < 72;
+    }, '打开以后停在最底下', 8000);
     // 翻到顶上之前，记下最上面那条是谁、它在屏幕上的位置
     const toTop = () =>
       A.evaluate(() => {
@@ -784,6 +866,7 @@ try {
     const before = await toTop();
     for (let i = 0; i < 40 && (await seeded()).length < 230; i++) await sleep(500);
     have = await seeded();
+    if (have.length !== 230 || !have.includes(1)) say(`  （这一步里改过滚动位置的调用：${(await A.evaluate(() => window.__scrolls.slice(-12))).join(' ｜ ')}）`);
     check(have.length === 230 && have.includes(1), '翻到顶上自动取更早的：剩下的 30 条接在前面', `${have.length} 条`);
     const afterScroll = await A.evaluate(text => {
       const el = [...document.querySelectorAll('.cx-msg')].find(e => e.querySelector('.cx-text')?.textContent.trim() === text);
@@ -799,8 +882,35 @@ try {
     await sleep(1500);
     check((await seeded()).length === 230, '到头了再翻也不重复');
     await shot(A, '18-a-history-top');
-    // 回到底部
-    await tap(A, '.cx-to-bottom');
+    // 同一秒里挤了很多消息（刷屏、或者别人在别处补了历史）：翻到顶上，更早的也要取得全。
+    // 文件后端按存着的先后一页一页往前取，数据库后端按（时间、id）；两种都不会把同一秒里按 id 排在后面的漏掉
+    const peerB = (await apiAs(B, 'GET', '/api/me')).json.user?.id;
+    const dense = (await apiAs(A, 'POST', '/api/conversations/new', { peer_id: peerB })).json.conversation?.id;
+    if (!dense) throw new Error('没能另开一段和乙的会话');
+    await seed(dense, 1, 30, 'b');
+    await sleep(1300);
+    await seed(dense, 31, 230, 'b'); // 200 条一批接一批地发，挤在两三秒里
+    await sleep(500);
+    const row = `[data-shot="conv-${dense}"]`;
+    await waitUntil(async () => A.evaluate(sel => !!document.querySelector(sel), row), '侧栏里出现这段会话', 15000);
+    await A.evaluate(sel => document.querySelector(sel)?.click(), row);
+    await until(A, sel => !!document.querySelector(sel)?.closest('.ant-conversations-item')?.classList.contains('ant-conversations-item-active'), '打开挤满消息的那段会话', 10000, row);
+    for (let i = 0; i < 150 && (await seeded()).length < 200; i++) await sleep(100);
+    await until(A, () => {
+      const el = document.querySelector('.ant-bubble-list-scroll-box');
+      return !!el && el.scrollHeight - el.scrollTop - el.clientHeight < 72;
+    }, '打开以后停在最底下', 8000);
+    await A.evaluate(() => {
+      document.querySelector('.ant-bubble-list-scroll-box').scrollTop = 0;
+    });
+    let got = 0;
+    for (let i = 0; i < 60 && (got = (await seeded()).length) < 230; i++) await sleep(250);
+    check(got === 230, '同一秒里挤了一两百条消息：翻到顶上，更早的 30 条也一次取全，不重复', `${got} 条`);
+    await shot(A, '18b-a-history-dense');
+    // 这段会话只为了查翻页：删掉它，后面「会话菜单」那一步还要认「另一段会话」
+    await apiAs(A, 'DELETE', `/api/conversations/${dense}`);
+    await waitUntil(async () => A.evaluate(sel => !document.querySelector(sel), row), '删掉的那段从侧栏里消失', 15000);
+    await openConv(A, NAME_B, state.convAB);
   });
 
   // ================= 会话菜单 =================
@@ -890,6 +1000,10 @@ try {
       if ((await A.$eval('.cx-modal input', e => e.value)) === '上线检查') break;
       await sleep(200);
     }
+    // 窗口多开一会儿，跨过至少一轮会话列表的刷新（5 秒一轮）：正在改的名字不能被刷新冲掉
+    await sleep(6500);
+    const typed = await A.$eval('.cx-modal input', e => e.value);
+    check(typed === '上线检查', '改标题的窗口开着的时候，会话列表刷新不会把正在改的名字冲掉', typed);
     await clickReal(A, '.cx-modal .ant-btn-primary', '保存标题', '保存标题');
     await until(A, sel => document.querySelector(sel)?.querySelector('.cx-conv-name')?.textContent === '上线检查', '侧栏里换成新标题', 8000, row);
     check((await A.$eval('[data-shot="head-title"]', e => e.innerText.trim())) === '上线检查', '「修改标题」：侧栏和顶栏都换成新标题（只有自己看得到）');
@@ -915,6 +1029,795 @@ try {
     await authed(A);
     await sleep(1500);
     check((await rowOf(A, '上线检查')) === null, '刷新以后都还是这样');
+  });
+
+  // ================= ⑦ 机器人 =================
+  /** 对话区里机器人说了几句 */
+  const botSays = page => page.evaluate(name => [...document.querySelectorAll('.cx-msg-ai')].filter(e => e.querySelector('.cx-name-text')?.textContent.trim() === name).length, BOT);
+  const toastText = page => page.evaluate(() => [...document.querySelectorAll('.ant-message-notice')].map(e => e.textContent.trim()).join(' | '));
+  async function waitToast(page, needle, what, timeout = 15000) {
+    for (let i = 0; i < timeout / 100; i++) {
+      if ((await toastText(page)).includes(needle)) return true;
+      await sleep(100);
+    }
+    throw new Error(`等不到：${what}（现在的提示是「${await toastText(page)}」）`);
+  }
+  /** 机器人设置面板里的「可见范围」切到哪一档（真鼠标点）。先把那一块挪到面板中间：贴着底下那条按钮栏时不好点 */
+  async function pickVisibility(page, label) {
+    await until(page, () => !!document.querySelector('.cx-bot-panel .ant-segmented-item'), '可见范围', 5000);
+    await sleep(700);
+    await page.evaluate(() => document.querySelector('.cx-bot-panel .ant-segmented')?.scrollIntoView({ block: 'center' }));
+    await sleep(400);
+    await clickReal(page, '.cx-bot-panel .ant-segmented-item', label, '可见范围');
+  }
+  /** 思考伪装要是还开着（上一步中途出错了），先关掉 */
+  async function ensureUncovered(page) {
+    if ((await page.evaluate(() => document.querySelector('.cx-work')?.getAttribute('data-effort'))) !== 'max') return;
+    await openTool(page, 'tool-effort');
+    await clickReal(page, '.ant-segmented-item', '关闭', '思考强度');
+    await page.mouse.click(700, 150);
+    await sleep(600);
+  }
+  /** 把一个输入框里的字换成给定的 */
+  async function fill(page, selector, text) {
+    await page.evaluate(s => {
+      const el = document.querySelector(s);
+      el.focus();
+      el.select();
+    }, selector);
+    await page.keyboard.press('Backspace');
+    await page.type(selector, text);
+  }
+  /** 用某个窗口当前登录的人发一个请求 */
+  async function apiAs(page, method, path, body) {
+    const token = await page.evaluate(() => localStorage.getItem('cngp_token'));
+    const res = await fetch(`${BASE}${path}`, {
+      method,
+      headers: { Authorization: 'Bearer ' + token, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    return { status: res.status, json: await res.json().catch(() => ({})) };
+  }
+  const pickNames = page => page.evaluate(() => [...document.querySelectorAll('.cx-pick-row')].map(e => e.textContent.replace(/\s+/g, ' ').trim()));
+  /** 打开一段会话，等它成为当前会话。给了 convId 就按它找（同名的有好几段时用得上），名字只写在等不到的提示里 */
+  async function openConv(page, name, convId) {
+    const row = convId ? `[data-shot="conv-${convId}"]` : `[data-shot="${await waitRow(page, name)}"]`;
+    await page.evaluate(sel => document.querySelector(sel)?.click(), row);
+    await until(page, sel => !!document.querySelector(sel)?.closest('.ant-conversations-item')?.classList.contains('ant-conversations-item-active'), `打开「${name}」`, 10000, row);
+    await sleep(800);
+    return row;
+  }
+  const closeOverlays = async page => {
+    await page.keyboard.press('Escape');
+    await sleep(400);
+  };
+  /** 在脚本这一侧等一个条件成立（条件要用到脚本里的函数时用它；纯页面里的判断用 until） */
+  async function waitUntil(fn, what, timeout = 20000) {
+    for (let i = 0; i < timeout / 100; i++) {
+      if (await fn()) return true;
+      await sleep(100);
+    }
+    throw new Error(`等不到：${what}`);
+  }
+  /** 等页面里某块区域出现这段文字 */
+  async function waitText(page, selector, needle, what, timeout = 25000) {
+    try {
+      return await waitUntil(async () => (await textOf(page, selector)).includes(needle), what, timeout);
+    } catch (e) {
+      throw new Error(`${e.message}（${selector} 现在是：${(await textOf(page, selector)).replace(/\n+/g, ' | ').slice(-220)}）`);
+    }
+  }
+  /** 等机器人说的比 n 句多 */
+  const waitBots = (page, n, what, timeout) => waitUntil(async () => (await botSays(page)) > n, what, timeout);
+  const MODEL_NAME = 'GLM-5.3（演示）';
+  const ROOM = '验收群';
+
+  await run('⑦ 机器人：创建、开场白、私聊有回复', async () => {
+    await tap(A, '[data-shot="nav-bots"]');
+    await until(A, () => !!document.querySelector('[data-shot="bots-page"]'), '机器人页');
+    await sleep(500);
+    await shot(A, '30-a-bots-empty');
+    await tap(A, '[data-shot="new-bot"]');
+    await until(A, () => !!document.querySelector('.cx-bot-form'), '新建机器人的窗口');
+    await sleep(500);
+    await clickReal(A, '.cx-avatar-choice', '形象 3', '形象');
+    await fill(A, '.cx-bot-form input[placeholder^="名字"]', BOT);
+    await fill(A, '.cx-bot-form input[placeholder^="显示在名册"]', '验收用的机器人');
+    const shown = await textOf(A, '[data-shot="bot-model"]');
+    check(shown === MODEL_NAME && (await A.$$('.cx-bot-form .ant-select')).length === 0, '新建机器人：模型一栏只显示后端给的 model_name，是一个不能选的框', shown);
+    const note = await A.evaluate(() => [...document.querySelectorAll('.cx-bot-form .cx-form-note')].map(e => e.textContent.trim()).join('/'));
+    check(note === '在群里被 @ 或被引用时，它会回应。', '群聊说明只有一句', note);
+    await shot(A, '31-a-bot-new');
+    await clickReal(A, '.cx-modal .ant-btn-primary', '创建机器人', '创建机器人');
+    await waitText(A, '.cx-stage-body', '你好，我是开场白。', '开场白', 25000);
+    const head = (await textOf(A, '.cx-bot-head')).replace(/\s+/g, ' ');
+    check(head.includes(BOT) && head.includes('私人') && !head.includes('团队'), '建好以后直接进入和它的对话：它先打招呼；默认是「私人」的', head);
+    const bots = await apiAs(A, 'GET', '/api/bots');
+    const mine = (bots.json.bots || []).find(b => b.name === BOT);
+    state.botID = mine?.id;
+    check(!!state.botID && mine.avatar_preset === 3 && mine.model_name === MODEL_NAME, '名册接口里：形象是选的那个，带着 model_name；地址和密钥不在里面', JSON.stringify({ avatar: mine?.avatar_preset, model: mine?.model_name }));
+    await shot(A, '32-a-bot-greeting');
+    const said = await botSays(A);
+    await send(A, '在吗');
+    await waitText(A, '.cx-stage-body', '回复：在吗', '它回了一句', 25000);
+    check((await botSays(A)) === said + 1, '私聊里甲说话，它回复');
+    // 资料与设置面板（创建者）：能改资料；模型只显示
+    await tap(A, '[data-shot="bot-avatar"]');
+    await until(A, () => !!document.querySelector('.cx-bot-profile'), '资料与设置面板');
+    await sleep(500);
+    const panel = {
+      model: await textOf(A, '.cx-bot-panel [data-shot="bot-model"]'),
+      selects: (await A.$$('.cx-bot-panel .ant-select')).length,
+      title: await textOf(A, '.cx-bot-panel .cx-drawer-title'),
+    };
+    check(panel.model === MODEL_NAME && panel.selects === 0 && panel.title === '机器人设置', '创建者看到的是「机器人设置」：能改资料，模型一栏只显示名字', JSON.stringify(panel));
+    await shot(A, '33-a-bot-settings');
+  });
+
+  await run('⑦ 别人看不到私人机器人', async () => {
+    if (!state.botID) throw new Error('上一步没建出机器人');
+    const roster = await apiAs(B, 'GET', '/api/bots');
+    const models = await apiAs(B, 'GET', '/api/models');
+    const dm = await apiAs(B, 'POST', '/api/conversations/with', { peer_id: state.botID });
+    check(roster.status === 200 && !(roster.json.bots || []).some(b => b.name === BOT), '乙的名册接口里没有它');
+    check(!(models.json.models || []).some(m => m.name === BOT) && dm.status !== 200, '乙的模型列表里没有它，也打不开和它的私聊', `POST /with → ${dm.status}`);
+    await tap(B, '[data-shot="nav-new"]');
+    await until(B, () => !!document.querySelector('.cx-pick-row'), '乙的「新建会话」');
+    await sleep(500);
+    const names = await pickNames(B);
+    check(names.some(t => t.includes(NAME_A)) && !names.some(t => t.includes(BOT)), '乙的「新建会话」里有甲、没有这个机器人', names.join(' / '));
+    await shot(B, '34-b-new-conv-no-bot');
+    await closeOverlays(B);
+    await tap(B, '[data-shot="nav-bots"]');
+    await until(B, () => !!document.querySelector('[data-shot="bots-page"]'), '乙的机器人页');
+    await sleep(400);
+    check(!(await textOf(B, '.cx-roster-page')).includes(BOT), '乙的机器人名册里也没有它');
+    await tap(B, '[data-shot="nav-bots"]').catch(() => undefined);
+    await B.evaluate(() => document.querySelector('.cx-page-head .ant-btn')?.click());
+    await sleep(400);
+  });
+
+  await run('⑦ 改成「团队」：乙看得到它、能和它私聊；每个人和它只有一段对话', async () => {
+    // 甲的设置面板还开着
+    await until(A, () => !!document.querySelector('.cx-bot-profile'), '甲的设置面板', 5000);
+    await pickVisibility(A, '团队');
+    await sleep(300);
+    await clickReal(A, '[data-shot="bot-save"]', '保存', '保存');
+    await waitText(A, '.cx-bot-head', '团队', '顶栏的标签变成「团队」');
+    check(true, '改成「团队」并保存');
+    await shot(A, '35-a-bot-team');
+    // 乙：新建会话里有了，选它就进入和它的私聊
+    await tap(B, '[data-shot="nav-new"]');
+    await B.waitForFunction(() => [...document.querySelectorAll('.cx-pick-row')].some(e => e.textContent.includes('验收助手')), { timeout: 20000 });
+    const names = await pickNames(B);
+    check(names.some(t => t.includes(BOT)), '乙的「新建会话」里现在有它了', names.join(' / '));
+    await shot(B, '36-b-new-conv-with-bot');
+    await clickReal(B, '.cx-pick-row', BOT, '乙选它', false);
+    await waitText(B, '.cx-stage-body', '你好，我是开场白。', '乙第一次打开：它先打招呼', 25000);
+    check(true, '乙第一次打开和它的私聊：它也先打招呼');
+    const rowsOfBot = () => B.evaluate(name => [...document.querySelectorAll('.cx-conv-label')].filter(e => (e.querySelector('.cx-conv-name')?.textContent ?? '').trim() === name).length, BOT);
+    // 再从名册点一次：还是同一段，不再打招呼
+    await sleep(1500);
+    await tap(B, '[data-shot="nav-bots"]');
+    await until(B, () => !!document.querySelector('[data-shot="bots-page"]'), '乙的机器人页');
+    await sleep(400);
+    check((await textOf(B, '.cx-roster-page')).includes(BOT), '乙的机器人名册的「团队的」里有它', (await B.evaluate(() => [...document.querySelectorAll('.cx-roster-group')].map(g => `${g.querySelector('.cx-roster-head')?.textContent.trim()}:${[...g.querySelectorAll('.cx-bot-card-name')].map(e => e.textContent.trim()).join(',')}`).join(' / '))));
+    await shot(B, '37-b-bots-roster');
+    await clickReal(B, '.cx-bot-card-main', BOT, '名册上的卡片', false);
+    await until(B, () => !!document.querySelector('.cx-bot-head'), '进入和它的对话');
+    await sleep(LLM_DELAY + 1500);
+    check((await B.evaluate(() => document.querySelectorAll('.cx-msg-ai').length)) === 1 && (await rowsOfBot()) === 1, '再从名册点一次：还是同一段对话，不再打招呼', `${await rowsOfBot()} 段`);
+  });
+
+  await run('⑦ 群聊：拉进群、成员管理、被 @ 或被引用才回', async () => {
+    await tap(A, '[data-shot="nav-new"]');
+    await until(A, () => !!document.querySelector('.cx-pick-row'), '甲的新建会话');
+    await clickReal(A, '.cx-pick-link', '创建群聊室', '创建群聊室');
+    await until(A, () => !!document.querySelector('.cx-invite'), '建群的窗口');
+    await sleep(500);
+    await fill(A, '.cx-modal input[placeholder^="给这个群"]', ROOM);
+    await A.click('.cx-invite');
+    await A.keyboard.type(BOT);
+    await sleep(800);
+    const opts = await A.evaluate(() => [...document.querySelectorAll('.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option')].map(e => e.textContent.replace(/\s+/g, ' ').trim()));
+    check(opts.length === 1 && opts[0].includes(BOT) && !opts[0].includes('回车添加'), '邀请成员：敲一个名字，候选里就是这个人（不多出一项「回车添加」）', opts.join(' / '));
+    await A.keyboard.press('Enter');
+    await sleep(300);
+    await shot(A, '38-a-create-room');
+    // 焦点挪到别的输入框上，候选的浮层收起（多选框选完一个还开着，好接着选下一个）
+    await A.focus('.cx-modal input[placeholder^="给这个群"]');
+    await sleep(400);
+    const chips = await A.evaluate(() => [...document.querySelectorAll('.cx-invite-chip')].map(e => e.textContent.replace(/\s+/g, '').trim()));
+    check(chips.length === 1 && chips[0].includes(BOT), '回车选中它：只有一枚标签', chips.join(' / '));
+    await clickReal(A, '.cx-modal .ant-btn-primary', '创建房间', '创建房间');
+    await waitText(A, '[data-shot="head-title"]', '2 人', '群建立（甲和机器人）');
+    await waitText(A, '.cx-stage-body', '大家好，我是自我介绍。', '机器人进群的自我介绍', 25000);
+    check(true, '建群时把机器人拉进来：它做了自我介绍');
+    state.roomID = (await rowOf(A, ROOM)).replace('conv-', '');
+    await shot(A, '39-a-room-intro');
+    // 成员管理：群主把乙加进来
+    await tap(A, '[data-shot="head-more"]');
+    await until(A, () => [...document.querySelectorAll('.ant-dropdown-menu-item')].some(e => e.textContent.includes('群成员')), '「…」里的菜单');
+    await clickReal(A, '.ant-dropdown-menu-item', '群成员 · 2 人', '群成员', false);
+    await until(A, () => !!document.querySelector('.cx-members'), '群成员抽屉');
+    await sleep(500);
+    const before = await textOf(A, '.cx-members');
+    check(before.includes(BOT) && before.includes('群主') && before.includes('我'), '群成员抽屉：机器人、群主（我）都在', before.replace(/\n+/g, ' / ').slice(0, 80));
+    await A.click('.cx-member-search input');
+    await A.keyboard.type(NAME_B);
+    await A.waitForFunction(() => [...document.querySelectorAll('.ant-select-dropdown')].some(d => !d.classList.contains('ant-select-dropdown-hidden') && d.querySelector('.ant-select-item-option')), { timeout: 8000 });
+    await A.keyboard.press('Enter');
+    await waitText(A, '.cx-drawer-title', '3 人', '乙被加进来', 10000);
+    check((await textOf(A, '.cx-members')).includes(NAME_B), '群主搜索并添加成员：乙加进来了');
+    await shot(A, '40-a-members');
+    await closeOverlays(A);
+    // 乙打开群
+    await waitRow(B, ROOM);
+    await openConv(B, ROOM);
+    await waitText(B, '.cx-stage-body', '大家好，我是自我介绍。', '乙打开群，看到自我介绍');
+    check((await textOf(B, '[data-shot="head-title"]')).includes('3 人'), '乙那边：群里 3 个人');
+    // 普通消息：不回
+    const said0 = await botSays(B);
+    await send(B, '大家好');
+    await sleep(LLM_DELAY + 2500);
+    check((await botSays(B)) === said0, '乙发普通消息：机器人不回');
+    // 被 @ 才回，而且只回一次
+    await send(B, `@${BOT} 几点了`);
+    await waitBots(B, said0, '被 @ 以后回了一句', 25000);
+    const said1 = await botSays(B);
+    await sleep(LLM_DELAY + 1500);
+    const mentioned = `回复：${NAME_B}：@验收助手 几点了`;
+    check((await botSays(B)) === said1 && (await countIn(B, mentioned)) === 1, '乙 @ 它：回了一句（模型看到的是「名字：原话」），不多回', (await textOf(B, '.cx-msg-ai')).slice(-40).replace(/\n+/g, ' '));
+    await waitCount(A, mentioned, 1, '甲实时收到群里的消息', 8000);
+    await shot(B, '41-b-room-mention');
+    await shot(A, '41-a-room-mention');
+    // 引用它的消息回复：也算点到它
+    const quoted = await B.evaluate(name => [...document.querySelectorAll('.cx-msg-ai')].filter(e => e.querySelector('.cx-name-text')?.textContent.trim() === name).at(-1)?.querySelector('.cx-real .cx-text, .cx-text')?.textContent.trim(), BOT);
+    await hoverBubble(B, 'ai', quoted);
+    await action(B, 'message');
+    await until(B, () => !!document.querySelector('[data-shot="reply-bar"]'), '回复条');
+    await send(B, '引用着问你');
+    await waitBots(B, said1, '引用它回复：它也回', 25000);
+    await waitCount(B, `回复：${NAME_B}：引用着问你`, 1, '回的是引用着问的那句', 5000);
+    check(true, '引用它的消息回复：它也回应');
+    await shot(B, '42-b-room-quote');
+  });
+
+  await run('⑦ 改回「私人」：退出群聊，别人再也看不到它', async () => {
+    await openConv(A, BOT);
+    // 点头像是「开 / 收起」切换：面板已经开着就不再点
+    if (!(await A.evaluate(() => !!document.querySelector('.cx-bot-profile')))) await tap(A, '[data-shot="bot-avatar"]');
+    await pickVisibility(A, '私人');
+    await sleep(300);
+    await clickReal(A, '[data-shot="bot-save"]', '保存', '保存');
+    await waitText(A, '.cx-bot-head', '私人', '顶栏的标签变回「私人」');
+    check(true, '改回「私人」并保存');
+    await shot(A, '43-a-bot-private-again');
+    await sleep(5500); // 等一轮会话列表
+    await B.reload({ waitUntil: 'domcontentloaded' });
+    await authed(B);
+    await openConv(B, ROOM);
+    await waitText(B, '.cx-stage-body', '大家好，我是自我介绍。', '乙重新打开群');
+    check((await textOf(B, '[data-shot="head-title"]')).includes('2 人'), '群里只剩下甲乙两个人（机器人退出了）', await textOf(B, '[data-shot="head-title"]'));
+    check((await botSays(B)) >= 3, '它在群里说过的话还在', `${await botSays(B)} 句`);
+    // 乙那段私聊：历史还在，但它不再回
+    await openConv(B, BOT);
+    const said = await botSays(B);
+    await sleep(800);
+    await send(B, '还在吗');
+    await sleep(LLM_DELAY + 2500);
+    check((await botSays(B)) === said, '乙在私聊里说话：它不回了（界面不报错）');
+    await tap(B, '[data-shot="nav-new"]');
+    await until(B, () => !!document.querySelector('.cx-pick-row'), '乙的新建会话');
+    await sleep(500);
+    const names = await pickNames(B);
+    check(!names.some(t => t.includes(BOT)), '乙的「新建会话」里不再有它', names.join(' / '));
+    await closeOverlays(B);
+    const dm = await apiAs(B, 'POST', '/api/conversations/with', { peer_id: state.botID });
+    check(dm.status !== 200, '乙再也打不开和它的私聊', `POST /with → ${dm.status}`);
+    await shot(B, '44-b-after-private');
+    // 甲自己的私聊照常
+    await openConv(A, BOT);
+    const saidA = await botSays(A);
+    await send(A, '你还在吧');
+    await waitBots(A, saidA, '甲的机器人照常回', 25000);
+    check(true, '甲自己的私聊照常回复');
+  });
+
+  await run('机器人回不了话：对话里提示「模型暂时没有回应」', async () => {
+    const said = await botSays(A);
+    await send(A, '请失败一次');
+    await waitToast(A, '模型暂时没有回应', '失败的提示', LLM_DELAY + 10000);
+    await sleep(600);
+    check((await botSays(A)) === said, '模型出错时提示「模型暂时没有回应，请稍后再试」，对话里不多出半句', (await toastText(A)).slice(0, 40));
+    await shot(A, '45-a-bot-failed');
+    // 接着问，照常回
+    await send(A, '再问一句');
+    await waitBots(A, said, '再问照常回', 25000);
+    check(true, '下一条照常回复');
+  });
+
+  // ================= ⑥ 旧界面同时在线 =================
+  await run('⑥ 旧界面同时在线：互不影响', async () => {
+    C = await newPage('丙');
+    const legacyShown = () => until(C, () => !document.getElementById('appView').classList.contains('hidden') && document.getElementById('authView').classList.contains('hidden'), '旧界面进入主界面');
+    const legacyMessages = () => C.evaluate(() => document.getElementById('messages').innerText);
+    await C.goto(BASE + '/?ui=legacy', { waitUntil: 'domcontentloaded' });
+    await until(C, () => !document.getElementById('authView').classList.contains('hidden'), '旧界面的登录页');
+    await C.click('#tabRegister');
+    await sleep(800);
+    await C.evaluate(() => { document.getElementById('regName').value = ''; });
+    await C.type('#regName', '老界面丙');
+    await C.type('#regPassword', 'password123');
+    await C.click('#registerForm button[type=submit]');
+    await legacyShown();
+    await sleep(1500); // 等插件脚本加载完
+    await shot(C, '50-c-legacy-main');
+    // 丙用旧界面给甲发消息
+    await C.click('#btnNewConv');
+    for (let i = 0; i < 100; i++) {
+      if (await C.evaluate(name => [...document.querySelectorAll('.picker-panel button')].find(e => e.textContent.trim() === name)?.click(), NAME_A)) break;
+      await sleep(100);
+    }
+    await until(C, () => !!state.cur, '丙的会话建立', 8000);
+    await C.evaluate(() => { document.getElementById('input').value = ''; });
+    await C.type('#input', '旧界面发来的');
+    await C.evaluate(() => document.getElementById('btnSend').click());
+    // 甲在新界面里收到
+    const rowC = await waitRow(A, '老界面丙');
+    await A.evaluate(sel => document.querySelector(sel)?.click(), `[data-shot="${rowC}"]`);
+    await waitCount(A, '旧界面发来的', 1, '新界面收到旧界面发来的消息');
+    check(true, '旧界面发、新界面收');
+    await send(A, '新界面回你的');
+    for (let i = 0; i < 100 && !(await legacyMessages()).includes('新界面回你的'); i++) await sleep(100);
+    check((await legacyMessages()).includes('新界面回你的'), '新界面发、旧界面收');
+    // 同时乙还在给甲发：两个界面、三个人互不影响
+    await openConv(B, NAME_A, state.convAB);
+    await send(B, '乙也还在');
+    await openConv(A, NAME_B, state.convAB);
+    await waitCount(A, '乙也还在', 1, '乙的消息照常到');
+    check(true, '同一个账号之外的第二个人照常收发，三方互不影响');
+    await shot(A, '51-a-alongside-legacy');
+    await shot(C, '52-c-legacy-chat');
+  });
+
+  // ================= 搜索 =================
+  await run('搜索当前会话', async () => {
+    await openConv(A, NAME_B, state.convAB);
+    await A.keyboard.down('Control');
+    await A.keyboard.press('p');
+    await A.keyboard.up('Control');
+    await until(A, () => !!document.querySelector('.cx-search'), '搜索面板');
+    await clickReal(A, '.cx-search-bar .ant-segmented-item', '当前会话', '范围');
+    await A.type('.cx-search-input input', '断线期间');
+    await until(A, () => document.querySelectorAll('.cx-search-hit').length >= 3, '搜到三条', 10000);
+    const hits = await A.evaluate(() => [...document.querySelectorAll('.cx-search-hit')].map(e => e.textContent.replace(/\s+/g, ' ').trim()));
+    check(hits.length === 3 && hits[0].includes(NAME_B), 'Ctrl+P 搜当前会话：按服务端的搜索结果列出三条，带是谁说的', hits[0].slice(0, 60));
+    await shot(A, '60-a-search');
+    await clickReal(A, '.cx-search-hit', '', '第一条结果', false);
+    await until(A, () => !document.querySelector('.cx-search'), '面板关上');
+    await sleep(800);
+    check((await countIn(A, '断线期间的第 1 条')) === 1, '点一条结果：回到对话里');
+  });
+
+  // ================= 思考伪装 =================
+  await run('思考伪装·最高档：对话是技术文稿，圆孔里才是原文；侧栏、引用、回复条都不漏', async () => {
+    await openConv(A, NAME_B, state.convAB);
+    // 这段会话里眼下只有最近的 200 条（上面铺的「历史消息」）；往前翻一页，前头互发的那些才在页面里
+    await A.evaluate(() => {
+      document.querySelector('.ant-bubble-list-scroll-box').scrollTop = 0;
+    });
+    await until(A, () => document.querySelectorAll('.cx-msg').length > 230, '翻出更早的那些', 10000);
+    await sleep(800);
+    const rowAB = `[data-shot="conv-${state.convAB}"]`;
+    await openTool(A, 'tool-effort');
+    await clickReal(A, '.ant-segmented-item', '最高', '思考强度');
+    await until(A, () => document.querySelector('.cx-work')?.getAttribute('data-effort') === 'max' && !!document.querySelector('.cx-msg-ai .cx-stack.is-covered'), '切成密文', 8000);
+    const cover = await A.evaluate(() => {
+      const stacks = [...document.querySelectorAll('.cx-msg-ai .cx-stack.is-covered')];
+      const text = (s, sel) => s.querySelector(sel)?.textContent.trim() ?? '';
+      // 外面那一层和里面原文一字不差 = 漏了。（不能拿「密文里有没有某个词」来判断：密文是技术文稿，本来就会出现「收到」这种词）
+      return { n: stacks.length, real: stacks.some(s => text(s, '.cx-real').includes('收到')), leak: stacks.some(s => text(s, '.cx-cover') === text(s, '.cx-real')) };
+    });
+    check(cover.n >= 5 && cover.real && !cover.leak, `别人的 ${cover.n} 条消息：外面是技术文稿，原文只在里面一层`, JSON.stringify(cover));
+    const excerpt = (await rowInfo(A, rowAB))?.excerpt ?? '';
+    // 摘要是密文：不是那几句原文。只按整句比，「收到」那条单独按整条比
+    const secrets = ['网回来了', '引用着回你一句', '乙也还在', '甲不在时收到的', '回手机上的'];
+    check(excerpt.length > 20 && excerpt !== '收到' && !secrets.some(t => excerpt.includes(t)), '侧栏的摘要也是密文', excerpt.slice(0, 40));
+    // 自己的消息：密文和原文一样长，位置不变
+    const own = await A.evaluate(() => [...document.querySelectorAll('.cx-msg-own .cx-stack.is-covered')].map(s => ({ real: s.querySelector('.cx-real .cx-text')?.textContent ?? '', cover: s.querySelector('.cx-cover .cx-text')?.textContent ?? '' })));
+    check(own.length >= 3 && own.every(o => Array.from(o.real).length === Array.from(o.cover.replace(' [image]', '')).length), `自己的 ${own.length} 条：换成一样长的密文`, '');
+    await shot(A, '61-a-cover-on');
+    // 鼠标移上去：圆孔里是原文
+    await hoverBubble(A, 'ai', '收到');
+    await until(A, () => !!document.querySelector('.cx-stack.is-reveal'), '圆孔亮了', 5000);
+    check(true, '鼠标移到消息上：圆孔里是原文');
+    await shot(A, '62-a-cover-hover');
+    // 引用的浮层、回复条：也是密文
+    await hoverBubble(A, 'ai', '引用着回你一句');
+    await action(A, '查看被引用的消息', { hover: true });
+    await until(A, () => !!document.querySelector('.cx-quote-pop-text'), '引用浮出来', 5000);
+    const quoted = await textOf(A, '.cx-quote-pop-text');
+    // 被引用的是甲自己那句「你好，乙」：自己的消息换成一样长的密文
+    check(quoted !== '你好，乙' && quoted.length === '你好，乙'.length, '悬停「回应」浮出来的那句也是密文（自己那句换成一样长的）', quoted);
+    await shot(A, '63-a-cover-quote');
+    await A.mouse.move(700, 40);
+    await sleep(300);
+    await action(A, 'message');
+    await until(A, () => !!document.querySelector('[data-shot="reply-bar"]'), '回复条');
+    const bar = await textOf(A, '[data-shot="reply-bar"]');
+    check(!bar.includes('引用着回你一句') && bar.includes(NAME_B), '回复条上也是密文（只露出是谁说的）', bar.replace(/\n+/g, ' ').slice(0, 50));
+    await shot(A, '64-a-cover-reply-bar');
+    await clickReal(A, '[aria-label="取消回复"]', '取消回复', '取消回复');
+    await sleep(300);
+    // 关掉以后原文回来
+    await openTool(A, 'tool-effort');
+    await clickReal(A, '.ant-segmented-item', '关闭', '思考强度');
+    await until(A, () => document.querySelector('.cx-work')?.getAttribute('data-effort') === 'off' && !document.querySelector('.cx-stack.is-covered'), '回到原文', 8000);
+    check((await countIn(A, '引用着回你一句')) === 1, '关掉以后显示真实对话');
+    await A.mouse.click(700, 150);
+    await sleep(500);
+  });
+
+  // ================= 侧栏的三种状态（B2） =================
+  await run('侧栏的状态（B2）：未读只有小圆点、正在输入、生成中的微光', async () => {
+    await ensureUncovered(A);
+    const rowAB = `[data-shot="conv-${state.convAB}"]`;
+    const rowBot = `[data-shot="conv-${(await rowOf(A, BOT))?.replace('conv-', '')}"]`;
+    // 甲在和机器人的私聊里；乙在主对话里说话 → 甲的侧栏那一行是小圆点
+    await openConv(B, NAME_A, state.convAB);
+    await openConv(A, BOT);
+    await send(B, '甲不在时收到的');
+    await waitUntil(async () => (await rowInfo(A, rowAB))?.unread === true, '未读的小圆点', 15000);
+    const unread = await rowInfo(A, rowAB);
+    check(unread.unread && !/\d/.test(unread.excerpt) && unread.excerpt === '乙也还在', '有没读的：名字那一行不显示数字，摘要行右边一个小圆点', JSON.stringify(unread));
+    await shot(A, '70-b2-unread-desktop');
+    // 乙一直在输入（不发送）：甲那一行写「小满乙正在输入…」，这时不算未读
+    await B.focus(inputOf(B));
+    let typing = null;
+    for (let i = 0; i < 14 && !typing; i++) {
+      await B.keyboard.type('还');
+      await sleep(400);
+      for (let j = 0; j < 3; j++) {
+        const info = await rowInfo(A, rowAB);
+        if (info?.busy === 'typing') {
+          typing = info;
+          break;
+        }
+        await sleep(150);
+      }
+    }
+    check(!!typing && typing.excerpt === `${NAME_B}正在输入…` && !typing.unread, '真人在输入：摘要的位置写「某某正在输入…」，不再算未读', typing ? JSON.stringify(typing) : '列表的两轮轮询里没碰到');
+    await shot(A, '71-b2-typing-desktop');
+    await B.focus(inputOf(B));
+    await B.keyboard.down('Control');
+    await B.keyboard.press('KeyA');
+    await B.keyboard.up('Control');
+    await B.keyboard.press('Backspace');
+    // 机器人在生成回答：甲不在那段会话里，那一行的位置是一条流动的微光
+    const botConv = (await apiAs(A, 'GET', '/api/conversations')).json.conversations.find(c => c.peer_id === state.botID)?.id;
+    await apiAs(A, 'POST', `/api/conversations/${botConv}/send`, { content: '慢慢想：讲讲你自己', client_msg_id: 'slow-1' });
+    let working = null;
+    for (let i = 0; i < 90 && !working; i++) {
+      const info = await rowInfo(A, rowBot);
+      if (info?.busy === 'bot') working = info;
+      else await sleep(200);
+    }
+    check(!!working && working.excerpt === '〔微光〕' && !working.unread, '机器人在生成回答：那一行的位置是一条流动的微光条，不显示数字', working ? JSON.stringify(working) : '等了 18 秒没出现');
+    await shot(A, '72-b2-bot-working-desktop');
+    await A.screenshot({ path: path.join(SHOTS, '72-b2-bot-working-sidebar.png'), clip: { x: 0, y: 60, width: 304, height: 340 } });
+    say('  📷 72-b2-bot-working-sidebar.png');
+    await sleep(13000); // 等它答完
+    await waitUntil(async () => (await rowInfo(A, rowBot))?.busy !== 'bot', '答完以后微光消失', 15000);
+    check(true, '答完以后微光消失，换成那句回复');
+    // 处理中的行不算未读：刚才那段时间里没有亮过圆点
+    const after = await rowInfo(A, rowAB);
+    check(after.unread === true, '另一段没读的会话照旧亮着圆点', JSON.stringify(after));
+    await openConv(A, NAME_B);
+  });
+
+  /** 把页面里的时钟往后拨 offset 毫秒（只动页面里看到的「现在」，服务端的时间改不了） */
+  async function shiftClock(page, offset) {
+    await page.evaluateOnNewDocument(offset => {
+      const RealDate = Date;
+      class ShiftedDate extends RealDate {
+        constructor(...args) {
+          if (args.length === 0) super(RealDate.now() + offset);
+          else super(...args);
+        }
+        static now() {
+          return RealDate.now() + offset;
+        }
+      }
+      window.Date = ShiftedDate;
+    }, offset);
+  }
+  const sideTimes = page => page.evaluate(() => [...document.querySelectorAll('.cx-conv-time')].map(e => e.textContent.trim()));
+
+  await run('侧栏的相对天数（B2）：今天、昨天、周几、N 天前、N 周前', async () => {
+    const tokenA = await A.evaluate(() => localStorage.getItem('cngp_token'));
+    const day = 86400000;
+    const weekday = new Date().getDay(); // 0 周日 … 6 周六
+    const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'];
+    // 往后拨不改变「那一天是星期几」：星期一到星期五拨两天，落在这一周里，是「周几」；
+    // 星期六、星期日拨两天就跨周了，是「2 天前」。另一种写法要到铺好的样例里去看（下面第二张）
+    const cases = [
+      [0, '今天'],
+      [1, '昨天'],
+      [2, weekday >= 1 && weekday <= 5 ? '周' + WEEKDAYS[weekday] : '2 天前'],
+      [8, '1 周前'],
+      [21, '3 周前'],
+    ];
+    for (const [days, want] of cases) {
+      const P = await newPage('钟');
+      await shiftClock(P, days * day);
+      await P.goto(BASE + '/', { waitUntil: 'domcontentloaded' });
+      await P.evaluate(t => localStorage.setItem("cngp_token", t), tokenA);
+      await P.reload({ waitUntil: 'domcontentloaded' });
+      await authed(P);
+      await sleep(1500);
+      const times = await P.evaluate(() =>
+        [...document.querySelectorAll('.cx-conv-label')].map(e => (e.querySelector('.cx-conv-name')?.textContent.trim() ?? '') + '=' + (e.querySelector('.cx-conv-time')?.textContent.trim() ?? '')).join('  '),
+      );
+      check(times.includes('=' + want), '把时钟拨到 ' + days + ' 天后：那一行写「' + want + '」', times);
+      await P.screenshot({ path: path.join(SHOTS, '73-b2-days-' + days + '.png'), clip: { x: 0, y: 0, width: 420, height: 520 } });
+      say('  📷 73-b2-days-' + days + '.png');
+      await P.close();
+    }
+    if (SEED_TOKEN) {
+      // Go 测试铺好的样例账号：几段会话的最后一条分别在今天、昨天、前两天到前六天、上周、三周前。
+      // 今天是星期几决定哪几种写得出来，所以看两次：原样一次，时钟再往后拨一次。
+      // 星期一、星期二原样看不见「周几」：拨到星期四，今天和昨天那两段就成了这一周里的周几；
+      // 星期日原样看不见「N 天前」：拨两天，前几天那几段就跨周了
+      const seen = [];
+      for (const [days, name] of [
+        [0, '74-b2-days-all-desktop'],
+        [weekday === 1 || weekday === 2 ? 4 - weekday : 2, '75-b2-days-all-shifted-desktop'],
+      ]) {
+        const P = await newPage('样');
+        if (days) await shiftClock(P, days * day);
+        await P.goto(BASE + '/', { waitUntil: 'domcontentloaded' });
+        await P.evaluate(t => localStorage.setItem("cngp_token", t), SEED_TOKEN);
+        await P.reload({ waitUntil: 'domcontentloaded' });
+        await authed(P);
+        await sleep(1500);
+        const times = await sideTimes(P);
+        seen.push(times);
+        await shot(P, name);
+        await P.close();
+      }
+      const has = re => seen.some(times => times.some(t => re.test(t)));
+      check(
+        has(/^今天$/) && has(/^昨天$/) && has(/^周[一二三四五六日]$/) && has(/^\d+ 天前$/) && has(/^\d+ 周前$/),
+        '铺好的样例：今天 / 昨天 / 周几 / N 天前 / N 周前，五种写法都见过',
+        seen.map(times => times.join(' ')).join('  ｜  时钟拨过后：'),
+      );
+    }
+  });
+  // ================= 桌面端（照约定模拟） =================
+  await run('桌面端（照约定模拟标记）：真玻璃、拖动区、给系统按钮让位', async () => {
+    const tokenA = await A.evaluate(() => localStorage.getItem('cngp_token'));
+    const openDesktop = async query => {
+      const P = await newPage('桌');
+      await P.goto(`${BASE}/?${query}`, { waitUntil: 'domcontentloaded' });
+      await P.evaluate(t => localStorage.setItem('cngp_token', t), tokenA);
+      await P.reload({ waitUntil: 'domcontentloaded' });
+      await authed(P);
+      await sleep(1500);
+      return P;
+    };
+    // Windows 11：亚克力 + 系统按钮盖在右上角（占 136）
+    const D = await openDesktop('desktop=acrylic&controls=overlay&caption=136');
+    const read = () =>
+      D.evaluate(() => {
+        const css = sel => getComputedStyle(document.querySelector(sel));
+        return {
+          desktop: document.documentElement.classList.contains('is-desktop'),
+          material: document.documentElement.dataset.desktopMaterial,
+          sidebar: css('.cx-sidebar').backgroundColor,
+          body: getComputedStyle(document.body).backgroundColor,
+          shell: css('.cx-shell').backgroundColor,
+          wallpaperLeft: css('.cx-wallpaper').left,
+          wallpaperImage: css('.cx-wallpaper').backgroundImage,
+          stage: css('.cx-work').backgroundColor,
+          headDrag: document.querySelector('.cx-head').hasAttribute('data-app-drag'),
+          brandDrag: document.querySelector('.cx-side-brand').hasAttribute('data-app-drag'),
+          headPadRight: css('.cx-head').paddingRight,
+          headRightEdge: Math.round(document.querySelector('.cx-head-actions').getBoundingClientRect().right),
+          vw: window.innerWidth,
+          inputGlass: css('.cx-sender').backgroundColor,
+        };
+      });
+    const s = await read();
+    check(s.desktop && s.material === 'acrylic', '认出桌面端：html 上有 is-desktop 和材质标记', JSON.stringify({ desktop: s.desktop, material: s.material }));
+    check(s.sidebar === 'rgba(12, 10, 18, 0.45)' && s.body === 'rgba(0, 0, 0, 0)' && s.shell === 'rgba(0, 0, 0, 0)', '有系统材质时：侧栏是压了一层暗色的透明面，body 和壳子不铺底色', `侧栏 ${s.sidebar}，body ${s.body}`);
+    check(s.wallpaperLeft === '304px' && s.wallpaperImage !== 'none' && s.stage === 'rgba(13, 14, 20, 0.84)', '壁纸只画在侧栏右边那块（对话区），对话区照旧是不透明的', `壁纸 left ${s.wallpaperLeft}`);
+    check(s.headDrag && s.brandDrag, '对话区顶栏和侧栏的品牌行标了 data-app-drag（拖动窗口的区域）');
+    // 登录页（没有登录态的窗口）和内嵌页的页头：也是拖窗口的地方
+    const L = await newPage('桌·登录');
+    await L.goto(`${BASE}/?desktop=acrylic&controls=overlay&caption=136`, { waitUntil: 'domcontentloaded' });
+    await until(L, () => !!document.querySelector('.cx-auth'), '登录页', 8000);
+    await sleep(600);
+    const authDrag = await L.evaluate(() => {
+      const el = document.querySelector('.cx-auth-drag');
+      if (!el) return null;
+      const b = el.getBoundingClientRect();
+      return { drag: el.hasAttribute('data-app-drag'), x: b.left, y: b.top, w: b.width, h: b.height };
+    });
+    check(!!authDrag && authDrag.drag && authDrag.x === 0 && authDrag.y === 0 && authDrag.w === 1440 && authDrag.h === 40, '登录页：顶上通栏 40 高的一条是拖窗口的地方', JSON.stringify(authDrag));
+    await shot(L, '84-b4-desktop-auth-simulated');
+    await L.close();
+    await tap(D, '[data-shot="nav-bots"]');
+    await until(D, () => !!document.querySelector('[data-shot="bots-page"]'), '机器人页', 5000);
+    const pageDrag = await D.evaluate(() => document.querySelector('.cx-page-head')?.hasAttribute('data-app-drag'));
+    check(pageDrag, '机器人页这类内嵌页：页头也标了拖窗口的区域');
+    await D.evaluate(() => document.querySelector('.cx-page-head .ant-btn')?.click());
+    await sleep(600);
+    check(s.headPadRight === '136px' && s.vw - s.headRightEdge >= 136, 'Windows 的系统按钮：顶栏右侧让出系统说的宽度（136），自己的按钮不伸进去', `padding-right ${s.headPadRight}，按钮离窗口右边 ${s.vw - s.headRightEdge}`);
+    // 壁纸底下垫一张浅色的「桌面」，看得见玻璃的样子
+    await D.evaluate(() => {
+      document.documentElement.style.background = 'linear-gradient(120deg, #8fb3dd 0%, #e8dfd0 48%, #a9c29a 100%)';
+    });
+    await sleep(300);
+    await shot(D, '80-b4-desktop-acrylic-simulated');
+    // 右侧挂着机器人设置面板时，面板的标题栏也让开
+    await D.evaluate(() => [...document.querySelectorAll('.cx-conv-label')].find(e => e.textContent.includes('验收助手'))?.click());
+    await sleep(1200);
+    await tap(D, '[data-shot="bot-avatar"]');
+    await until(D, () => !!document.querySelector('.cx-bot-profile'), '设置面板', 5000);
+    await sleep(500);
+    const panelPad = await D.evaluate(() => getComputedStyle(document.querySelector('.cx-bot-panel .ant-drawer-header')).paddingRight);
+    check(panelPad === '144px', '机器人设置面板挂在右边时，它的标题栏也让开系统按钮', `padding-right ${panelPad}`);
+    await shot(D, '81-b4-desktop-panel-caption');
+    await D.close();
+    // macOS：红绿灯在左上角
+    const M = await openDesktop('desktop=vibrancy&controls=traffic');
+    const mac = await M.evaluate(() => {
+      const brand = document.querySelector('.cx-side-brand');
+      const r = getComputedStyle(brand);
+      return { padLeft: r.paddingLeft, bg: r.backgroundColor };
+    });
+    check(mac.padLeft === '84px' && mac.bg === 'rgb(13, 14, 20)', 'macOS：红绿灯在左上角，侧栏的品牌行让出位置，底下是深色', JSON.stringify(mac));
+    await M.evaluate(() => {
+      document.documentElement.style.background = 'linear-gradient(160deg, #d9c7a8, #7d94b0)';
+    });
+    await sleep(300);
+    await shot(M, '82-b4-desktop-traffic-simulated');
+    await M.close();
+    // 材质不可用：退回壁纸
+    const N = await openDesktop('desktop=none');
+    const none = await N.evaluate(() => {
+      const css = sel => getComputedStyle(document.querySelector(sel));
+      return { sidebar: css('.cx-sidebar').backgroundColor, wallpaperLeft: css('.cx-wallpaper').left, shell: css('.cx-shell').backgroundColor };
+    });
+    check(none.sidebar === 'rgba(26, 29, 42, 0.72)' && none.wallpaperLeft === '0px' && none.shell !== 'rgba(0, 0, 0, 0)', '材质不可用（none）：一条都不生效，照常铺壁纸', JSON.stringify(none));
+    await shot(N, '83-b4-desktop-none');
+    await N.close();
+    // 普通浏览器：没有标记，什么都没变
+    const plain = await A.evaluate(() => ({ desktop: document.documentElement.classList.contains('is-desktop'), sidebar: getComputedStyle(document.querySelector('.cx-sidebar')).backgroundColor, wallpaperLeft: getComputedStyle(document.querySelector('.cx-wallpaper')).left }));
+    check(!plain.desktop && plain.sidebar === 'rgba(26, 29, 42, 0.72)' && plain.wallpaperLeft === '0px', '普通浏览器里没有这些标记：照常用壁纸', JSON.stringify(plain));
+  });
+
+  // ================= 手机 =================
+  await run('手机：登录页、侧栏、对话、图标按钮、面板', async () => {
+    const P = await newPage('机', true);
+    await P.goto(BASE + '/', { waitUntil: 'domcontentloaded' });
+    await until(P, () => !!document.querySelector('.cx-auth-form'), '手机上的登录页');
+    await sleep(600);
+    await shot(P, '90-m-auth');
+    await clickReal(P, '.cx-auth .ant-segmented-item', '注册', '页签');
+    await sleep(900);
+    await fill(P, '.cx-auth-form input[autocomplete="username"]', '手机戊');
+    await P.type('.cx-auth-form input[type="password"]', 'password123');
+    await tap(P, '.cx-auth-submit');
+    await authed(P);
+    await sleep(1200);
+    await shot(P, '91-m-welcome');
+    // 侧栏抽屉
+    await tap(P, '[data-shot="menu"]');
+    await until(P, () => !!document.querySelector('.cx-side-drawer .cx-sidebar'), '侧栏抽屉');
+    await sleep(700);
+    await shot(P, '92-m-sidebar');
+    await P.keyboard.press('Escape');
+    await sleep(500);
+    // 给乙发一条，进入对话
+    await tap(P, '[data-shot="model-trigger"]');
+    await until(P, () => !!document.querySelector('[data-shot="popup-model"]'), '模型面板');
+    await clickReal(P, '.ant-dropdown-menu-item', NAME_B, '选乙', false);
+    await until(P, () => !!document.querySelector('[data-shot="sender"] textarea'), '选好了');
+    await sleep(600);
+    await send(P, '手机上发来的');
+    await until(P, () => document.querySelectorAll('.cx-msg-own').length >= 1, '手机上发出去');
+    await sleep(800);
+    await shot(P, '93-m-chat');
+    // 三枚图标按钮和它们的面板
+    await openTool(P, 'tool-project');
+    await sleep(400);
+    await shot(P, '94-m-project-menu');
+    await P.mouse.click(200, 120);
+    await sleep(500);
+    await openTool(P, 'tool-effort');
+    await sleep(400);
+    await shot(P, '95-m-effort');
+    await P.touchscreen.tap(200, 120);
+    await sleep(500);
+    // 乙回了，手机上回到对话里看得到
+    await openConv(B, '手机戊');
+    await send(B, '回手机上的');
+    await waitCount(P, '回手机上的', 1, '手机上实时收到');
+  check(true, '手机上和电脑上一样实时收到');
+    await shot(P, '96-m-chat-reply');
+    await tap(P, '[data-shot="menu"]');
+    await until(P, () => !!document.querySelector('.cx-side-drawer .cx-sidebar'), '侧栏抽屉');
+    await sleep(600);
+    const row = await rowInfo(P, `[data-shot="conv-${(await rowOf(P, NAME_B))?.replace('conv-', '')}"]`);
+  check(!!row && row.time === '今天' && !/\d/.test(row.excerpt), '手机侧栏：相对天数，不显示几点几分', JSON.stringify(row));
+    await shot(P, '97c-m-sidebar-conv');
+    await P.keyboard.press('Escape');
+    await sleep(500);
+    await P.close();
+
+    // 甲的账号在手机上：侧栏的三种状态（没读的圆点、正在输入、生成中的微光）、和机器人的对话、设置面板
+    const Q = await newPage('机甲', true);
+    await Q.goto(BASE + '/', { waitUntil: 'domcontentloaded' });
+    await until(Q, () => !!document.querySelector('.cx-auth-form'), '登录页');
+    await fillLogin(Q, NAME_A, 'password123');
+    await tap(Q, '.cx-auth-submit');
+    await authed(Q);
+    await sleep(1500);
+    // 侧栏抽屉开着：底下那段会话虽然还选中着，但人看的是侧栏。乙在和甲的主对话里说话 → 小满乙那一行亮起圆点
+    await openConv(B, NAME_A, state.convAB);
+    await tap(Q, '[data-shot="menu"]');
+    await until(Q, () => !!document.querySelector('.cx-side-drawer .cx-sidebar'), '甲的侧栏抽屉');
+    await sleep(700);
+    const rowAB = `[data-shot="conv-${state.convAB}"]`;
+    const rowBotM = `[data-shot="conv-${(await apiAs(A, 'GET', '/api/conversations')).json.conversations.find(c => c.peer_id === state.botID)?.id ?? ''}"]`;
+    await send(B, '甲不在时收到的');
+    await waitUntil(async () => (await rowInfo(Q, rowAB))?.unread === true, '手机侧栏里亮起未读的圆点', 15000);
+    const unreadM = await rowInfo(Q, rowAB);
+    check(unreadM.time === '今天' && !/\d/.test(unreadM.excerpt) && unreadM.excerpt === '甲不在时收到的', '手机侧栏：没在看的时候来了消息，这一行亮起未读的小圆点，右上角是相对天数', JSON.stringify(unreadM));
+    await shot(Q, '97-m-sidebar-unread');
+    // 乙一直在输入（不发送）
+    await B.focus(inputOf(B));
+    let typingM = null;
+    for (let i = 0; i < 14 && !typingM; i++) {
+      await B.keyboard.type('还');
+      await sleep(400);
+      for (let j = 0; j < 3; j++) {
+        const info = await rowInfo(Q, rowAB);
+        if (info?.busy === 'typing') typingM = info;
+        else await sleep(150);
+      }
+    }
+    check(!!typingM && typingM.excerpt === `${NAME_B}正在输入…` && !typingM.unread, '手机侧栏：真人在输入时写「某某正在输入…」，不再算未读', typingM ? JSON.stringify(typingM) : '两轮轮询里没碰到');
+    await shot(Q, '97b-m-sidebar-typing');
+    await B.focus(inputOf(B));
+    await B.keyboard.down('Control');
+    await B.keyboard.press('KeyA');
+    await B.keyboard.up('Control');
+    await B.keyboard.press('Backspace');
+    await sleep(800);
+    // 机器人在生成回答：让甲的那个机器人慢慢想一条
+    await apiAs(A, 'POST', `/api/conversations/${rowBotM.replace('[data-shot="conv-', '').replace('"]', '')}/send`, { content: '慢慢想：手机上看你生成', client_msg_id: 'slow-mobile' });
+    let workingM = null;
+    for (let i = 0; i < 90 && !workingM; i++) {
+      const info = await rowInfo(Q, rowBotM);
+      if (info?.busy === 'bot') workingM = info;
+      else await sleep(200);
+    }
+    check(!!workingM && workingM.excerpt === '〔微光〕' && !workingM.unread, '手机侧栏：机器人在生成回答，那一行是一条流动的微光条，不显示数字', workingM ? JSON.stringify(workingM) : '等了 18 秒没出现');
+    await shot(Q, '98-m-sidebar-bot-working');
+    await waitUntil(async () => (await rowInfo(Q, rowBotM))?.busy !== 'bot', '手机上它答完', 25000);
+    // 和机器人的对话、设置面板
+    await Q.evaluate(sel => document.querySelector(sel)?.click(), rowBotM);
+    await until(Q, () => !!document.querySelector('.cx-bot-head'), '和机器人的对话');
+    await sleep(1200);
+    await shot(Q, '98b-m-bot-chat');
+    await tap(Q, '[data-shot="bot-avatar"]');
+    await until(Q, () => !!document.querySelector('.cx-bot-profile'), '设置面板');
+    await sleep(700);
+    await shot(Q, '99-m-bot-panel');
+    await Q.close();
   });
 } catch (e) {
   results.push([false, '脚本中途出错', stepName]);

@@ -19,16 +19,17 @@ function applyBot(bot: Bot) {
 export async function refreshBots(): Promise<void> {
   const my = sessionId();
   try {
-    const d = await api<{ enabled?: boolean; bots: ApiBot[] }>('/api/bots');
+    const d = await api<{ enabled?: boolean; bots: ApiBot[]; model_name?: string }>('/api/bots');
     if (my !== sessionId()) return;
     if (!d.enabled) {
       app.set({ bots: [], botsEnabled: false });
       return;
     }
+    const modelName = d.model_name || '本地模型';
     const bots = (d.bots ?? []).map(toBot);
     // 已经删掉的机器人留下的那段对话还要能画出来，所以那几条「已删除」的资料留着
     const stubs = app.get().bots.filter(b => b.deleted && !bots.some(x => x.id === b.id));
-    app.set({ bots: [...bots, ...stubs], botsEnabled: true });
+    app.set({ bots: [...bots, ...stubs], botsEnabled: true, modelName });
     notePeople(bots.map(b => ({ id: b.id, nickname: b.name, isBot: true, avatar: b.avatar, isTeam: b.isPublic })));
   } catch {
     // 网络不好：下一处用到名册的地方再取

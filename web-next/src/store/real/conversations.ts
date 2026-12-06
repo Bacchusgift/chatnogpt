@@ -209,7 +209,7 @@ export async function openConversation(id: string, opts: { botPanel?: boolean } 
   const s = app.get();
   const conv = s.convs.find(c => c.id === id) ?? null;
   if (s.activeId === id && s.history[id]?.loaded) {
-    app.set({ mobileSidebar: false, modal: null, botPanelOpen: opts.botPanel ? true : s.botPanelOpen });
+    app.set({ view: 'chat', mobileSidebar: false, modal: null, botPanelOpen: opts.botPanel ? true : s.botPanelOpen });
     return;
   }
   const my = ++openGen;

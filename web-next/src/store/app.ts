@@ -31,6 +31,7 @@ export const toggleDrawer = impl.toggleDrawer;
 export const openView = impl.openView;
 export const selectTarget = impl.selectTarget;
 export const startChatWith = impl.startChatWith;
+export const refreshDirectory = impl.refreshDirectory;
 export const sendMessage = impl.sendMessage;
 export const onTyped = impl.onTyped;
 export const toggleReaction = impl.toggleReaction;

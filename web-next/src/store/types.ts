@@ -267,6 +267,8 @@ export interface AppState {
   drafts: Record<string, string>;
   /** 这个站点开了机器人吗（没配模型就没开） */
   botsEnabled: boolean;
+  /** 这个站点的机器人用的是哪个模型（只有显示名，后端给的 model_name） */
+  modelName?: string;
 }
 
 /**
@@ -283,6 +285,8 @@ export interface AppApi {
   openView(view: View): void;
   selectTarget(id: string): void;
   startChatWith(peerId: string, opts?: { botPanel?: boolean; fresh?: boolean }): Promise<string>;
+  /** 把「新建会话」要用的名单（真人的名单、机器人的名册）对一遍。打开那个面板的时候调用；假数据是现成的，什么都不做 */
+  refreshDirectory(): Promise<void>;
   sendMessage(text: string): Promise<Gate>;
   onTyped(convId: string, msgId: string): void;
   toggleReaction(convId: string, msgId: string, emoji: string): Promise<Gate>;

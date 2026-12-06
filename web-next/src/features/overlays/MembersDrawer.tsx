@@ -152,6 +152,8 @@ export function MembersDrawer() {
               <div className="cx-label">添加成员</div>
               <AutoComplete
                 className="cx-member-search"
+                // 联想框默认不把第一个候选标成当前项，回车选不中；标上以后敲完名字直接回车就能加
+                defaultActiveFirstOption
                 value={query}
                 onChange={v => setQuery(String(v))}
                 options={hits.map(c => ({

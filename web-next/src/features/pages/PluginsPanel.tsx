@@ -63,7 +63,7 @@ export function PluginsPanel() {
 
   return (
     <div className="cx-page" data-shot="plugins-page">
-      <header className="cx-page-head">
+      <header className="cx-page-head" data-app-drag>
         <Button type="text" shape="circle" icon={<ArrowLeftOutlined />} aria-label="返回聊天" onClick={() => openView('chat')} />
         <div className="cx-page-title">
           <h1>插件</h1>

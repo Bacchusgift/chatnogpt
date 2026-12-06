@@ -1,0 +1,159 @@
+package main
+
+// 新界面的双账号验收，由 Go 测试带着跑：服务端和假模型都在这个测试里起（httptest，不连真实的模型和数据库），
+// 浏览器那一头是 web-next/scripts/verify/web-next-e2e.mjs——两个账号注册登录、互发消息、断网再连、图片、
+// 机器人、群聊、和旧界面同时在线，桌面和手机都截图。
+//
+// 默认不跑：要本机有 Chrome 或 Edge、装了 web-next 的依赖，一跑就是好几分钟。
+//
+//	CHATNOGPT_E2E_NEXT=1 go test -run TestWebNextEndToEnd .
+//
+// 截图和脚本的输出默认放系统临时目录下的 chatnogpt-e2e-next/；想放到别处：CHATNOGPT_E2E_SHOTS=某个目录。
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// e2eFakeReply 是假模型怎么回，和脚本里的 fakeReply 是同一套规矩（改一边要改另一边）：
+// 开场白、进群的自我介绍各说一句固定的，其余的把它收到的最后一句原样带回来。
+// 服务端把连着几句真人消息并成一段（换行隔开），群里每句前面还带着说话人的名字，所以只认最后一行。
+// 最后一行里有「请失败一次」就回 500，有「慢慢想」就想 12 秒。
+func e2eFakeReply(messages []llmMessage) (status int, text string, delay time.Duration) {
+	last := ""
+	for i := len(messages) - 1; i >= 0; i-- {
+		if messages[i].Role == "user" {
+			last = messages[i].Content
+			break
+		}
+	}
+	line := last
+	if i := strings.LastIndex(line, "\n"); i >= 0 {
+		line = line[i+1:]
+	}
+	if r := []rune(line); len(r) > 40 {
+		line = string(r[:40])
+	}
+	text = "回复：" + line
+	switch {
+	case strings.Contains(line, "开场白"):
+		text = "你好，我是开场白。"
+	case strings.Contains(line, "自我介绍"):
+		text = "大家好，我是自我介绍。"
+	}
+	switch {
+	case strings.Contains(line, "请失败一次"):
+		return http.StatusInternalServerError, "", 1500 * time.Millisecond
+	case strings.Contains(line, "慢慢想"):
+		return http.StatusOK, text, 12 * time.Second
+	}
+	return http.StatusOK, text, 1500 * time.Millisecond
+}
+
+// newE2EFakeLLM 起一个假的 OpenAI 接口：OpenAI 兼容的 chat/completions，每次「生成」要 1.5 秒。
+func newE2EFakeLLM(t *testing.T) *httptest.Server {
+	t.Helper()
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		var req fakeLLMRequest
+		_ = json.Unmarshal(raw, &req)
+		status, text, delay := e2eFakeReply(req.Messages)
+		time.Sleep(delay)
+		w.Header().Set("Content-Type", "application/json")
+		if status != http.StatusOK {
+			w.WriteHeader(status)
+			_, _ = io.WriteString(w, `{"error":{"message":"fake model failed on purpose"}}`)
+			return
+		}
+		content, _ := json.Marshal(text)
+		_, _ = fmt.Fprintf(w, `{"choices":[{"message":{"role":"assistant","content":%s},"finish_reason":"stop"}]}`, content)
+	}))
+	t.Cleanup(ts.Close)
+	return ts
+}
+
+// seedSidebarSample 铺一个「样例」账号：九段私聊，最后一条分别落在今天、昨天、前两天……前六天、上周、三周前。
+// 侧栏的相对天数按日历天算（今天、昨天、这一周里的写周几、再往前写几天前或几周前），所以铺这几天，
+// 不管星期几跑，能出现的几种都在同一个侧栏里。消息的时间是写进去那一刻的时钟：铺的时候把它拨到那一天的中午。
+func seedSidebarSample(t *testing.T, ts *httptest.Server) string {
+	t.Helper()
+	sample, _ := registerUID(t, ts, "e2e-sample", "样例甲")
+	real := now
+	defer func() { now = real }()
+	today := time.Now().In(time.Local)
+	for _, days := range []int{0, 1, 2, 3, 4, 5, 6, 8, 21} {
+		peer, peerID := registerUID(t, ts, fmt.Sprintf("e2e-peer-%d", days), fmt.Sprintf("样例%d天前", days))
+		conv := convIDOf(postOK(t, ts.URL, "/api/conversations/with", sample, map[string]any{"peer_id": peerID}))
+		// 今天的那条就是现在，其余是那一天的中午
+		at := time.Date(today.Year(), today.Month(), today.Day()-days, 12, 0, 0, 0, today.Location()).Unix()
+		if days == 0 {
+			at = real()
+		}
+		now = func() int64 { return at }
+		sendTo(t, ts, peer, conv, map[string]any{"content": fmt.Sprintf("这是 %d 天前的最后一条", days), "client_msg_id": fmt.Sprintf("e2e-seed-%d", days)})
+	}
+	return sample
+}
+
+func TestWebNextEndToEnd(t *testing.T) {
+	if os.Getenv("CHATNOGPT_E2E_NEXT") == "" {
+		t.Skip("默认不跑：设了 CHATNOGPT_E2E_NEXT=1 才跑（要本机有无头浏览器，要几分钟）")
+	}
+	script := filepath.Join(webNextSrcDir, "scripts", "verify", "web-next-e2e.mjs")
+	if _, err := os.Stat(script); err != nil {
+		t.Skipf("没有验收脚本（%v）", err)
+	}
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("本机没有 node")
+	}
+
+	quietLogs(t)
+	registerMimeTypes()
+	fake := newE2EFakeLLM(t)
+	st := testStore(t)
+	srv := newServerWithLLM(st, staticLLMSettings(&llmConfig{BaseURL: fake.URL + "/v1", Model: "fake-model-id", DisplayName: "GLM-5.3（演示）"}))
+	srv.ui, srv.uiPreview = uiNext, true
+	ts := httptest.NewServer(buildMux(srv))
+	t.Cleanup(ts.Close)
+	seed := seedSidebarSample(t, ts)
+
+	// 截图和脚本的输出放在一起：没指定就放系统临时目录下的 chatnogpt-e2e-next/（不自动清理，没通过时好回来看截图）
+	shots := os.Getenv("CHATNOGPT_E2E_SHOTS")
+	if shots == "" {
+		shots = filepath.Join(os.TempDir(), "chatnogpt-e2e-next")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, node, script)
+	cmd.Env = append(os.Environ(), "BASE="+ts.URL, "SEED_TOKEN="+seed, "SHOTS="+shots, "LOG="+filepath.Join(shots, "e2e.log"))
+	out, err := cmd.CombinedOutput()
+	report := string(out)
+	if strings.Contains(report, "没有找到 Chrome 或 Edge") {
+		t.Skip("本机没有 Chrome 或 Edge（可以用环境变量 CHROME 指定）")
+	}
+	if err != nil {
+		// 只留没通过的那几行和各个窗口的报错；全都在上面那个目录的 e2e.log 里
+		lines := []string{}
+		for _, line := range strings.Split(report, "\n") {
+			if strings.Contains(line, "✗") || strings.Contains(line, "出错") || strings.Contains(line, "错误") || strings.Contains(line, "HTTP ") || strings.HasPrefix(line, "====") {
+				lines = append(lines, line)
+			}
+		}
+		t.Fatalf("新界面的双账号验收没通过：%v\n%s\n（截图和完整的输出在 %s）", err, strings.Join(lines, "\n"), shots)
+	}
+	if i := strings.LastIndex(report, "\n==== "); i >= 0 {
+		t.Logf("双账号验收通过：%s", strings.TrimSpace(report[i:]))
+	}
+	t.Logf("截图在 %s", shots)
+}
