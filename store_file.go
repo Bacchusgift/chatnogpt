@@ -271,6 +271,7 @@ func (s *fileStore) SetConvDeleted(convID, userID string, deleted bool) error {
 	}
 	m.ArchivedAt = 0
 	m.UnreadCount = 0
+	m.PinnedAt = 0 // 删掉（还原回来）以后不再置顶
 	s.saveLocked()
 	return nil
 }
@@ -496,9 +497,10 @@ func (s *fileStore) ListConvs(userID string) []convSummary {
 		if !ok || m.DeletedAt != 0 {
 			continue
 		}
-		last := int64(0)
+		// 消息是按先后追加的，最后一个就是最新的一条
+		var lastMsg *Message
 		if n := len(c.Messages); n > 0 {
-			last = c.Messages[n-1].TS
+			lastMsg = c.Messages[n-1]
 		}
 		peerID, _ := s.peerOf(c, userID)
 		peerNick := ""
@@ -506,18 +508,18 @@ func (s *fileStore) ListConvs(userID string) []convSummary {
 			peerNick = s.d.Users[peerID].Nickname
 		}
 		_, peerBotDeleted := s.peerBotFlagsLocked(peerID)
-		out = append(out, convSummary{
+		row := convSummary{
 			ID: c.ID, Title: m.Title, Code: c.Code, Kind: c.Kind,
-			MemberCount: len(c.Members), CreatedAt: c.CreatedAt, LastTS: last, UnreadCount: m.UnreadCount, ArchivedAt: m.ArchivedAt,
-			PeerID: peerID, PeerNickname: peerNick, ProjectID: m.ProjectID, PeerBotDeleted: peerBotDeleted,
-		})
-	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].LastTS != out[j].LastTS {
-			return out[i].LastTS > out[j].LastTS
+			MemberCount: len(c.Members), CreatedAt: c.CreatedAt, UnreadCount: m.UnreadCount, ArchivedAt: m.ArchivedAt,
+			PeerID: peerID, PeerNickname: peerNick, ProjectID: m.ProjectID, PeerBotDeleted: peerBotDeleted, PinnedAt: m.PinnedAt,
 		}
-		return out[i].CreatedAt > out[j].CreatedAt
-	})
+		if lastMsg != nil {
+			row.LastTS = lastMsg.TS
+			row.setLastMessage(lastMsg)
+		}
+		out = append(out, row)
+	}
+	sortConvs(out)
 	return out
 }
 
@@ -561,10 +563,34 @@ func (s *fileStore) SetConvArchived(convID, userID string, archived bool) error 
 	if archived {
 		m.ArchivedAt = now()
 		m.UnreadCount = 0
+		m.PinnedAt = 0 // 归档的同时取消置顶
 	} else {
 		m.ArchivedAt = 0
 	}
 	s.saveLocked()
+	return nil
+}
+
+func (s *fileStore) SetConvPinned(convID, userID string, pinned bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.purgeExpiredArchivesLocked()
+	c := s.d.Convs[convID]
+	if c == nil {
+		return ErrNotFound
+	}
+	m := c.Members[userID]
+	if m == nil || m.DeletedAt != 0 {
+		return ErrNotFound
+	}
+	at := int64(0)
+	if pinned {
+		at = now()
+	}
+	if m.PinnedAt != at {
+		m.PinnedAt = at
+		s.saveLocked()
+	}
 	return nil
 }
 

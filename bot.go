@@ -301,6 +301,7 @@ func (e *botEngine) run(convID string, t *botTask) {
 	stop := e.startTyping(convID, t.botID, started)
 	text, err := e.generate(convID, t)
 	stop()
+	e.srv.typing.clear(convID, t.botID) // 回复马上发出（或者这一轮失败了）：侧栏里它不再是「处理中」
 	if err != nil {
 		e.abort(convID, t, err)
 		return
@@ -374,6 +375,7 @@ func (e *botEngine) typing(convID, botID string, started time.Time) {
 		"elapsed_ms": time.Since(started).Milliseconds(),
 	})
 	e.srv.hub.broadcast(convID, payload, nil)
+	e.srv.typing.touch(convID, bot.ID, botTypingHold()) // 侧栏的会话列表靠它显示「处理中」
 }
 
 // ---- 生成 ----

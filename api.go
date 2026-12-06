@@ -148,7 +148,13 @@ func (s *server) handleConversations(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.Method {
 	case http.MethodGet:
-		writeJSON(w, http.StatusOK, map[string]any{"conversations": s.store.ListConvs(u.ID)})
+		convs := s.store.ListConvs(u.ID)
+		// 顺带告诉侧栏：哪些会话里有人正在输入（或机器人在生成回答）。不含自己，自己知道自己在输入
+		s.typing.prune()
+		for i := range convs {
+			convs[i].TypingIDs = s.typing.inConv(convs[i].ID, u.ID)
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"conversations": convs})
 	case http.MethodPost:
 		var req struct {
 			Title string `json:"title"`
@@ -543,6 +549,15 @@ func (s *server) handleConvSub(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 		return
 	}
+	// 置顶 / 取消置顶：只影响自己眼里的列表
+	if len(parts) == 2 && parts[1] == "pin" && (r.Method == http.MethodPut || r.Method == http.MethodDelete) {
+		if err := s.store.SetConvPinned(convID, u.ID, r.Method == http.MethodPut); err != nil {
+			writeErr(w, statusOf(err), err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		return
+	}
 	if len(parts) == 1 && r.Method == http.MethodDelete {
 		if err := s.store.SetConvDeleted(convID, u.ID, true); err != nil {
 			writeErr(w, statusOf(err), err)
@@ -588,6 +603,7 @@ func (s *server) handleConvSub(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.hub.removeUser(convID, parts[2])
+		s.typing.clear(convID, parts[2]) // 被移出的人不再出现在「正在输入」里
 		detail, err := s.store.ConvDetail(convID, u.ID)
 		if err != nil {
 			writeErr(w, statusOf(err), err)

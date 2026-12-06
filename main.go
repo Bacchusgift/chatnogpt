@@ -113,11 +113,12 @@ func frontendForRequest(r *http.Request) (fe fs.FS, mainSite bool) {
 }
 
 type server struct {
-	store Store
-	hub   *hub
-	cover *coverStore
-	llm   *llmSettings // 机器人用的模型配置；未配置时机器人功能整体关闭
-	bots  *botEngine
+	store  Store
+	hub    *hub
+	cover  *coverStore
+	llm    *llmSettings // 机器人用的模型配置；未配置时机器人功能整体关闭
+	bots   *botEngine
+	typing *typingRegistry // 谁正在哪个会话里输入（会话列表用），只在内存里
 
 	ui        string // 主站用哪套界面：uiLegacy 或 uiNext（-ui）
 	uiPreview bool   // 是否允许用 ?ui=next|legacy 写 Cookie 临时切换（-ui-preview）
@@ -132,7 +133,8 @@ func newServerWithLLM(st Store, llm *llmSettings) *server {
 	if llm == nil {
 		llm = &llmSettings{}
 	}
-	s := &server{store: st, hub: newHub(), cover: &coverStore{lines: builtinCoverLines}, llm: llm, ui: uiLegacy}
+	s := &server{store: st, hub: newHub(), cover: &coverStore{lines: builtinCoverLines}, llm: llm, ui: uiLegacy,
+		typing: newTypingRegistry()}
 	s.bots = newBotEngine(s)
 	return s
 }

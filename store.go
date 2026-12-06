@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 	"unicode"
@@ -83,6 +84,8 @@ type Member struct {
 	UnreadCount int    `json:"unread_count,omitempty"`
 	ArchivedAt  int64  `json:"archived_at,omitempty"`
 	DeletedAt   int64  `json:"deleted_at,omitempty"`
+	// PinnedAt 我置顶它的时间（非 0 = 置顶）。置顶是每个成员自己的事，别人看不到
+	PinnedAt int64 `json:"pinned_at,omitempty"`
 	// JoinedAfter 加入时会话里最后一条消息的 id：机器人只看这条之后的消息
 	JoinedAfter string `json:"joined_after,omitempty"`
 }
@@ -148,6 +151,58 @@ type convSummary struct {
 	ProjectID    string `json:"project_id,omitempty"`
 	// PeerBotDeleted 一对一会话的对方是已删除的机器人（前端在名字旁标「已删除」）
 	PeerBotDeleted bool `json:"peer_bot_deleted,omitempty"`
+	// PinnedAt 非 0 = 我置顶了它。置顶的排在列表最前面，其余按最后一条消息的时间倒序
+	PinnedAt int64 `json:"pinned_at,omitempty"`
+	// 最后一条消息：id、是谁发的、一行预览（见 messagePreview）、带的图片。会话里还没有消息时这四项都没有
+	LastMsgID    string `json:"last_msg_id,omitempty"`
+	LastSenderID string `json:"last_sender_id,omitempty"`
+	LastPreview  string `json:"last_preview,omitempty"`
+	LastImageID  string `json:"last_image_id,omitempty"`
+	// TypingIDs 这个会话里现在正在输入的人（机器人生成回答期间也算），不含请求者自己。
+	// 来自内存里的登记（typing.go），不属于存储，由接口层填。
+	TypingIDs []string `json:"typing_ids,omitempty"`
+}
+
+// previewMaxRunes 会话列表里「上一条消息」预览的最长字数：够侧栏的一行和名册卡片的两行用，
+// 又不至于每 5 秒轮询一次就把每个会话最后一条的全文都传一遍。
+const previewMaxRunes = 80
+
+// messagePreview 一条消息在会话列表里的样子：换行和连续空白压成一个空格，超过 previewMaxRunes 个字截断。
+// 撤回的消息存的就是占位的「消息已撤回」；带图片的消息是「[图片]」，图片外还有文字的写成「[图片] 文字」
+// （和给模型看的历史一个写法）。
+func messagePreview(m *Message) string {
+	text := strings.Join(strings.Fields(m.Content), " ")
+	if m.ImageID != "" {
+		if text == "" {
+			return "[图片]"
+		}
+		text = "[图片] " + text
+	}
+	if r := []rune(text); len(r) > previewMaxRunes {
+		text = string(r[:previewMaxRunes]) + "…"
+	}
+	return text
+}
+
+// setLastMessage 把最后一条消息填进会话摘要（两个后端共用）。m 为 nil 表示会话里还没有消息。
+func (c *convSummary) setLastMessage(m *Message) {
+	if m == nil {
+		return
+	}
+	c.LastMsgID, c.LastSenderID, c.LastPreview, c.LastImageID = m.ID, m.SenderID, messagePreview(m), m.ImageID
+}
+
+// sortConvs 会话列表的顺序：置顶的在前，其余按最后一条消息的时间倒序，一样新按创建时间倒序。
+func sortConvs(list []convSummary) {
+	sort.Slice(list, func(i, j int) bool {
+		if (list[i].PinnedAt != 0) != (list[j].PinnedAt != 0) {
+			return list[i].PinnedAt != 0
+		}
+		if list[i].LastTS != list[j].LastTS {
+			return list[i].LastTS > list[j].LastTS
+		}
+		return list[i].CreatedAt > list[j].CreatedAt
+	})
 }
 
 // UserBrief 群成员搜索结果（仅公开字段）。
@@ -228,6 +283,7 @@ type Store interface {
 	ListConvs(userID string) []convSummary
 	SetConvArchived(convID, userID string, archived bool) error
 	SetConvDeleted(convID, userID string, deleted bool) error
+	SetConvPinned(convID, userID string, pinned bool) error
 	PurgeExpiredArchives() error
 	MarkConvRead(convID, userID string) error
 	GetConv(convID, userID string) (*Conv, error)

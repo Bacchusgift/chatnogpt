@@ -308,6 +308,7 @@ func (s *server) deliverMessage(convID, senderID, nickname, content, clientMsgID
 		"reply_to":      replyTo,
 	})
 	s.hub.broadcast(convID, payload, nil)
+	s.typing.clear(convID, senderID) // 消息都发出去了，就不算还在输入
 	s.bots.onMessage(convID, m)
 	return m, nil
 }
@@ -368,6 +369,8 @@ func (cl *wsClient) handleMessage(raw []byte) {
 		// 落库 → 广播 → （可能的话）让机器人接话，和 REST 发送、机器人发言是同一条路
 		_, _ = cl.srv.deliverMessage(cl.convID, cl.userID, cl.nickname, content, ev.ClientMsgID, ev.ImageID, ev.ReplyTo)
 	case "typing":
+		// 登记一下，侧栏的会话列表才知道这个会话里有人在输入；会话里其他人照旧实时收到这个事件
+		cl.srv.typing.touch(cl.convID, cl.userID, typingTTL)
 		payload, _ := json.Marshal(map[string]any{
 			"type":      "typing",
 			"sender_id": cl.userID,

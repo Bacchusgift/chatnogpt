@@ -66,6 +66,7 @@ CREATE TABLE IF NOT EXISTS conv_members (
   unread_count INT NOT NULL DEFAULT 0,
   archived_at BIGINT NOT NULL DEFAULT 0,
   deleted_at BIGINT NOT NULL DEFAULT 0,
+  pinned_at BIGINT NOT NULL DEFAULT 0,
   joined_after CHAR(12) NOT NULL DEFAULT '',
   PRIMARY KEY (conv_id, user_id),
   KEY idx_cm_user (user_id)
@@ -175,6 +176,10 @@ func newDBStore(dsn, dir string) (*dbStore, error) {
 	if _, err := db.Exec("ALTER TABLE conv_members ADD COLUMN joined_after CHAR(12) NOT NULL DEFAULT ''"); err != nil && sqlErrCode(err) != 1060 {
 		db.Close()
 		return nil, fmt.Errorf("初始化成员加入位置: %w", err)
+	}
+	if _, err := db.Exec("ALTER TABLE conv_members ADD COLUMN pinned_at BIGINT NOT NULL DEFAULT 0"); err != nil && sqlErrCode(err) != 1060 {
+		db.Close()
+		return nil, fmt.Errorf("初始化会话置顶: %w", err)
 	}
 	return &dbStore{db: db, dir: dir}, nil
 }
@@ -518,9 +523,12 @@ func (s *dbStore) peerOf(convID, userID string, memberCount int) (pid, nick stri
 
 func (s *dbStore) ListConvs(userID string) []convSummary {
 	_ = s.PurgeExpiredArchives()
+	// 最后一条消息在第一条查询里只取 id：靠 (conv_id, ts) 索引，每个会话一次索引定位，不是扫全表；
+	// 内容等再按主键一次取回（见 lastMessages），不会每个会话发一条查询。
 	rows, err := s.db.Query(`SELECT c.id, cm.title, c.code, c.kind, c.created_at, cm.unread_count, cm.project_id,
 		COALESCE((SELECT MAX(m.ts) FROM messages m WHERE m.conv_id=c.id), 0) AS last_ts,
-		(SELECT COUNT(*) FROM conv_members x WHERE x.conv_id=c.id) AS member_count, cm.archived_at
+		(SELECT m.id FROM messages m WHERE m.conv_id=c.id ORDER BY m.ts DESC, m.id DESC LIMIT 1) AS last_msg_id,
+		(SELECT COUNT(*) FROM conv_members x WHERE x.conv_id=c.id) AS member_count, cm.archived_at, cm.pinned_at
 		FROM convs c JOIN conv_members cm ON cm.conv_id=c.id AND cm.user_id=? AND cm.deleted_at=0`, userID)
 	if err != nil {
 		return []convSummary{}
@@ -533,26 +541,64 @@ func (s *dbStore) ListConvs(userID string) []convSummary {
 		createdAt, lastTS, archivedAt int64
 		memberCount, unreadCount      int
 		projectID                     string
+		lastMsgID                     sql.NullString
+		pinnedAt                      int64
 	}
 	for rows.Next() {
 		var r row0
-		if err := rows.Scan(&r.id, &r.title, &r.code, &r.kind, &r.createdAt, &r.unreadCount, &r.projectID, &r.lastTS, &r.memberCount, &r.archivedAt); err != nil {
+		if err := rows.Scan(&r.id, &r.title, &r.code, &r.kind, &r.createdAt, &r.unreadCount, &r.projectID, &r.lastTS, &r.lastMsgID,
+			&r.memberCount, &r.archivedAt, &r.pinnedAt); err != nil {
 			continue
 		}
 		out = append(out, convSummary{ID: r.id, Title: r.title, Code: r.code, Kind: r.kind,
-			MemberCount: r.memberCount, CreatedAt: r.createdAt, LastTS: r.lastTS, UnreadCount: r.unreadCount, ArchivedAt: r.archivedAt, ProjectID: r.projectID})
+			MemberCount: r.memberCount, CreatedAt: r.createdAt, LastTS: r.lastTS, UnreadCount: r.unreadCount,
+			ArchivedAt: r.archivedAt, ProjectID: r.projectID, LastMsgID: r.lastMsgID.String, PinnedAt: r.pinnedAt})
 	}
 	for i := range out {
 		var botDeleted bool
 		out[i].PeerID, out[i].PeerNickname, _, botDeleted = s.peerOf(out[i].ID, userID, out[i].MemberCount)
 		out[i].PeerBotDeleted = botDeleted
 	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].LastTS != out[j].LastTS {
-			return out[i].LastTS > out[j].LastTS
+	at := make(map[string]int, len(out)) // 消息 id → 列表里对应的会话（一条消息只属于一个会话）
+	for i := range out {
+		if out[i].LastMsgID != "" {
+			at[out[i].LastMsgID] = i
 		}
-		return out[i].CreatedAt > out[j].CreatedAt
-	})
+	}
+	for id, m := range s.lastMessages(out) {
+		if i, ok := at[id]; ok {
+			out[i].setLastMessage(m)
+		}
+	}
+	sortConvs(out)
+	return out
+}
+
+// lastMessages 按主键一次取回列表里各个会话最后一条消息的内容（只取预览用得着的前几个字），按消息 id 索引。
+func (s *dbStore) lastMessages(list []convSummary) map[string]*Message {
+	ids := make([]any, 0, len(list))
+	for _, c := range list {
+		if c.LastMsgID != "" {
+			ids = append(ids, c.LastMsgID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	rows, err := s.db.Query(`SELECT id, sender_id, LEFT(content, 400), COALESCE(image_id,'') FROM messages WHERE id IN (`+
+		strings.TrimRight(strings.Repeat("?,", len(ids)), ",")+`)`, ids...)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	out := map[string]*Message{}
+	for rows.Next() {
+		var m Message
+		if err := rows.Scan(&m.ID, &m.SenderID, &m.Content, &m.ImageID); err != nil {
+			continue
+		}
+		out[m.ID] = &m
+	}
 	return out
 }
 
@@ -571,8 +617,27 @@ func (s *dbStore) SetConvDeleted(convID, userID string, deleted bool) error {
 	if deleted {
 		at = now()
 	}
-	_, err = s.db.Exec("UPDATE conv_members SET deleted_at=?, archived_at=0, unread_count=0 WHERE conv_id=? AND user_id=?",
+	_, err = s.db.Exec("UPDATE conv_members SET deleted_at=?, archived_at=0, unread_count=0, pinned_at=0 WHERE conv_id=? AND user_id=?",
 		at, convID, userID)
+	return err
+}
+
+// SetConvPinned 置顶 / 取消置顶，只影响调用者自己的成员行。
+func (s *dbStore) SetConvPinned(convID, userID string, pinned bool) error {
+	var one int
+	err := s.db.QueryRow("SELECT 1 FROM conv_members WHERE conv_id=? AND user_id=? AND deleted_at=0",
+		convID, userID).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	at := int64(0)
+	if pinned {
+		at = now()
+	}
+	_, err = s.db.Exec("UPDATE conv_members SET pinned_at=? WHERE conv_id=? AND user_id=?", at, convID, userID)
 	return err
 }
 
@@ -589,7 +654,8 @@ func (s *dbStore) SetConvArchived(convID, userID string, archived bool) error {
 	if archived {
 		at = now()
 	}
-	result, err := s.db.Exec("UPDATE conv_members SET archived_at=?, unread_count=0 WHERE conv_id=? AND user_id=? AND deleted_at=0", at, convID, userID)
+	// 归档的同时取消置顶
+	result, err := s.db.Exec("UPDATE conv_members SET archived_at=?, unread_count=0, pinned_at=0 WHERE conv_id=? AND user_id=? AND deleted_at=0", at, convID, userID)
 	if err != nil {
 		return err
 	}

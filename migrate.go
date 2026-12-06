@@ -15,6 +15,7 @@ func migrateFromJSON(path string, db *sql.DB) error {
 		UserID   string `json:"user_id"`
 		Title    string `json:"title"`
 		JoinedAt int64  `json:"joined_at"`
+		PinnedAt int64  `json:"pinned_at,omitempty"`
 	}
 	type legacyMessage struct {
 		ID          string `json:"id"`
@@ -108,8 +109,8 @@ func migrateFromJSON(path string, db *sql.DB) error {
 			if m == nil {
 				continue
 			}
-			if _, err := tx.Exec(`INSERT IGNORE INTO conv_members (conv_id, user_id, title, joined_at)
-				VALUES (?,?,?,?)`, c.ID, m.UserID, m.Title, m.JoinedAt); err != nil {
+			if _, err := tx.Exec(`INSERT IGNORE INTO conv_members (conv_id, user_id, title, joined_at, pinned_at)
+				VALUES (?,?,?,?,?)`, c.ID, m.UserID, m.Title, m.JoinedAt, m.PinnedAt); err != nil {
 				return err
 			}
 		}
