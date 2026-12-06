@@ -25,7 +25,7 @@ const at = (s: string) => dayjs(s).unix();
 export const ME: Account = {
   id: 'u_me',
   username: 'gpt-6.1-sol',
-  nickname: '柚子',
+  nickname: '示例用户',
   color: '#8fae72',
   desc: '就是你自己',
 };
@@ -182,7 +182,7 @@ export const MESSAGES: Record<string, Msg[]> = {
     M('l2', 'u_me', '谢啦。今晚要不要先在测试库跑一遍再合？', '2026-12-05 18:22'),
     M('l3', 'u_laobai', '可以。不过别连生产库，上次测试的 DSN 填错了，差点把数据清了。', '2026-12-05 18:25', { thoughtSec: 6 }),
     M('l4', 'u_me', '记得呢，所以我加了 CHATNOGPT_TEST_STORE=file 这个开关，只想跑文件后端的时候用。', '2026-12-05 18:26'),
-    M('l5', 'u_laobai', '👍 那就稳了。合完记得把 llm.json 带上。', '2026-12-05 18:27', { thoughtSec: 2, reactions: { '👍': ['柚子'] } }),
+    M('l5', 'u_laobai', '👍 那就稳了。合完记得把 llm.json 带上。', '2026-12-05 18:27', { thoughtSec: 2, reactions: { '👍': ['示例用户'] } }),
   ],
   arch_wharf: [M('w1', 'u_daxiong', '上个月那顿还是这家人多，下次换一家。', '2026-11-14 21:30')],
   arch_year: [M('y1', 'u_laobai', '年会场地定了，江边那个仓库，12 月 28 号。', '2026-11-20 15:02')],

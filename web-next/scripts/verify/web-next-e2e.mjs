@@ -694,8 +694,8 @@ async function run(title, fn) {
 let A;
 let B;
 let C;
-const NAME_A = '柚子甲';
-const NAME_B = '小满乙';
+const NAME_A = '测试甲';
+const NAME_B = '测试乙';
 const BOT = '验收助手';
 const state = {};
 
@@ -774,7 +774,7 @@ try {
     await clickText(A, '.cx-pick-row', NAME_B, '候选里的乙', false);
     await until(A, sel => document.querySelector('[data-shot="welcome"]') !== null && !!document.querySelector(sel), '欢迎页', 20000, inputOf(A));
     await until(A, sel => /发第一条消息/.test(document.querySelector(sel)?.innerText ?? ''), '欢迎页上的那句话', 8000, '.cx-welcome');
-    check(/给 小满乙 发第一条消息/.test(await textOf(A, '.cx-welcome')), '选了乙以后是欢迎页：发第一条消息时会话会自动创建', (await textOf(A, '.cx-welcome')).replace(/\n+/g, ' '));
+    check(new RegExp(`给 ${NAME_B} 发第一条消息`).test(await textOf(A, '.cx-welcome')), '选了乙以后是欢迎页：发第一条消息时会话会自动创建', (await textOf(A, '.cx-welcome')).replace(/\n+/g, ' '));
     await shot(A, '04-welcome-desktop');
     await send(A, '你好，乙');
     await until(A, () => document.querySelectorAll('.cx-msg-own').length >= 1, '自己那条马上出现');
@@ -955,7 +955,7 @@ try {
     await action(B, 'message');
     await until(B, () => !!document.querySelector('[data-shot="reply-bar"]'), '「正在回复」的提示条');
     const bar = await textOf(B, '[data-shot="reply-bar"]');
-    check(/回复 柚子甲：你好，乙/.test(bar), '乙点「回复」：输入框上方出现「回复 柚子甲：你好，乙」', bar.replace(/\n/g, ' '));
+    check(new RegExp(`回复 ${NAME_A}：你好，乙`).test(bar), `乙点「回复」：输入框上方出现「回复 ${NAME_A}：你好，乙」`, bar.replace(/\n/g, ' '));
     await send(B, '引用着回你一句');
     await waitCount(A, '引用着回你一句', 1, '甲收到引用回复');
     check(true, '引用着发出去，甲实时收到');
@@ -2238,7 +2238,7 @@ try {
     const unread = await rowInfo(A, rowAB);
     check(unread.unread && !/\d/.test(unread.excerpt) && unread.excerpt === '甲不在时收到的', '有没读的：名字那一行不显示数字，摘要换成新来的那句，右边一个小圆点', JSON.stringify(unread));
     await shot(A, '70-b2-unread-desktop');
-    // 乙一直在输入（不发送）：甲那一行写「小满乙正在输入…」，这时不算未读
+    // 乙一直在输入（不发送）：甲那一行写「某某正在输入…」，这时不算未读
     await B.focus(inputOf(B));
     let typing = null;
     for (let i = 0; i < 14 && !typing; i++) {
@@ -3002,7 +3002,7 @@ try {
     await tap(Q, '.cx-auth-submit');
     await authed(Q);
     await sleep(1500);
-    // 侧栏抽屉开着：底下那段会话虽然还选中着，但人看的是侧栏。乙在和甲的主对话里说话 → 小满乙那一行亮起圆点
+    // 侧栏抽屉开着：底下那段会话虽然还选中着，但人看的是侧栏。乙在和甲的主对话里说话 → 乙那一行亮起圆点
     await openConv(B, NAME_A, state.convAB);
     // 甲的账号在电脑上也开着（窗口甲），它要是正停在和乙的会话上，消息一到这里就算看过了，服务端不会再记未读。
     // 这一段查的是「手机上没在看」，所以先让电脑那个窗口挪到别的会话去

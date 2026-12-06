@@ -23,7 +23,7 @@ interface Hit {
 
 /**
  * 一条结果的开头写「在哪、谁说的」。群聊写「群名 · 谁说的」；私聊的名字就是对方，所以对方说的不再写名字
- * （不然成了「小满乙 · 小满乙」），自己说的写「对方的名字 · 我」。
+ * （不然成了「某某 · 某某」），自己说的写「对方的名字 · 我」。
  */
 function hitWho(conv: Conv | undefined, nickname: string, mine: boolean): string {
   if (mine) return '我';
