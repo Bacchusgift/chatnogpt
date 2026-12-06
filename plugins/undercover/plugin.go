@@ -81,6 +81,8 @@ type Config struct {
 type Plugin struct {
 	cfg Config
 	mu  sync.Mutex
+	// tx 串行化「读状态 → 改 → 写回」：两个人同时操作时两次更新都保留。文件和数据库两种存储都走它。
+	tx sync.Mutex
 }
 
 func New(cfg Config) *Plugin { return &Plugin{cfg: cfg} }
@@ -343,6 +345,8 @@ func fillRoster(players []UPlayer, members []Member) error {
 
 // StartGame 开局：随机分配词语（1 名卧底）
 func (p *Plugin) StartGame(convID string, players []UPlayer) (*UState, error) {
+	p.tx.Lock()
+	defer p.tx.Unlock()
 	if len(players) < 3 {
 		return nil, errors.New("至少需要 3 名玩家")
 	}
@@ -369,6 +373,8 @@ func (p *Plugin) StartGame(convID string, players []UPlayer) (*UState, error) {
 
 // MarkDescribed 标记自己本轮已描述
 func (p *Plugin) MarkDescribed(convID, userID string) (*UState, error) {
+	p.tx.Lock()
+	defer p.tx.Unlock()
 	st, err := p.loadState(convID)
 	if err != nil {
 		return nil, err
@@ -414,6 +420,8 @@ func (p *Plugin) MarkDescribed(convID, userID string) (*UState, error) {
 
 // Vote 投票放逐；全员投完自动结算
 func (p *Plugin) Vote(convID, userID, target string) (*UState, error) {
+	p.tx.Lock()
+	defer p.tx.Unlock()
 	st, err := p.loadState(convID)
 	if err != nil {
 		return nil, err

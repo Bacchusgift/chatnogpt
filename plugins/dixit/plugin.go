@@ -104,6 +104,8 @@ type Config struct {
 type Plugin struct {
 	cfg Config
 	mu  sync.Mutex
+	// tx 串行化「读状态 → 改 → 写回」：两个人同时操作时两次更新都保留。文件和数据库两种存储都走它。
+	tx sync.Mutex
 }
 
 func New(cfg Config) *Plugin { return &Plugin{cfg: cfg} }
@@ -373,6 +375,8 @@ func fillRoster(players []DPlayer, members []Member) error {
 // StartGame 发牌开局：每位玩家 10 张（不重复），调用者即讲者（与数组顺序无关）。
 // 人数有上下限：少了猜不了，多了一副牌不够发（超过 6 人发牌会越界）。
 func (p *Plugin) StartGame(convID, userID string, players []DPlayer) (*DixitState, error) {
+	p.tx.Lock()
+	defer p.tx.Unlock()
 	if len(players) < MinPlayers || len(players) > MaxPlayers {
 		return nil, fmt.Errorf("需要 %d–%d 名玩家", MinPlayers, MaxPlayers)
 	}
@@ -408,6 +412,8 @@ func (p *Plugin) StartGame(convID, userID string, players []DPlayer) (*DixitStat
 
 // StoryPlay 讲者出暗牌（描述词由前端以聊天消息发出）
 func (p *Plugin) StoryPlay(convID, userID string, card int) (*DixitState, error) {
+	p.tx.Lock()
+	defer p.tx.Unlock()
 	st, err := p.loadState(convID)
 	if err != nil {
 		return nil, err
@@ -439,6 +445,8 @@ func (p *Plugin) StoryPlay(convID, userID string, card int) (*DixitState, error)
 
 // SetClue 记录描述词（讲者的聊天消息发出后调用，仅存档）
 func (p *Plugin) SetClue(convID, userID, clue string) (*DixitState, error) {
+	p.tx.Lock()
+	defer p.tx.Unlock()
 	st, err := p.loadState(convID)
 	if err != nil {
 		return nil, err
@@ -458,6 +466,8 @@ func (p *Plugin) SetClue(convID, userID, clue string) (*DixitState, error) {
 
 // Pick 成员选牌回应描述；全部出完 → 洗牌进入投票
 func (p *Plugin) Pick(convID, userID string, card int) (*DixitState, error) {
+	p.tx.Lock()
+	defer p.tx.Unlock()
 	st, err := p.loadState(convID)
 	if err != nil {
 		return nil, err
@@ -500,6 +510,8 @@ func (p *Plugin) Pick(convID, userID string, card int) (*DixitState, error) {
 
 // Vote 投票猜讲者的牌（桌面位置 1 基）；全员投完自动结算
 func (p *Plugin) Vote(convID, userID string, pos int) (*DixitState, error) {
+	p.tx.Lock()
+	defer p.tx.Unlock()
 	st, err := p.loadState(convID)
 	if err != nil {
 		return nil, err
@@ -596,6 +608,8 @@ func dixitResolve(st *DixitState) {
 
 // Next 结束本回合：讲者轮转到下一位，补牌至 10 张，进入 story 阶段
 func (p *Plugin) Next(convID, userID string) (*DixitState, error) {
+	p.tx.Lock()
+	defer p.tx.Unlock()
 	st, err := p.loadState(convID)
 	if err != nil {
 		return nil, err

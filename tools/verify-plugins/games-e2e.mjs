@@ -215,6 +215,8 @@ async function clickInDrawer(page, kind, arg, what) {
   }
   throw new Error(`面板里点不到：${what}（面板现在是：${(await drawerText(page)).replace(/\n/g, ' | ').slice(0, 300)}）`);
 }
+// 几个窗口同一时刻各点一下（每一项是「页面」加上 clickInDrawer 的后三个参数），等全部点完
+const clickTogether = specs => Promise.all(specs.map(([page, kind, arg, what]) => clickInDrawer(page, kind, arg, what)));
 
 async function register(page, name) {
   await page.goto(`${BASE}/`, { waitUntil: 'domcontentloaded' });
@@ -424,14 +426,12 @@ try {
       await shot(P[who], `undercover-playing-${who}`);
     }
 
-    step('谁是卧底：在聊天里描述，点「我说完了」');
+    step('谁是卧底：在聊天里描述，三个人同时点「我说完了」');
     const lines = { jia: '圆圆的，红色的', yi: '长在树上，脆脆的', bing: '可以榨汁喝' };
-    for (const who of WHO) {
-      await sayIn(P[who], lines[who]);
-      await clickInDrawer(P[who], 'button', '我说完了', '我说完了');
-    }
+    for (const who of WHO) await sayIn(P[who], lines[who]);
+    await clickTogether(WHO.map(who => [P[who], 'button', '我说完了', `${label(who)}点「我说完了」`]));
     await waitDrawerAll(/第 1 轮 · 投票阶段/);
-    check(true, '三个人都说完：面板进入投票阶段，「我说完了」没了');
+    check(true, '三个人同时点「我说完了」：三次都算上，面板进入投票阶段，「我说完了」没了');
     for (let i = 0; i < 200; i++) {
       const chat = await messagesText(P.jia);
       if (Object.values(lines).every(t => chat.includes(t))) { check(true, '三句描述都在聊天里，大家互相看得到'); break; }
@@ -443,9 +443,13 @@ try {
     await clickInDrawer(P.jia, 'vote-row', NICK.yi, '甲那一票投给乙');
     await waitDrawer(P.jia, /你已投票[\s\S]*已投 1\/3/, '甲');
     check(true, '甲投完：面板写着「你已投票」，进度是已投 1/3');
-    await clickInDrawer(P.yi, 'vote-row', NICK.bing, '乙那一票投给丙');
-    await clickInDrawer(P.bing, 'vote-row', NICK.yi, '丙那一票投给乙');
+    // 乙、丙同一时刻投：两票都要算上，少一票对局就停在进行中
+    await clickTogether([
+      [P.yi, 'vote-row', NICK.bing, '乙那一票投给丙'],
+      [P.bing, 'vote-row', NICK.yi, '丙那一票投给乙'],
+    ]);
     await waitDrawerAll(/已结束/);
+    check(true, '乙、丙同时投票：两票都算上，对局结束');
     const verdict = (await drawerText(P.jia)).replace(/\n/g, ' | ');
     check(/(平民胜利|卧底胜利)/.test(verdict) && /游戏乙（出局）/.test(verdict), '乙得两票被放逐，对局结束，面板写出谁赢了', verdict.slice(-170));
     for (const who of WHO) {
@@ -566,6 +570,28 @@ try {
       }
       check(waiting.length === 2, '其余两个人在等新讲者出牌，看不到手牌', waiting.join('、'));
     }
+
+    step('只言片语（第 2 轮）：两个人同时出牌、同时投票，每一次都算上');
+    await clickInDrawer(P.jia, 'hand', 0, '甲的第一张手牌');
+    await until(P.jia, () => !!document.querySelector('#drawerBody .dx-clue-input'), '描述输入框');
+    await P.jia.type('.dx-clue-input', '满天星');
+    await clickInDrawer(P.jia, 'button', '打出这张牌', '打出这张牌');
+    await waitDrawer(P.yi, /讲者的描述：「满天星」/, '乙');
+    await waitDrawer(P.bing, /讲者的描述：「满天星」/, '丙');
+    // 乙、丙同一时刻各出一张牌：两张都上桌才会进入投票，少一张就停在出牌阶段
+    await clickTogether([
+      [P.yi, 'hand', 0, '乙的第一张手牌'],
+      [P.bing, 'hand', 0, '丙的第一张手牌'],
+    ]);
+    await waitDrawerAll(/投票中/);
+    check(true, '乙、丙同时出牌：两张都算上，进入投票');
+    // 两人同一时刻投票：两票都算上才会结算
+    await clickTogether([
+      [P.yi, 'votable', 0, '乙投第一张能投的'],
+      [P.bing, 'votable', 0, '丙投第一张能投的'],
+    ]);
+    await waitDrawerAll(/结算/);
+    check(true, '乙、丙同时投票：两票都算上，进入结算');
   }
   if (run('turtlesoup')) {
     step('海龟汤：建群（全新的数据目录、文件存储）');
