@@ -47,6 +47,11 @@ const state = {
   reactions: {},     // 表情回应聚合（msgId → {emoji: [昵称]})
   coverLines: [],     // 服务端内置文稿
   readIDs: new Set(), // 当前账号和会话中已展示的消息 id（仅本地）
+  botsEnabled: false, // 服务端配置了模型（llm.json）才有机器人功能
+  bots: [],           // 我能用的机器人（自己创建的 + 公开的）
+  botIDs: new Set(),  // 机器人账号 id：收到它们的消息时在名字旁标「机器人」
+  thinkingSender: '', // “思考中”那一行当前属于谁
+  peerBotDeleted: false, // 当前私聊的对方是已删除的机器人：对话只读
 };
 
 /* ---------- 时间显示与消息通知 ---------- */
@@ -336,7 +341,10 @@ function coverTextInto(row) {
   const target = layer.querySelector('.cover-body');
   if (target) target.textContent = text;
   const tag = layer.querySelector('.cover-tag');
-  if (tag && row.dataset.nickname) tag.textContent = row.dataset.nickname;
+  if (tag && row.dataset.nickname) {
+    tag.textContent = row.dataset.nickname;
+    if (row.dataset.bot) tag.appendChild(botTagEl());
+  }
 }
 
 // 手电筒：光标位置写入 CSS 变量；触屏按下也能照 1.6s
@@ -466,6 +474,7 @@ function showApp() {
   if (state.coverMode) ensureCoverPool();
   loadProjects();
   loadConvs();
+  loadBots();
   // 插件脚本按目录注入：目录来自 /api/plugins（enabled 且带 script），基座零插件知识
   loadPluginCatalog().then(catalog => {
     state.pluginCatalog = catalog;
@@ -525,10 +534,18 @@ function doLogoutLocal() {
   state.wsConv = null;
   state.pendingSend = null;
   state.target = null;
+  state.botsEnabled = false;
+  state.bots = [];
+  state.botIDs = new Set();
+  state.peerBotDeleted = false;
+  state.thinkingSender = '';
+  $('#btnBots').classList.add('hidden');
   for (const url of state.imageURLs.values()) URL.revokeObjectURL(url);
   state.imageURLs.clear();
   removeAttachment();
   $('#input').value = '';
+  $('#input').placeholder = '询问任何问题';
+  closeMention();
   $('#messages').replaceChildren();
   $('#convList').replaceChildren();
   $('#convTitle').textContent = 'ChatNoGPT';
@@ -784,8 +801,9 @@ function convButton(c) {
   b.className = 'conv-item' + (c.id === state.cur ? ' active' : '');
   b.dataset.id = c.id;
   b.textContent = convDisplayName(c);
+  if (c.peer_bot_deleted) b.appendChild(botTagEl(true));
   if (c.unread_count > 0) b.appendChild(unreadBadgeEl(c.unread_count));
-  b.title = convTooltip(c);
+  b.title = convTooltip(c) + (c.peer_bot_deleted ? ' · 机器人已删除，这段对话只读' : '');
   b.onclick = () => { selectConv(c.id); closeSidebarMobile(); };
   b.ondblclick = () => renameConv(c.id, c.title);
   if (c.kind !== 1) {
@@ -958,6 +976,7 @@ function resetCurrentIfGone(goneId) {
   } else {
     if (state.ws) { state.ws.close(); state.ws = null; }
     state.cur = null; state.curInfo = null; state.target = null;
+    state.peerBotDeleted = false; $('#input').placeholder = '询问任何问题'; closeMention();
     $('#messages').replaceChildren(); appendWelcome('ChatNoGPT'); $('#convTitle').textContent = 'ChatNoGPT';
     $('#modelBtn').style.display = 'none'; $('#btnRenameConv').classList.add('hidden'); $('#btnGroupMembers').classList.add('hidden');
   }
@@ -1092,27 +1111,41 @@ async function startNewConversation() {
   closePluginPage();
   const { panel, cancel, close } = openPicker('选择模型，开始新会话');
   try {
-    const d = await api('/api/models');
-    const models = d.models || [];
-    if (!models.length) {
+    // 真人和机器人分两组列出；机器人用它自己的介绍
+    const [d, bd] = await Promise.all([api('/api/models'), api('/api/bots').catch(() => null)]);
+    rememberBots(bd);
+    const models = (d.models || []).filter(model => !model.is_bot);
+    const bots = state.bots;
+    if (!models.length && !bots.length) {
       const p = document.createElement('p');
       p.textContent = '暂无其他模型账号';
       panel.insertBefore(p, cancel);
     }
+    const startWith = async (peerID, btn) => {
+      btn.disabled = true;
+      try {
+        const created = await api('/api/conversations/new', { body: { peer_id: peerID } });
+        close();
+        await selectConv(created.conversation.id);
+        await loadConvs(true);
+        closeSidebarMobile();
+      } catch (e) { btn.disabled = false; toast(e.message); }
+    };
     for (const model of models) {
       const btn = document.createElement('button');
       btn.textContent = model.name;
-      btn.onclick = async () => {
-        btn.disabled = true;
-        try {
-          const created = await api('/api/conversations/new', { body: { peer_id: model.id } });
-          close();
-          await selectConv(created.conversation.id);
-          await loadConvs(true);
-          closeSidebarMobile();
-        } catch (e) { btn.disabled = false; toast(e.message); }
-      };
+      btn.onclick = () => startWith(model.id, btn);
       panel.insertBefore(btn, cancel);
+    }
+    if (bots.length) {
+      panel.insertBefore(groupLabelEl('机器人'), cancel);
+      for (const bot of bots) {
+        const btn = document.createElement('button');
+        btn.className = 'model-item';
+        btn.append(modelNameEl(bot), modelDescEl(botDescription(bot)));
+        btn.onclick = () => startWith(bot.id, btn);
+        panel.insertBefore(btn, cancel);
+      }
     }
     const roomBtn = document.createElement('button');
     roomBtn.textContent = '＋ 创建群聊室';
@@ -1160,7 +1193,7 @@ function createRoomModal() {
   searchIcon.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none"><circle cx="11" cy="11" r="7" stroke="currentColor" stroke-width="2"/><path d="M20 20l-4-4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
   const searchField = document.createElement('input');
   searchField.className = 'rmodal-input rmodal-search-input';
-  searchField.placeholder = '搜索模型名，回车确认';
+  searchField.placeholder = '搜索模型名或机器人，回车确认';
   searchField.autocomplete = 'off';
   searchWrap.append(searchIcon, searchField);
   const drop = document.createElement('div');
@@ -1196,21 +1229,13 @@ function createRoomModal() {
     if (!users.length) { drop.classList.add('hidden'); return; }
     for (const u of users) {
       if (selected.includes(u.nickname)) continue;
-      const item = document.createElement('button');
-      item.type = 'button'; item.className = 'rmodal-drop-item';
-      const av = document.createElement('span');
-      av.className = 'rmodal-drop-av';
-      av.textContent = (u.nickname[0] || '?').toUpperCase();
-      const nm = document.createElement('span');
-      nm.textContent = u.nickname;
-      item.append(av, nm);
-      item.onclick = () => {
+      // 机器人也能搜到、拉进群（自己创建的 + 公开的）
+      drop.appendChild(memberDropItem(u, () => {
         selected.push(u.nickname);
         renderChips();
         searchField.value = '';
         drop.classList.add('hidden');
-      };
-      drop.appendChild(item);
+      }));
     }
     drop.classList.remove('hidden');
   };
@@ -1318,7 +1343,7 @@ function renameConv(id, title) {
         method: 'PATCH', body: { title: next },
       });
       close();
-      if (state.cur === id) $('#convTitle').textContent = result.conversation.title;
+      if (state.cur === id) $('#convTitle').textContent = convTitleText(result.conversation);
       await loadConvs(true);
     } catch (e) { toast(e.message); }
   };
@@ -1344,14 +1369,19 @@ async function selectConv(id) {
   state.lastTS = 0;
   state.lastRenderTS = 0;
   state.thinkingRow = null;
+  state.peerBotDeleted = false;
   hideTyping();
+  closeMention();
   renderConvList();
   try {
     const d = await api('/api/conversations/' + id);
     if (state.cur !== id || state.gen !== gen) return;
     state.curInfo = d.conversation;
-    $('#convTitle').textContent = d.conversation.title +
-      (d.conversation.kind === 1 ? ' · ' + d.conversation.member_count + ' 人' : '');
+    // 对方是已删除的机器人：标题里标出来，这段对话只读
+    state.peerBotDeleted = !!d.conversation.peer_bot_deleted;
+    rememberBotMembers(d.conversation);
+    $('#convTitle').textContent = convTitleText(d.conversation);
+    $('#input').placeholder = state.peerBotDeleted ? '机器人已删除，这段对话只读' : '询问任何问题';
     $('#btnRenameConv').classList.remove('hidden');
     $('#btnGroupMembers').classList.toggle('hidden', d.conversation.kind !== 1);
     $('#modelBtn').title = '选择模型';
@@ -1401,8 +1431,7 @@ async function selectConv(id) {
 
 // 右侧抽屉：插件面板壳子（title + body），render 由插件提供
 function renderDrawer() {
-  const pp = document.getElementById('pluginPage');
-  const ppOpen = pp && !pp.classList.contains('hidden');
+  const ppOpen = sidePageOpen();
   const spec = state.drawerSpec;
   const show = !!spec && state.drawerOpen && !ppOpen;
   $('#btnDrawer').classList.toggle('hidden', !spec || ppOpen);
@@ -1726,7 +1755,7 @@ function editOwnMessage(wrap) {
   field.focus();
 }
 
-function appendAIRow(nickname) {
+function appendAIRow(nickname, bot) {
   removeWelcome();
   const row = document.createElement('div');
   row.className = 'msg-ai';
@@ -1735,6 +1764,8 @@ function appendAIRow(nickname) {
   const label = document.createElement('div');
   label.className = 'ai-label';
   label.textContent = nickname;
+  // 机器人消息的样子和其他人完全一样，只在名字旁多一个很小的标签
+  if (bot) { label.appendChild(botTagEl()); row.dataset.bot = '1'; }
   realWrap.appendChild(label);
   row.appendChild(realWrap);
   $('#messages').appendChild(row);
@@ -1858,7 +1889,7 @@ function rebuildActionBars() {
 function appendAIStatic(nickname, content, ts, msgId, imageID, m = null) {
   m = m || { id: msgId, reply_to: '', reactions: null };
   if (ts) ensureDivider(ts);
-  const r = appendAIRow(nickname);
+  const r = appendAIRow(nickname, !!(m && isBotID(m.sender_id)));
   if (msgId) r.row.dataset.mid = msgId;
   const body = document.createElement('div');
   body.className = 'ai-body';
@@ -1909,21 +1940,32 @@ async function loadPluginCatalog() {
     return d.plugins || [];
   } catch (e) { return state.pluginCatalog || []; }
 }
-function openPluginPage() {
+// 右侧整页设置页（插件页 / 机器人页）：同一时间只开一页，打开时盖住聊天区
+const SIDE_PAGES = ['pluginPage', 'botPage'];
+function sidePageOpen() {
+  return SIDE_PAGES.some(id => !$('#' + id).classList.contains('hidden'));
+}
+function openSidePage(id) {
   closeSidebarMobile();
   state.drawerOpen = false;
+  for (const other of SIDE_PAGES) $('#' + other).classList.toggle('hidden', other !== id);
   document.querySelector('.chat-head').classList.add('hidden');
   $('#msgScroll').classList.add('hidden');
   document.querySelector('.composer-wrap').classList.add('hidden');
-  $('#pluginPage').classList.remove('hidden');
-  renderPluginPage();
 }
-function closePluginPage() {
-  if ($('#pluginPage').classList.contains('hidden')) return;
-  $('#pluginPage').classList.add('hidden');
+function closeSidePages() {
+  if (!sidePageOpen()) return;
+  for (const id of SIDE_PAGES) $('#' + id).classList.add('hidden');
   document.querySelector('.chat-head').classList.remove('hidden');
   $('#msgScroll').classList.remove('hidden');
   document.querySelector('.composer-wrap').classList.remove('hidden');
+}
+function openPluginPage() {
+  openSidePage('pluginPage');
+  renderPluginPage();
+}
+function closePluginPage() {
+  closeSidePages();
 }
 async function renderPluginPage() {
   const list = $('#ppList');
@@ -2020,6 +2062,490 @@ function ensurePluginScript(name, src) {
     document.head.appendChild(s);
   });
   return loadedPluginScripts[name];
+}
+
+/* ---------- 机器人：侧栏入口、面板、新建 / 设置弹窗、@ 联想 ---------- */
+
+// 取机器人列表。服务端没配置模型（llm.json）时 enabled=false：入口不显示，已有机器人也不回应
+async function loadBots(silent = false) {
+  try {
+    rememberBots(await api('/api/bots'));
+  } catch (e) { if (!silent) toast(e.message); }
+}
+
+function rememberBots(d) {
+  if (!d) return;
+  state.botsEnabled = !!d.enabled;
+  state.bots = state.botsEnabled ? (d.bots || []) : [];
+  state.botIDs = new Set(state.bots.map(b => b.id));
+  rememberBotMembers(state.curInfo);
+  const entry = $('#btnBots');
+  if (entry) entry.classList.toggle('hidden', !state.botsEnabled);
+  if (!state.botsEnabled && !$('#botPage').classList.contains('hidden')) closeSidePages();
+}
+
+// 记下会话里的机器人（包括别人创建的私有机器人）：它们的消息名字旁要带标签
+function rememberBotMembers(c) {
+  if (!c) return;
+  for (const m of c.members || []) if (m.is_bot) state.botIDs.add(m.id);
+  if (c.peer_bot && c.peer_id) state.botIDs.add(c.peer_id);
+}
+
+function isBotID(id) { return !!id && state.botIDs.has(id); }
+
+// 很小的「机器人」标签；deleted 时是「已删除」
+function botTagEl(deleted = false) {
+  const tag = document.createElement('span');
+  tag.className = 'bot-tag' + (deleted ? ' deleted' : '');
+  tag.textContent = deleted ? '已删除' : '机器人';
+  return tag;
+}
+
+function groupLabelEl(text) {
+  const el = document.createElement('div');
+  el.className = 'm-group';
+  el.textContent = text;
+  return el;
+}
+
+// 选择器 / 新建会话里的机器人条目：emoji + 名字 + 选中标记
+function modelNameEl(bot, check) {
+  const name = document.createElement('div');
+  name.className = 'm-name';
+  const text = document.createElement('span');
+  if (bot.emoji) {
+    const e = document.createElement('span');
+    e.className = 'm-emoji';
+    e.textContent = bot.emoji;
+    text.appendChild(e);
+  }
+  text.appendChild(document.createTextNode(bot.name));
+  const mark = document.createElement('span');
+  mark.className = 'm-check';
+  mark.textContent = check || '';
+  name.append(text, mark);
+  return name;
+}
+
+function modelDescEl(text) {
+  const desc = document.createElement('div');
+  desc.className = 'm-desc';
+  desc.textContent = text;
+  return desc;
+}
+
+// 机器人条目的说明用它的真实介绍
+function botDescription(bot) {
+  return bot.bio || (bot.mine ? '我创建的机器人' : '机器人');
+}
+
+function avatarLetter(nickname) {
+  return (Array.from(nickname || '')[0] || '?').toUpperCase();
+}
+
+// 成员搜索结果的一行：机器人用 emoji 头像，名字旁带标签和一句介绍
+function memberDropItem(u, onClick) {
+  const item = document.createElement('button');
+  item.type = 'button';
+  item.className = 'rmodal-drop-item';
+  const av = document.createElement('span');
+  av.className = 'rmodal-drop-av';
+  av.textContent = u.is_bot && u.emoji ? u.emoji : avatarLetter(u.nickname);
+  const main = document.createElement('span');
+  main.className = 'rmodal-drop-main';
+  const name = document.createElement('span');
+  name.className = 'rmodal-drop-name';
+  const text = document.createElement('span');
+  text.textContent = u.nickname;
+  name.appendChild(text);
+  if (u.is_bot) name.appendChild(botTagEl());
+  main.appendChild(name);
+  if (u.is_bot && u.bio) {
+    const sub = document.createElement('span');
+    sub.className = 'rmodal-drop-sub';
+    sub.textContent = u.bio;
+    main.appendChild(sub);
+  }
+  item.append(av, main);
+  item.onclick = onClick;
+  return item;
+}
+
+// 聊天区标题：群聊带人数；对方是已删除的机器人时标出来
+function convTitleText(c) {
+  return c.title + (c.kind === 1 ? ' · ' + c.member_count + ' 人' : '') + (c.peer_bot_deleted ? ' · 已删除' : '');
+}
+
+function openBotPage() {
+  closeMention();
+  openSidePage('botPage');
+  renderBotPage();
+  loadBots(true).then(() => {
+    if (!$('#botPage').classList.contains('hidden')) renderBotPage();
+  });
+}
+
+function renderBotPage() {
+  const list = $('#botList');
+  const mine = state.bots.filter(b => b.mine);
+  list.replaceChildren();
+  if (!mine.length) {
+    const note = document.createElement('p');
+    note.className = 'pp-note';
+    note.textContent = '你还没有创建机器人。填一个名字就能用：建好就能私聊，也可以把它拉进群聊。';
+    list.appendChild(note);
+  }
+  for (const b of mine) list.appendChild(buildBotCard(b));
+  list.appendChild(buildBotNewCard());
+}
+
+function buildBotCard(b) {
+  const card = document.createElement('div');
+  card.className = 'pp-card';
+  card.dataset.botId = b.id;
+  const head = document.createElement('div');
+  head.className = 'pp-card-head';
+  const icon = document.createElement('div');
+  icon.className = 'pp-icon';
+  icon.textContent = b.emoji || '🤖';
+  // 点名字进入会话
+  const name = document.createElement('button');
+  name.type = 'button';
+  name.className = 'bot-name-btn';
+  name.textContent = b.name;
+  name.title = '进入与 ' + b.name + ' 的会话';
+  name.onclick = () => openBotChat(b);
+  const badge = document.createElement('span');
+  badge.className = 'pp-badge ' + (b.public ? 'on' : 'off');
+  badge.textContent = b.public ? '所有人可用' : '仅自己';
+  head.append(icon, name, badge);
+  const meta = document.createElement('div');
+  meta.className = 'bot-meta';
+  const scope = document.createElement('span');
+  scope.textContent = b.reply_all ? '群里：每条都回' : '群里：被 @ 或引用时才回';
+  meta.appendChild(scope);
+  const desc = document.createElement('p');
+  desc.className = 'pp-desc';
+  desc.textContent = b.bio || '还没有介绍';
+  const actions = document.createElement('div');
+  actions.className = 'pp-actions';
+  const open = document.createElement('button');
+  open.type = 'button';
+  open.className = 'pp-btn';
+  open.textContent = '进入会话';
+  open.onclick = () => openBotChat(b);
+  const settings = document.createElement('button');
+  settings.type = 'button';
+  settings.className = 'pp-btn ghost';
+  settings.textContent = '设置';
+  settings.onclick = () => openBotModal(b);
+  actions.append(open, settings);
+  card.append(head, meta, desc, actions);
+  return card;
+}
+
+function buildBotNewCard() {
+  const add = document.createElement('button');
+  add.type = 'button';
+  add.className = 'bot-new';
+  add.textContent = '＋ 新建机器人';
+  add.onclick = () => openBotModal(null);
+  return add;
+}
+
+// 进入与机器人的会话：回到最近的一条私聊（没有就新建）
+async function openBotChat(bot) {
+  try {
+    const d = await api('/api/conversations/with', { body: { peer_id: bot.id } });
+    closeSidePages();
+    closeSidebarMobile();
+    await selectConv(d.conversation.id);
+    await loadConvs(true);
+  } catch (e) { toast(e.message); }
+}
+
+const BOT_EMOJIS = ['🤖', '🦊', '🐱', '🐼', '🦉', '🐸', '🐳', '🦋', '🌵', '🎓', '🧙', '🧪'];
+
+// 新建 / 设置弹窗。bot 为空是新建；只填名字就能用，其余都选填
+function openBotModal(bot) {
+  const root = $('#modalRoot');
+  root.innerHTML = '';
+  const editing = !!bot;
+  const overlay = document.createElement('div');
+  overlay.className = 'picker-overlay rmodal-overlay';
+  const panel = document.createElement('div');
+  panel.className = 'picker-panel rmodal bot-modal';
+
+  const title = document.createElement('h2');
+  title.className = 'rmodal-title';
+  title.textContent = editing ? '机器人设置' : '新建机器人';
+  const sub = document.createElement('p');
+  sub.className = 'rmodal-sub';
+  sub.textContent = editing ? '改动立即生效。' : '填个名字就能用，其余都可以以后再改。';
+  const label = text => {
+    const l = document.createElement('label');
+    l.className = 'rmodal-label';
+    l.textContent = text;
+    return l;
+  };
+
+  // —— 名字 + 图标 ——
+  const row = document.createElement('div');
+  row.className = 'bot-form-row';
+  const emoji = document.createElement('input');
+  emoji.className = 'rmodal-input bot-emoji-field';
+  emoji.maxLength = 8;
+  emoji.placeholder = '🤖';
+  emoji.setAttribute('aria-label', '图标 emoji');
+  emoji.value = editing ? (bot.emoji || '') : '';
+  const name = document.createElement('input');
+  name.className = 'rmodal-input';
+  name.maxLength = 30;
+  name.placeholder = '名字（必填，全站唯一）';
+  name.setAttribute('aria-label', '机器人名字');
+  name.value = editing ? bot.name : '';
+  name.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); save.click(); } };
+  row.append(emoji, name);
+  const emojiRow = document.createElement('div');
+  emojiRow.className = 'bot-emoji-row';
+  const syncEmoji = () => {
+    const current = emoji.value.trim();
+    for (const b of emojiRow.children) b.classList.toggle('active', b.textContent === current);
+  };
+  emoji.oninput = syncEmoji;
+  for (const e of BOT_EMOJIS) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = e;
+    b.title = e;
+    b.onclick = () => { emoji.value = e; syncEmoji(); };
+    emojiRow.appendChild(b);
+  }
+
+  // —— 介绍 / 人设 ——
+  const bio = document.createElement('input');
+  bio.className = 'rmodal-input';
+  bio.maxLength = 60;
+  bio.placeholder = '一句话介绍（选填，显示在模型列表里）';
+  bio.setAttribute('aria-label', '一句话介绍');
+  bio.value = editing ? (bot.bio || '') : '';
+  const persona = document.createElement('textarea');
+  persona.className = 'rmodal-input';
+  persona.maxLength = 2000;
+  persona.rows = 3;
+  persona.placeholder = '它是谁、怎么说话……（选填，留空用默认性格）';
+  persona.setAttribute('aria-label', '人设');
+  persona.value = editing ? (bot.persona || '') : '';
+
+  // —— 两个分段选择 ——
+  function segment(options, current) {
+    const seg = document.createElement('div');
+    seg.className = 'rmodal-seg';
+    let value = current;
+    const mark = () => [...seg.children].forEach((x, i) => x.classList.toggle('active', options[i].value === value));
+    for (const opt of options) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'rmodal-seg-btn';
+      b.textContent = opt.label;
+      b.onclick = () => { value = opt.value; mark(); };
+      seg.appendChild(b);
+    }
+    mark();
+    return { seg, get value() { return value; } };
+  }
+  const scope = segment([{ value: false, label: '仅自己' }, { value: true, label: '所有人' }], editing ? !!bot.public : false);
+
+  // —— 状态 / 按钮 ——
+  const status = document.createElement('p');
+  status.className = 'rmodal-status';
+  const actions = document.createElement('div');
+  actions.className = 'rmodal-actions';
+  const save = document.createElement('button');
+  save.type = 'button';
+  save.className = 'rmodal-primary';
+  save.textContent = editing ? '保存设置' : '创建机器人';
+  const cancel = document.createElement('button');
+  cancel.type = 'button';
+  cancel.className = 'rmodal-cancel';
+  cancel.textContent = editing ? '完成' : '取消';
+  const close = () => { root.innerHTML = ''; };
+  cancel.onclick = close;
+  overlay.onclick = e => { if (e.target === overlay) close(); };
+  panel.onkeydown = e => { if (e.key === 'Escape') close(); };
+
+  // 当前打开的正好是和它的会话：改名后把标题同步一下
+  const refreshOpenConv = async () => {
+    if (!state.cur || !state.curInfo || state.curInfo.peer_id !== bot.id) return;
+    const d = await api('/api/conversations/' + encodeURIComponent(state.cur));
+    if (state.cur !== d.conversation.id) return;
+    state.curInfo = d.conversation;
+    rememberBotMembers(d.conversation);
+    $('#convTitle').textContent = convTitleText(d.conversation);
+  };
+
+  save.onclick = async () => {
+    const body = {
+      name: name.value.trim(), emoji: emoji.value.trim(), bio: bio.value.trim(), persona: persona.value.trim(),
+      public: scope.value,
+    };
+    if (!body.name) { status.textContent = '请先给机器人起个名字'; name.focus(); return; }
+    save.disabled = true;
+    status.textContent = '';
+    try {
+      if (editing) {
+        await api('/api/bots/' + encodeURIComponent(bot.id), { method: 'PATCH', body });
+        close();
+        await loadBots(true);
+        renderBotPage();
+        await refreshOpenConv();
+        await loadConvs(true);
+        toast('已保存');
+      } else {
+        // 建好直接进入和它的会话：它会先开口打招呼
+        const d = await api('/api/bots', { body });
+        close();
+        await loadBots(true);
+        renderBotPage();
+        closeSidePages();
+        closeSidebarMobile();
+        await selectConv(d.conversation.id);
+        await loadConvs(true);
+      }
+    } catch (e) {
+      status.textContent = e.message;
+      save.disabled = false;
+    }
+  };
+
+  if (editing) {
+    // 删除是第二下才生效：第一下先把后果说清楚
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'rmodal-danger';
+    del.textContent = '删除机器人';
+    let armed = false;
+    let armTimer = 0;
+    del.onclick = async () => {
+      if (!armed) {
+        armed = true;
+        del.textContent = '再点一次确认删除：它不再回应任何消息，聊天记录保留';
+        armTimer = setTimeout(() => { armed = false; del.textContent = '删除机器人'; }, 5000);
+        return;
+      }
+      clearTimeout(armTimer);
+      del.disabled = true;
+      try {
+        await api('/api/bots/' + encodeURIComponent(bot.id), { method: 'DELETE' });
+        close();
+        await loadBots(true);
+        await loadConvs(true);
+        renderBotPage();
+        if (state.cur && state.curInfo && state.curInfo.peer_id === bot.id) await selectConv(state.cur);
+        toast('机器人已删除');
+      } catch (e) { status.textContent = e.message; del.disabled = false; }
+    };
+    actions.appendChild(del);
+  }
+
+  panel.append(title, sub, label('名字'), row, emojiRow, label('一句话介绍（选填）'), bio,
+    label('人设（选填）'), persona,
+    label('谁可以使用'), scope.seg, status, actions);
+  actions.append(save, cancel);
+  overlay.appendChild(panel);
+  root.appendChild(overlay);
+  syncEmoji();
+  name.focus();
+}
+
+// ---- @ 联想：打出 @ 时列出本会话成员（含机器人），选中后插入「@名字 」 ----
+
+let mentionUI = null; // { pop, items, active, at }
+
+function convHasBot() {
+  return (state.curInfo?.members || []).some(m => m.is_bot);
+}
+
+// 光标前面是不是正好有一个没写完的 @：是就返回 @ 的位置和已经敲出来的部分
+function mentionQuery() {
+  const caret = input.selectionStart;
+  if (!caret || input.selectionEnd !== caret) return null;
+  const before = input.value.slice(0, caret);
+  const m = /(^|\s)@([^@\s]*)$/.exec(before);
+  if (!m) return null;
+  return { at: before.length - m[0].length + m[1].length, query: m[2] };
+}
+
+function closeMention() {
+  if (!mentionUI) return;
+  mentionUI.pop.remove();
+  mentionUI = null;
+}
+
+function updateMention() {
+  // 只在有机器人的会话里提示：那里才用得上 @
+  const q = state.cur && !state.cur.startsWith('novel:') && convHasBot() ? mentionQuery() : null;
+  if (!q) { closeMention(); return; }
+  const needle = q.query.toLowerCase();
+  const members = (state.curInfo?.members || [])
+    .filter(m => m.id !== state.me.id && (m.nickname || '').toLowerCase().includes(needle))
+    .slice(0, 8);
+  if (!members.length) { closeMention(); return; }
+  if (!mentionUI) {
+    const pop = document.createElement('div');
+    pop.className = 'simulation-popover mention-pop';
+    pop.setAttribute('role', 'listbox');
+    pop.setAttribute('aria-label', '选择要 @ 的成员');
+    document.body.appendChild(pop);
+    mentionUI = { pop, items: [], active: 0, at: q.at };
+  }
+  const ui = mentionUI;
+  // 输入框长高时面板跟着贴在它上方
+  const r = document.querySelector('.composer').getBoundingClientRect();
+  ui.pop.style.left = Math.max(8, Math.min(r.left, window.innerWidth - 328)) + 'px';
+  ui.pop.style.bottom = Math.max(8, window.innerHeight - r.top + 8) + 'px';
+  ui.at = q.at;
+  ui.active = 0;
+  ui.items = members;
+  ui.pop.replaceChildren();
+  members.forEach((m, i) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'simulation-item' + (i === 0 ? ' active' : '');
+    b.setAttribute('role', 'option');
+    const av = document.createElement('span');
+    av.className = 'rmodal-drop-av';
+    av.textContent = avatarLetter(m.nickname);
+    const text = document.createElement('span');
+    text.textContent = m.nickname;
+    if (m.is_bot) text.appendChild(botTagEl());
+    b.append(av, text);
+    b.onmousedown = e => e.preventDefault(); // 不让输入框失焦
+    b.onclick = () => pickMention(m.nickname);
+    ui.pop.appendChild(b);
+  });
+}
+
+function moveMention(delta) {
+  const ui = mentionUI;
+  if (!ui) return;
+  ui.active = (ui.active + delta + ui.items.length) % ui.items.length;
+  [...ui.pop.children].forEach((el, i) => el.classList.toggle('active', i === ui.active));
+}
+
+function pickMention(nickname) {
+  const ui = mentionUI;
+  if (!ui) return;
+  const before = input.value.slice(0, ui.at);
+  const after = input.value.slice(input.selectionStart);
+  const inserted = '@' + nickname + ' ';
+  input.value = before + inserted + after;
+  closeMention();
+  const pos = (before + inserted).length;
+  input.setSelectionRange(pos, pos);
+  autoGrow();
+  updateSendButton();
+  input.focus();
 }
 
 // 历史消息懒加载：滚动到顶部时按游标拉更早的 100 条，前插并保持滚动位置
@@ -2145,7 +2671,7 @@ async function syncMissed(id) {
       } else if (state.coverMode && state.readIDs.has(m.id)) {
         appendAIStatic(m.nickname, m.content, m.ts, m.id, m.image_id, m);
       } else {
-        enqueueAI(m.nickname, m.content, null, m.ts, msgKeyOf(m.id, m.nickname, m.content), true, m.image_id);
+        enqueueAI(m.nickname, m.content, null, m.ts, msgKeyOf(m.id, m.nickname, m.content), true, m.image_id, m.sender_id, m.id);
       }
       scrollFollow();
       if (m.sender_id !== state.me.id && document.hidden) {
@@ -2230,7 +2756,7 @@ function handleEvent(ev) {
         thinkSec = Math.max(1, Math.round((Date.now() - state.thinkingStart) / 1000));
       }
       hideTyping();
-      enqueueAI(ev.nickname, ev.content, thinkSec, ev.ts, msgKeyOf(ev.id, ev.nickname, ev.content), true, ev.image_id);
+      enqueueAI(ev.nickname, ev.content, thinkSec, ev.ts, msgKeyOf(ev.id, ev.nickname, ev.content), true, ev.image_id, ev.sender_id, ev.id);
       if (document.hidden) {
         const c = state.convs.find(c => c.id === state.cur);
         if (c) { c.unread_count = (c.unread_count || 0) + 1; renderConvList(); }
@@ -2240,14 +2766,21 @@ function handleEvent(ev) {
       notifyMessage(state.cur, ev.nickname, state.coverMode ? '收到新回复，点击查看' : ev.content, true);
     }
   } else if (ev.type === 'typing') {
-    if (ev.sender_id !== state.me.id) showTyping(ev.nickname);
+    if (ev.sender_id !== state.me.id) showTyping(ev.nickname, ev.sender_id, ev.elapsed_ms);
+  } else if (ev.type === 'bot_error') {
+    // 机器人这一轮没能生成出来：收起它的“思考中”。reason=gone（机器人被删除或移出会话）只收起不提示
+    if (state.thinkingSender === ev.sender_id) hideTyping();
+    if (ev.reason !== 'gone') toast('模型暂时没有回应，请稍后再试');
   }
 }
 
 /* ---------- “思考中 · Ns” → “已思考 N 秒” + 打字机 ---------- */
 
-function showTyping(nickname) {
+// elapsedMs：机器人已“思考”了多久（毫秒）。思考行被别的消息收起后又收到它的心跳时，
+// 用它把秒数接回去，“已思考 N 秒”才是真实时长，也不依赖本机时钟。
+function showTyping(nickname, senderID = '', elapsedMs = 0) {
   removeWelcome();
+  const bot = isBotID(senderID);
   if (!state.thinkingRow || !state.thinkingRow.row.isConnected) {
     const row = document.createElement('div');
     row.className = 'msg-ai';
@@ -2269,7 +2802,7 @@ function showTyping(nickname) {
     $('#messages').appendChild(row);
     state.thinkingRow = { row, label };
     state.thinkingSecEl = sec;
-    state.thinkingStart = Date.now();
+    state.thinkingStart = Date.now() - (Number.isFinite(elapsedMs) && elapsedMs > 0 ? elapsedMs : 0);
     clearInterval(state.thinkingTimer);
     state.thinkingTimer = setInterval(() => {
       if (state.thinkingSecEl && state.thinkingSecEl.isConnected) {
@@ -2280,6 +2813,8 @@ function showTyping(nickname) {
     scrollFollow();
   }
   state.thinkingRow.label.textContent = nickname;
+  if (bot) state.thinkingRow.label.appendChild(botTagEl());
+  state.thinkingSender = senderID;
   clearTimeout(state.thinkingHideTimer);
   state.thinkingHideTimer = setTimeout(hideTyping, 30000);
 }
@@ -2292,12 +2827,13 @@ function hideTyping() {
     state.thinkingRow = null;
     state.thinkingSecEl = null;
   }
+  state.thinkingSender = '';
 }
 
 /* ---------- 播放队列：思考 → 已思考 N 秒 → 打字机 ---------- */
 
-function enqueueAI(nickname, content, thinkSec, ts, msgKey, isPeer, imageID) {
-  state.queue.push({ nickname, content, thinkSec, ts, msgKey, isPeer, imageID, gen: state.gen });
+function enqueueAI(nickname, content, thinkSec, ts, msgKey, isPeer, imageID, senderID = '', msgID = '') {
+  state.queue.push({ nickname, content, thinkSec, ts, msgKey, isPeer, imageID, senderID, msgID, bot: isBotID(senderID), gen: state.gen });
   pumpQueue();
 }
 
@@ -2310,7 +2846,7 @@ function pumpQueue() {
 
   if (item.thinkSec == null) {
     // 没观察到对方打字（比如刚切进聊天）：也先渲染一小段“思考中”，更像 AI
-    showTyping(item.nickname);
+    showTyping(item.nickname, item.senderID);
     const fakeMs = 800 + Math.floor(Math.random() * 1200);
     setTimeout(() => {
       if (item.gen !== state.gen) { state.animating = false; pumpQueue(); return; }
@@ -2327,7 +2863,7 @@ function animateAI(item) {
   if (item.gen !== state.gen) { state.animating = false; pumpQueue(); return; }
   const disguised = state.coverMode;
   if (item.ts) ensureDivider(item.ts);
-  const r = appendAIRow(item.nickname);
+  const r = appendAIRow(item.nickname, !!item.bot);
   let body;
   if (item.thinkSec >= 1) {
     const th = document.createElement('div');
@@ -2345,6 +2881,8 @@ function animateAI(item) {
   r.row.classList.add('msg-real');
   r.row.dataset.msgKey = item.msgKey || msgKeyOf('', item.nickname, item.content);
   r.row.dataset.nickname = item.nickname;
+  // 实时收到的消息也要带上消息 id：操作条上的“回复”靠它引用这条消息
+  if (item.msgID) r.row.dataset.mid = item.msgID;
   if (item.imageID) r.row.classList.add('has-image');
   r.row.appendChild(makeCoverLayer(!!item.imageID));
   coverTextInto(r.row);
@@ -2407,10 +2945,12 @@ async function openModelMenu() {
   modelMenu.innerHTML = '<div class="conv-empty">加载中…</div>';
   modelMenu.classList.remove('hidden');
   try {
-    const d = await api('/api/models');
-    const models = d.models || [];
+    // 真人一组、机器人一组：机器人用它自己的介绍，不用那几句装饰性的描述
+    const [d, bd] = await Promise.all([api('/api/models'), api('/api/bots').catch(() => null)]);
+    rememberBots(bd);
+    const models = (d.models || []).filter(mo => !mo.is_bot);
     modelMenu.innerHTML = '';
-    if (!models.length && pluginNovels().length) {
+    if (!models.length && !state.bots.length && pluginNovels().length) {
       const p = document.createElement('div');
       p.className = 'conv-empty';
       p.textContent = '暂时没有其他模型';
@@ -2436,6 +2976,17 @@ async function openModelMenu() {
       b.onclick = () => { setTarget(mo); closeModelMenu(); };
       modelMenu.appendChild(b);
     });
+    if (state.bots.length) {
+      modelMenu.appendChild(groupLabelEl('机器人'));
+      for (const bot of state.bots) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'model-item';
+        b.append(modelNameEl(bot, (state.target && state.target.id === bot.id) ? '✓' : ''), modelDescEl(botDescription(bot)));
+        b.onclick = () => { setTarget(bot); closeModelMenu(); };
+        modelMenu.appendChild(b);
+      }
+    }
     novelAddToMenu(modelMenu);
   } catch (e) {
     modelMenu.classList.add('hidden');
@@ -2670,7 +3221,10 @@ async function send() {
   const text = draft.trim();
   const attachment = state.attachment;
   if (!text && !attachment) return;
+  closeMention();
   const room = state.curInfo?.kind === 1;
+  // 对方是已删除的机器人：这段对话只读，它不会再回应
+  if (!room && state.peerBotDeleted) { toast('这个机器人已删除，不会再回应'); return; }
   if (!room && !state.target) { toast('请先在左下角选择一个模型'); return; }
   scrollIntent++;
   scrollBottom(true);
@@ -2904,6 +3458,8 @@ function bind() {
   };
   $('#sideMask').onclick = closeSidebarMobile;
   $('#btnNewConv').onclick = startNewConversation;
+  $('#btnBots').onclick = openBotPage;
+  $('#btnBotBack').onclick = closeSidePages;
   $('#btnPlugins').onclick = openPluginPage;
   $('#btnPluginBack').onclick = closePluginPage;
   $('#btnDrawer').onclick = () => {
@@ -2930,6 +3486,7 @@ function bind() {
       for (const m of d.conversation.members || []) {
         const row = document.createElement('div'); row.className = 'member-row';
         const name = document.createElement('span'); name.textContent = m.nickname + (m.id === state.me.id ? '（我）' : '') + (m.id === d.conversation.creator_id ? '（群主）' : '');
+        if (m.is_bot) name.appendChild(botTagEl());
         row.appendChild(name);
         if (owner && m.id !== state.me.id) {
           const remove = document.createElement('button'); remove.type = 'button'; remove.textContent = '移除'; remove.className = 'member-remove';
@@ -2944,12 +3501,34 @@ function bind() {
       if (owner) {
         const form = document.createElement('form'); form.className = 'member-add';
         const input = document.createElement('input'); input.placeholder = '输入成员名称'; input.setAttribute('aria-label', '添加成员名称'); input.required = true;
+        input.autocomplete = 'off';
         const add = document.createElement('button'); add.type = 'submit'; add.textContent = '添加成员';
-        form.append(input, add); form.onsubmit = async e => { e.preventDefault(); const name = input.value.trim(); if (!name) return; add.disabled = true;
+        const addMember = async name => {
+          if (!name) return;
+          add.disabled = true;
           try { await api('/api/conversations/' + encodeURIComponent(id) + '/members', { body: { name } }); if (state.cur === id) { close(); await selectConv(id); $('#btnGroupMembers').click(); } }
           catch (err) { status.textContent = err.message; add.disabled = false; }
         };
+        form.append(input, add); form.onsubmit = async e => { e.preventDefault(); await addMember(input.value.trim()); };
+        // 边输入边出候选：机器人也在里面（自己创建的 + 公开的），点一下就能加
+        const drop = document.createElement('div'); drop.className = 'rmodal-drop hidden';
+        let searchTimer = null;
+        input.oninput = () => {
+          clearTimeout(searchTimer);
+          const q = input.value.trim();
+          if (!q) { drop.classList.add('hidden'); return; }
+          searchTimer = setTimeout(async () => {
+            try {
+              const r = await api('/api/users?q=' + encodeURIComponent(q));
+              drop.replaceChildren();
+              for (const u of (r.users || []).slice(0, 6)) drop.appendChild(memberDropItem(u, () => addMember(u.nickname)));
+              drop.classList.toggle('hidden', !drop.childElementCount);
+            } catch (err) { drop.classList.add('hidden'); }
+          }, 160);
+        };
+        input.onkeydown = e => { if (e.key === 'Escape') drop.classList.add('hidden'); };
         panel.insertBefore(form, cancel);
+        panel.insertBefore(drop, cancel);
       }
       panel.insertBefore(status, cancel);
     } catch (e) { toast(e.message); }
@@ -3036,6 +3615,7 @@ function bind() {
   input.addEventListener('input', () => {
     autoGrow();
     updateSendButton();
+    updateMention();
     const nowT = Date.now();
     if (state.ws && state.ws.readyState === 1 && input.value &&
         nowT - state.lastTypingSent > 1800) {
@@ -3043,7 +3623,15 @@ function bind() {
       state.ws.send(JSON.stringify({ type: 'typing' }));
     }
   });
+  input.addEventListener('blur', () => setTimeout(closeMention, 120));
   input.addEventListener('keydown', e => {
+    // @ 联想面板开着：上下选择，Enter / Tab 确认，Esc 关闭
+    if (mentionUI && !e.isComposing) {
+      if (e.key === 'ArrowDown') { e.preventDefault(); moveMention(1); return; }
+      if (e.key === 'ArrowUp') { e.preventDefault(); moveMention(-1); return; }
+      if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); pickMention(mentionUI.items[mentionUI.active].nickname); return; }
+      if (e.key === 'Escape') { e.preventDefault(); closeMention(); return; }
+    }
     // 中文输入法组合期间不触发发送
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
       e.preventDefault();

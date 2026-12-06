@@ -1,0 +1,10 @@
+# 依赖
+node_modules/
+
+# 打包产物（迁移时由构建脚本生成后交给 Go 内嵌）
+dist/
+dist-legacy/
+
+# 截图脚本的临时输出与无头浏览器 profile
+.tmp/
+*.log

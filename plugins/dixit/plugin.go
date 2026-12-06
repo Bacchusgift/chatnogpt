@@ -13,6 +13,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -29,7 +30,7 @@ const (
 	Name       = "dixit"
 	Title      = "只言片语"
 	Desc       = "Dixit 桌游：讲者出暗牌并描述，其他人出牌猜谜，经典计分"
-	FrontendJS = "/plugins/dixit/dixit.js?v=2.5.0.2"
+	FrontendJS = "/plugins/dixit/dixit.js?v=2.5.0.5"
 )
 
 // 阶段：story=讲者出牌待描述 pick=成员选牌 vote=投票 reveal=结算展示
@@ -41,8 +42,10 @@ const (
 )
 
 const (
-	HandSize = 10
-	DeckSize = 60
+	HandSize   = 10
+	DeckSize   = 60
+	MinPlayers = 3                   // 2 个人猜不了（讲者之外只剩一票）
+	MaxPlayers = DeckSize / HandSize // 每人 10 张，一副牌 60 张
 )
 
 // WithUser / userIDFrom 为 pluginbase 统一身份契约的薄封装（与门禁注入一致）。
@@ -83,14 +86,26 @@ type DixitState struct {
 // MsgReaction 与基座 MsgReaction 结构对齐的本地投影（避免跨包耦合）
 type MsgReaction = struct{}
 
+// Member 群成员，由基座注入的 Members 回调返回
+type Member struct {
+	ID       string `json:"id"`
+	Nickname string `json:"nickname"`
+	IsBot    bool   `json:"is_bot,omitempty"`
+}
+
 type Config struct {
 	DB  *sql.DB
 	Dir string
+	// Members 由基座注入：userID 是 convID 这个群的成员时，返回群里的成员；会话不存在、
+	// 不是群聊、或者调用者不是成员时返回错误。所有带会话的接口都先过它；没有配置时这些接口一律拒绝。
+	Members func(convID, userID string) ([]Member, error)
 }
 
 type Plugin struct {
 	cfg Config
 	mu  sync.Mutex
+	// tx 串行化「读状态 → 改 → 写回」：两个人同时操作时两次更新都保留。文件和数据库两种存储都走它。
+	tx sync.Mutex
 }
 
 func New(cfg Config) *Plugin { return &Plugin{cfg: cfg} }
@@ -105,11 +120,13 @@ func (p *Plugin) Meta() pluginbase.Meta {
 		Script:    FrontendJS,
 		RoomModes: []pluginbase.RoomMode{{ID: Name, Label: "只言片语"}},
 		Detail: []pluginbase.DetailItem{
-			{Type: "step", Text: "建房时对话模式选「只言片语」，每人发 10 张手牌；"},
-			{Type: "step", Text: "讲者从手牌打出一张并附上一句描述（聊天消息发出）；"},
-			{Type: "step", Text: "其他人从自己的手牌里选一张最贴合的牌打出；"},
-			{Type: "step", Text: "全部出牌后亮牌投票：猜哪一张是讲者的牌；"},
+			{Type: "step", Text: "建房时对话模式选「只言片语」，群里要有 3–6 名真人成员（机器人不参与）；"},
+			{Type: "step", Text: "任一成员在右侧的「只言片语」面板点「开始游戏」：每人发 10 张手牌，点的人是第一位讲者；"},
+			{Type: "step", Text: "讲者从手牌打出一张并写一句描述（作为聊天消息发到群里）；"},
+			{Type: "step", Text: "其他人从自己的手牌里选一张最贴合的牌打出，全部出完之前桌上的牌都是暗着的；"},
+			{Type: "step", Text: "全部出牌后桌面亮牌，在面板里投票：猜哪一张是讲者的牌（不能投自己出的那张）；"},
 			{Type: "step", Text: "经典 Dixit 计分：讲者骗过所有人 0 分，部分猜中讲者 +3；"},
+			{Type: "step", Text: "在局的人随时可以点「结束本局」：手牌和比分清掉，回到开局面板，按群里现在的成员重新开局；"},
 			{Type: "note", Text: "卡牌插画为程序化生成的原创艺术 SVG，每张独一无二。"},
 		},
 	}
@@ -299,10 +316,71 @@ var (
 	errPhase        = errors.New("当前阶段不能执行该操作")
 	errBadCard      = errors.New("没有这张牌")
 	errNotPlayer    = errors.New("你不是本局玩家")
+	errNotMember    = errors.New("无权访问该群聊")
 )
 
+// roomMembers 调用者必须是这个群的成员，返回群里的成员。基座没有注入 Members 时同样拒绝。
+func (p *Plugin) roomMembers(convID, userID string) ([]Member, error) {
+	if p.cfg.Members == nil {
+		return nil, errNotMember
+	}
+	members, err := p.cfg.Members(convID, userID)
+	if err != nil {
+		return nil, errNotMember
+	}
+	return members, nil
+}
+
+// allow 带会话的接口都先过这里：调用者是这个群的成员才放行，否则已经写好 403。
+func (p *Plugin) allow(w http.ResponseWriter, convID, userID string) bool {
+	if _, err := p.roomMembers(convID, userID); err != nil {
+		writeErr(w, http.StatusForbidden, err)
+		return false
+	}
+	return true
+}
+
+// memberList 群成员给前端的形状：面板按它列开局玩家（基座手里的会话信息在群成员变化后可能还是旧的）
+func memberList(members []Member) []map[string]any {
+	out := make([]map[string]any, 0, len(members))
+	for _, m := range members {
+		out = append(out, map[string]any{"id": m.ID, "nickname": m.Nickname, "is_bot": m.IsBot})
+	}
+	return out
+}
+
+// fillRoster 开局名单只能由这个群现在的真人成员组成：群外的人、机器人、重复的人都拒掉。
+// 昵称以群成员为准，不用请求里给的。
+func fillRoster(players []DPlayer, members []Member) error {
+	byID := make(map[string]Member, len(members))
+	for _, m := range members {
+		byID[m.ID] = m
+	}
+	seen := make(map[string]bool, len(players))
+	for i := range players {
+		m, ok := byID[players[i].ID]
+		switch {
+		case !ok:
+			return errors.New("玩家名单里有不是这个群成员的人")
+		case m.IsBot:
+			return errors.New("机器人不参与：玩家名单里有机器人")
+		case seen[players[i].ID]:
+			return errors.New("玩家名单里有重复的人")
+		}
+		seen[players[i].ID] = true
+		players[i].Nickname = m.Nickname
+	}
+	return nil
+}
+
 // StartGame 发牌开局：每位玩家 10 张（不重复），调用者即讲者（与数组顺序无关）。
+// 人数有上下限：少了猜不了，多了一副牌不够发（超过 6 人发牌会越界）。
 func (p *Plugin) StartGame(convID, userID string, players []DPlayer) (*DixitState, error) {
+	p.tx.Lock()
+	defer p.tx.Unlock()
+	if len(players) < MinPlayers || len(players) > MaxPlayers {
+		return nil, fmt.Errorf("需要 %d–%d 名玩家", MinPlayers, MaxPlayers)
+	}
 	deck := make([]int, DeckSize)
 	for i := range deck {
 		deck[i] = i + 1
@@ -335,6 +413,8 @@ func (p *Plugin) StartGame(convID, userID string, players []DPlayer) (*DixitStat
 
 // StoryPlay 讲者出暗牌（描述词由前端以聊天消息发出）
 func (p *Plugin) StoryPlay(convID, userID string, card int) (*DixitState, error) {
+	p.tx.Lock()
+	defer p.tx.Unlock()
 	st, err := p.loadState(convID)
 	if err != nil {
 		return nil, err
@@ -366,6 +446,8 @@ func (p *Plugin) StoryPlay(convID, userID string, card int) (*DixitState, error)
 
 // SetClue 记录描述词（讲者的聊天消息发出后调用，仅存档）
 func (p *Plugin) SetClue(convID, userID, clue string) (*DixitState, error) {
+	p.tx.Lock()
+	defer p.tx.Unlock()
 	st, err := p.loadState(convID)
 	if err != nil {
 		return nil, err
@@ -385,6 +467,8 @@ func (p *Plugin) SetClue(convID, userID, clue string) (*DixitState, error) {
 
 // Pick 成员选牌回应描述；全部出完 → 洗牌进入投票
 func (p *Plugin) Pick(convID, userID string, card int) (*DixitState, error) {
+	p.tx.Lock()
+	defer p.tx.Unlock()
 	st, err := p.loadState(convID)
 	if err != nil {
 		return nil, err
@@ -427,6 +511,8 @@ func (p *Plugin) Pick(convID, userID string, card int) (*DixitState, error) {
 
 // Vote 投票猜讲者的牌（桌面位置 1 基）；全员投完自动结算
 func (p *Plugin) Vote(convID, userID string, pos int) (*DixitState, error) {
+	p.tx.Lock()
+	defer p.tx.Unlock()
 	st, err := p.loadState(convID)
 	if err != nil {
 		return nil, err
@@ -446,6 +532,10 @@ func (p *Plugin) Vote(convID, userID string, pos int) (*DixitState, error) {
 	}
 	if pos < 1 || pos > len(st.Table) {
 		return nil, errors.New("投票位置无效")
+	}
+	// 投的是桌面位置（1 基）；自己出的那张不能投
+	if st.Table[pos-1].PlayerIdx == myIdx {
+		return nil, errors.New("不能投自己出的牌")
 	}
 	st.Votes[userID] = pos
 	if len(st.Votes) == len(st.Players)-1 {
@@ -519,6 +609,8 @@ func dixitResolve(st *DixitState) {
 
 // Next 结束本回合：讲者轮转到下一位，补牌至 10 张，进入 story 阶段
 func (p *Plugin) Next(convID, userID string) (*DixitState, error) {
+	p.tx.Lock()
+	defer p.tx.Unlock()
 	st, err := p.loadState(convID)
 	if err != nil {
 		return nil, err
@@ -545,6 +637,42 @@ func (p *Plugin) Next(convID, userID string) (*DixitState, error) {
 	return st, p.saveState(st)
 }
 
+// EndGame 中途结束这一局：在局的人都能结束。对局删掉（手牌和比分清掉），房间回到「还没有对局」，
+// 可以按群里现在的成员重新开局。
+func (p *Plugin) EndGame(convID, userID string) error {
+	p.tx.Lock()
+	defer p.tx.Unlock()
+	st, err := p.loadState(convID)
+	if err != nil {
+		return err
+	}
+	for i := range st.Players {
+		if st.Players[i].ID == userID {
+			return p.deleteState(convID)
+		}
+	}
+	return errNotPlayer
+}
+
+// deleteState 删掉一个房间的对局（房间登记保留）
+func (p *Plugin) deleteState(convID string) error {
+	if p.cfg.DB != nil {
+		_, err := p.cfg.DB.Exec(`DELETE FROM dx_games WHERE conv_id=?`, convID)
+		return err
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	fd, err := p.loadFile()
+	if err != nil {
+		return err
+	}
+	if _, ok := fd.Games[convID]; !ok {
+		return nil
+	}
+	delete(fd.Games, convID)
+	return p.saveFile(fd)
+}
+
 // View 按查看者裁剪的视图：自己的手牌；暗牌/归属在揭示前隐藏
 func (p *Plugin) View(convID, userID string) (map[string]any, error) {
 	st, err := p.loadState(convID)
@@ -559,9 +687,17 @@ func (p *Plugin) View(convID, userID string) (map[string]any, error) {
 		}
 	}
 	revealed := st.Phase == phaseReveal
+	// 出牌阶段桌上的牌全是暗的，不下发牌面：讲者的牌是第一张上桌的，
+	// 这时候让人看到牌面（上面印着牌号），投票就不用猜了。投票开始才亮牌，
+	// 并且只给查看者标出他自己出的那一张（他自己本来就知道）。
+	showCards := st.Phase == phaseVote || revealed
 	table := make([]map[string]any, 0, len(st.Table))
 	for i, tc := range st.Table {
-		entry := map[string]any{"pos": i + 1, "card": tc.Card}
+		entry := map[string]any{"pos": i + 1, "card": 0}
+		if showCards {
+			entry["card"] = tc.Card
+			entry["mine"] = tc.PlayerIdx == myIdx
+		}
 		if revealed {
 			entry["player_idx"] = tc.PlayerIdx
 			entry["nickname"] = st.Players[tc.PlayerIdx].Nickname
@@ -606,43 +742,68 @@ func (p *Plugin) View(convID, userID string) (map[string]any, error) {
 
 // ---- HTTP ----
 
+// 面板刷新走根路径：dixit 说明这个房间是不是「只言片语」房间（建房时登记过），
+// 登记了但还没开局时 game 为 null。
 func (p *Plugin) handleRoot(w http.ResponseWriter, r *http.Request) {
-	user := userIDFrom(r.Context())
 	switch r.Method {
 	case http.MethodGet:
-		if !p.IsDixitRoom(r.URL.Query().Get("conv")) {
+		conv := r.URL.Query().Get("conv")
+		members, err := p.roomMembers(conv, userIDFrom(r.Context()))
+		if err != nil {
+			writeErr(w, http.StatusForbidden, err)
+			return
+		}
+		if !p.IsDixitRoom(conv) {
 			writeJSONOK(w, map[string]any{"dixit": false})
 			return
 		}
-		v, err := p.View(r.URL.Query().Get("conv"), user)
+		v, err := p.View(conv, userIDFrom(r.Context()))
 		if err != nil {
-			writeJSONOK(w, map[string]any{"dixit": true, "game": nil})
+			writeJSONOK(w, map[string]any{"dixit": true, "game": nil, "members": memberList(members)})
 			return
 		}
 		v["dixit"] = true
+		v["members"] = memberList(members)
 		writeJSONOK(w, v)
 	case http.MethodPost:
-		var req struct {
-			ConvID  string    `json:"conv_id"`
-			Players []DPlayer `json:"players"`
-		}
-		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		if req.ConvID == "" || len(req.Players) < 3 {
-			http.Error(w, "需要 conv_id 与至少 3 名玩家", http.StatusBadRequest)
-			return
-		}
-		if _, err := p.StartGame(req.ConvID, user, req.Players); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		v, _ := p.View(req.ConvID, user)
-		writeJSONOK(w, v)
+		p.handleStart(w, r)
 	default:
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		writeErr(w, http.StatusMethodNotAllowed, errMethod)
 	}
+}
+
+// handleStart 开局（POST / 与 POST /games 是同一个处理，返回形状不变）。
+// 开局的人得是这个群的成员；名单只能由群里现在的真人成员组成，昵称以群成员为准。手牌由服务端发。
+func (p *Plugin) handleStart(w http.ResponseWriter, r *http.Request) {
+	user := userIDFrom(r.Context())
+	var req struct {
+		ConvID  string    `json:"conv_id"`
+		Players []DPlayer `json:"players"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, errBadReq)
+		return
+	}
+	req.ConvID = strings.TrimSpace(req.ConvID)
+	if req.ConvID == "" || len(req.Players) < MinPlayers {
+		writeErr(w, http.StatusBadRequest, errors.New("需要 conv_id 与至少 3 名玩家"))
+		return
+	}
+	members, err := p.roomMembers(req.ConvID, user)
+	if err != nil {
+		writeErr(w, http.StatusForbidden, err)
+		return
+	}
+	if err := fillRoster(req.Players, members); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if _, err := p.StartGame(req.ConvID, user, req.Players); err != nil {
+		writeErr(w, dxErrStatus(err), err)
+		return
+	}
+	v, _ := p.View(req.ConvID, user)
+	writeJSONOK(w, v)
 }
 
 func (p *Plugin) handleSub(w http.ResponseWriter, r *http.Request) {
@@ -658,16 +819,19 @@ func (p *Plugin) handleSub(w http.ResponseWriter, r *http.Request) {
 			ConvID string `json:"conv_id"`
 		}
 		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+			writeErr(w, http.StatusBadRequest, errBadReq)
 			return
 		}
 		req.ConvID = strings.TrimSpace(req.ConvID)
 		if req.ConvID == "" {
-			http.Error(w, "conv_id 不能为空", http.StatusBadRequest)
+			writeErr(w, http.StatusBadRequest, errors.New("conv_id 不能为空"))
+			return
+		}
+		if !p.allow(w, req.ConvID, user) {
 			return
 		}
 		if err := p.RegisterRoom(req.ConvID); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			writeErr(w, http.StatusInternalServerError, err)
 			return
 		}
 		writeJSONOK(w, map[string]any{"ok": true})
@@ -678,6 +842,9 @@ func (p *Plugin) handleSub(w http.ResponseWriter, r *http.Request) {
 		if convQ == "" {
 			convQ = r.URL.Query().Get("conv")
 		}
+		if !p.allow(w, convQ, user) {
+			return
+		}
 		v, err := p.View(convQ, user)
 		if err != nil {
 			writeJSONOK(w, map[string]any{"game": nil})
@@ -687,33 +854,16 @@ func (p *Plugin) handleSub(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(parts) == 1 && parts[0] == "games" && r.Method == http.MethodPost {
-		var req struct {
-			ConvID  string    `json:"conv_id"`
-			Players []DPlayer `json:"players"`
-		}
-		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		if req.ConvID == "" || len(req.Players) < 3 {
-			http.Error(w, "需要 conv_id 与至少 3 名玩家", http.StatusBadRequest)
-			return
-		}
-		if _, err := p.StartGame(req.ConvID, user, req.Players); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		v, _ := p.View(req.ConvID, user)
-		writeJSONOK(w, v)
+		p.handleStart(w, r)
 		return
 	}
 	if len(parts) < 2 || parts[0] != "games" {
 		http.NotFound(w, r)
 		return
 	}
-	convID := ""
-	if len(parts) >= 2 {
-		convID = parts[1]
+	convID := parts[1]
+	if !p.allow(w, convID, user) {
+		return
 	}
 	if len(parts) == 2 && r.Method == http.MethodGet {
 		v, err := p.View(convID, user)
@@ -732,45 +882,39 @@ func (p *Plugin) handleSub(w http.ResponseWriter, r *http.Request) {
 			Pos  int    `json:"pos"`
 		}
 		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+			writeErr(w, http.StatusBadRequest, errBadReq)
 			return
 		}
-		var st *DixitState
-		_ = st
 		var err error
 		switch action {
 		case "story":
-			st, err = p.StoryPlay(convID, user, req.Card)
+			_, err = p.StoryPlay(convID, user, req.Card)
 		case "clue":
-			st, err = p.SetClue(convID, user, req.Clue)
+			_, err = p.SetClue(convID, user, req.Clue)
 		case "pick":
-			st, err = p.Pick(convID, user, req.Card)
+			_, err = p.Pick(convID, user, req.Card)
 		case "vote":
-			st, err = p.Vote(convID, user, req.Pos)
+			_, err = p.Vote(convID, user, req.Pos)
 		case "next":
-			st, err = p.Next(convID, user)
+			_, err = p.Next(convID, user)
+		case "end":
+			err = p.EndGame(convID, user)
 		default:
 			http.NotFound(w, r)
 			return
 		}
 		if err != nil {
-			status := http.StatusBadRequest
-			if errors.Is(err, errGameNotFound) || errors.Is(err, errBadCard) {
-				status = http.StatusNotFound
-			}
-			if errors.Is(err, errNotYourTurn) || errors.Is(err, errPhase) ||
-				strings.Contains(err.Error(), "你已经出过牌了") ||
-				strings.Contains(err.Error(), "不能投自己出的牌") ||
-				strings.Contains(err.Error(), "投票位置无效") ||
-				strings.Contains(err.Error(), "描述词需为") {
-				status = http.StatusForbidden
-			}
-			http.Error(w, err.Error(), status)
+			writeErr(w, dxErrStatus(err), err)
+			return
+		}
+		if action == "end" {
+			// 对局已经不在了：返回 game=null，面板回到开局面板
+			writeJSONOK(w, map[string]any{"game": nil})
 			return
 		}
 		v, verr := p.View(convID, user)
 		if verr != nil {
-			http.Error(w, verr.Error(), http.StatusInternalServerError)
+			writeErr(w, http.StatusInternalServerError, verr)
 			return
 		}
 		writeJSONOK(w, v)
@@ -782,6 +926,36 @@ func (p *Plugin) handleSub(w http.ResponseWriter, r *http.Request) {
 // handleStoriesMeta 目录页详情数据（步骤由 Meta.Detail 承载，此处仅返回占位）
 func (p *Plugin) handleStoriesMeta(w http.ResponseWriter, r *http.Request) {
 	writeJSONOK(w, map[string]any{"stories": []string{}})
+}
+
+var (
+	errBadReq = errors.New("请求无效")
+	errMethod = errors.New("method not allowed")
+)
+
+// dxErrStatus 状态机拒绝一个操作时回的状态码：没有对局 / 没有这张牌 404，
+// 不是轮到你 / 阶段不对 / 重复出牌 / 投自己出的牌 / 位置和描述词不合规 403，其余 400。
+func dxErrStatus(err error) int {
+	msg := err.Error()
+	switch {
+	case errors.Is(err, errGameNotFound), errors.Is(err, errBadCard):
+		return http.StatusNotFound
+	case errors.Is(err, errNotMember), errors.Is(err, errNotYourTurn), errors.Is(err, errPhase), errors.Is(err, errNotPlayer),
+		strings.Contains(msg, "你已经出过牌了"),
+		strings.Contains(msg, "不能投自己出的牌"),
+		strings.Contains(msg, "投票位置无效"),
+		strings.Contains(msg, "描述词需为"):
+		return http.StatusForbidden
+	}
+	return http.StatusBadRequest
+}
+
+// writeErr 按基座的约定回错误：JSON 的 {"error": 原因}。基座的 api() 只认这个形状，
+// 写成纯文本时页面只会提示「请求失败（状态码）」，看不到原因。
+func writeErr(w http.ResponseWriter, status int, err error) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
 }
 
 // ---- 工具 ----

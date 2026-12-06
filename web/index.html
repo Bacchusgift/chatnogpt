@@ -13,7 +13,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="ChatNoGPT">
-<link rel="stylesheet" href="/style.css?v=2.5.4">
+<link rel="stylesheet" href="/style.css?v=2.6.1">
 </head>
 <body>
 
@@ -52,6 +52,10 @@
       <button id="btnNewConv" class="side-item" type="button">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
         <span>新建会话</span>
+      </button>
+      <button id="btnBots" class="side-item hidden" type="button" title="机器人">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none"><rect x="4" y="8" width="16" height="12" rx="3" stroke="currentColor" stroke-width="2"/><path d="M12 4v4M9 14h.01M15 14h.01M9.5 17h5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span>机器人</span>
       </button>
       <button id="btnSearch" class="side-item" type="button" title="搜索消息（⌘P）">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none"><circle cx="11" cy="11" r="7" stroke="currentColor" stroke-width="2"/><path d="M20 20l-4-4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
@@ -110,6 +114,17 @@
       <div class="pp-body" id="ppList"></div>
     </section>
 
+    <section id="botPage" class="plugin-page hidden">
+      <header class="pp-head">
+        <button id="btnBotBack" class="pp-back" type="button" title="返回聊天">←</button>
+        <div>
+          <h2>机器人</h2>
+          <p>由大模型回答的机器人：可以私聊，也可以拉进群聊。点名字进入会话。</p>
+        </div>
+      </header>
+      <div class="pp-body" id="botList"></div>
+    </section>
+
     <div class="composer-wrap">
       <div class="composer">
         <div id="imagePreview" class="image-preview hidden"></div>
@@ -163,6 +178,6 @@
 
 <div id="modalRoot"></div>
 <div id="toast"></div>
-<script src="/app.js?v=2.5.4"></script>
+<script src="/app.js?v=2.6.1"></script>
 </body>
 </html>

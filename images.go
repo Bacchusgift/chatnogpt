@@ -144,10 +144,21 @@ func (s *server) handleImage(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	// 机器人的头像：用得了这个机器人的人都能读（ListBots 只列用得了的）
+	avatarOwner := ""
+	for _, b := range s.store.ListBots(u.ID) {
+		if b.AvatarImage == id {
+			avatarOwner = b.OwnerID
+			break
+		}
+	}
 	owner, ok := s.store.CanReadImage(id, u.ID)
-	if !ok {
+	if !ok && avatarOwner == "" {
 		http.NotFound(w, r)
 		return
+	}
+	if avatarOwner != "" {
+		owner = avatarOwner
 	}
 	f, err := os.Open(filepath.Join(s.store.Dir(), "images", owner, id+".webp"))
 	if err != nil {
@@ -157,6 +168,12 @@ func (s *server) handleImage(w http.ResponseWriter, r *http.Request) {
 	defer f.Close()
 	w.Header().Set("Content-Type", "image/webp")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Cache-Control", "private, no-store")
+	if avatarOwner != "" {
+		// 头像可以按 id 缓存一天：每次上传都是新的 id，同一个 id 的内容不会变。
+		// 聊天里的图片不一样，照旧不落盘。
+		w.Header().Set("Cache-Control", "private, max-age=86400")
+	} else {
+		w.Header().Set("Cache-Control", "private, no-store")
+	}
 	io.Copy(w, f)
 }
