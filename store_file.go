@@ -943,14 +943,28 @@ func (s *fileStore) HistoryMessages(convID, userID string, afterTS, beforeTS int
 		msgs = msgs[idx:]
 	}
 	if beforeTS > 0 {
-		end := len(msgs)
-		for i := len(msgs) - 1; i >= 0; i-- {
-			if msgs[i].TS < beforeTS || (msgs[i].TS == beforeTS && (beforeID == "" || msgs[i].ID < beforeID)) {
-				end = i + 1
-				break
+		end, found := len(msgs), false
+		if beforeID != "" {
+			// 给了游标那一条：按存着的先后取它前面的那一段。同一秒里的消息是按先后存的，拿（时间、id）去比会把它们打散——
+			// 游标那一秒里消息一多，更早的就挤不进这一页；按 id 排在游标后面的那几条更是永远取不到（TestHistoryPaging）。
+			// 数据库后端没有先后可依，照旧按（时间、id）；两边各是一种从头到尾一致的顺序，翻页才取得全。
+			for i := len(msgs) - 1; i >= 0; i-- {
+				if msgs[i].ID == beforeID {
+					end, found = i, true
+					break
+				}
 			}
-			if i == 0 {
-				end = 0
+		}
+		if !found {
+			// 没给游标那一条（或者它已经不在了）：按时间往前取
+			for i := len(msgs) - 1; i >= 0; i-- {
+				if msgs[i].TS < beforeTS || (msgs[i].TS == beforeTS && (beforeID == "" || msgs[i].ID < beforeID)) {
+					end = i + 1
+					break
+				}
+				if i == 0 {
+					end = 0
+				}
 			}
 		}
 		msgs = msgs[:end]

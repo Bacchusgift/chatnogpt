@@ -238,4 +238,13 @@ func TestBotModelName(t *testing.T) {
 	if bots := out["bots"].([]any); len(bots) != 1 || bots[0].(map[string]any)["model_name"] != "本地 Qwen" {
 		t.Fatalf("bots = %s", raw)
 	}
+	// 名单本身也带着这个站点的模型名：一个机器人都没有的时候，新建的表单靠它显示
+	if got := out["model_name"]; got != "本地 Qwen" {
+		t.Fatalf("list model_name = %v, want 本地 Qwen", got)
+	}
+	tokNone, _ := registerUID(t, env.ts, "model-nobots", "没有机器人")
+	_, none := doJSON(t, "GET", env.ts.URL+"/api/bots", tokNone, nil)
+	if got := none["model_name"]; got != "本地 Qwen" {
+		t.Fatalf("with no bots yet, list model_name = %v, want 本地 Qwen", got)
+	}
 }

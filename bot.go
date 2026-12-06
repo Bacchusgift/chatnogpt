@@ -762,7 +762,8 @@ func (s *server) handleBots(w http.ResponseWriter, r *http.Request) {
 		for i := range list {
 			out = append(out, botView(&list[i], u.ID, model))
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"enabled": true, "bots": out})
+		// model_name：这个站点的机器人用的是哪个模型（只有显示名）。还没有机器人时，新建的表单也靠它显示
+		writeJSON(w, http.StatusOK, map[string]any{"enabled": true, "bots": out, "model_name": model})
 	case http.MethodPost:
 		if !s.llm.Enabled() {
 			writeErr(w, http.StatusNotFound, ErrBotDisabled)
