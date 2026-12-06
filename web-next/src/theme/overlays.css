@@ -288,9 +288,19 @@
   font-weight: 600;
   color: var(--cngp-t2);
 }
-/* 「模型」下拉：占满一行，选项只有名字 */
+/* 「模型」：占满一行，只有名字。它背后用哪个模型是站点统一配的，这里只显示、不能改 */
 .cx-bot-model.ant-select {
   width: 100%;
+}
+.cx-bot-model-static {
+  display: flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 4px 11px;
+  border: 1px solid var(--cngp-line-strong);
+  border-radius: 8px;
+  font-size: 14px;
+  color: var(--cngp-t1);
 }
 
 /* ================= 机器人对话右侧的资料与设置面板 ================= */

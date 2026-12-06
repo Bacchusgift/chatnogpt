@@ -11,6 +11,7 @@ export function NewBotModal() {
   const { message } = AntApp.useApp();
   const [value, setValue] = useState<BotFormValue>(emptyBotForm);
   const [nameError, setNameError] = useState('');
+  const [busy, setBusy] = useState(false);
 
   // 每次打开都从空白（或预填内容）开始
   useEffect(() => {
@@ -21,14 +22,23 @@ export function NewBotModal() {
 
   const close = () => app.set({ modal: null });
 
-  const submit = () => {
+  const submit = async () => {
+    if (busy) return;
     const form = normalizeBotForm(value);
     if (!form.name) {
       setNameError('请先给机器人起个名字');
       return;
     }
-    saveBot(form);
-    message.success('机器人已创建，它先跟你打了个招呼');
+    setBusy(true);
+    try {
+      await saveBot(form);
+      message.success('机器人已创建，它先跟你打了个招呼');
+    } catch (e) {
+      // 名字被占用之类的：后端给的那句话就是原因
+      setNameError(e instanceof Error ? e.message : '没有创建成功，请稍后再试');
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
@@ -45,7 +55,7 @@ export function NewBotModal() {
       footer={
         <>
           <Button onClick={close}>取消</Button>
-          <Button type="primary" onClick={submit}>创建机器人</Button>
+          <Button type="primary" loading={busy} onClick={() => void submit()}>创建机器人</Button>
         </>
       }
     >

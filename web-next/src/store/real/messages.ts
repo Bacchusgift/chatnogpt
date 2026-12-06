@@ -1,0 +1,602 @@
+/**
+ * 消息：读历史、往上翻更早的、发出去、实时收、断线以后补上漏掉的；还有消息上的那些小动作
+ * （编辑、撤回、表情回应、引用回复）。
+ *
+ * 流程照着旧界面 web/app.js 来：发消息以 WebSocket 为主，连接不在眼前这个会话上就走 HTTP；
+ * 断线重连以后按 after_ts 把断开期间的消息补回来，按消息 id 去重。
+ * 这一轮收到的消息直接显示，不做「思考中 → 已思考 → 逐字输出」的播放（那是下一步）。
+ */
+
+import { ChatSocket, type WsEvent } from '../../api/ws';
+import { api, errMsg } from '../../api/http';
+import { compressAndUploadImage, warmImage } from '../../api/images';
+import { prefs } from '../../lib/settings';
+import { toast } from '../../lib/toast';
+import { app, listAppend, listPatch, notePeople, patchConv, sessionId, viewing, uniq, OK, FAIL, findMsg } from './state';
+import { RECALLED, toMsg, type ApiMessage } from './format';
+import type { Conv, Gate, HistoryState, Msg } from '../types';
+
+const PAGE = 200;
+const OLDER = 100;
+/** 自己发出去的那一条，这么久还没被服务端认领，就当它没发出去 */
+const ECHO_TIMEOUT_MS = 15000;
+/** 「某某正在输入」过这么久没有新的动静就消失（服务端那边的登记是 5 秒） */
+const TYPING_HOLD_MS = 6000;
+const RECONNECT_MS = 2500;
+const MAX_BYTES = 6000;
+
+let sock: ChatSocket | null = null;
+let sockConv: string | null = null;
+let sockGen = 0;
+let loadGen = 0;
+let reconnectTimer: number | undefined;
+let typingTimer: number | undefined;
+let readTimer: number | undefined;
+let readConv: string | null = null;
+let lastTypingAt = 0;
+let sending = false;
+let syncing = false;
+let listening = false;
+
+/** 每个会话里已经放进界面的消息 id（去重用） */
+const seen = new Map<string, Set<string>>();
+/** 自己发出去、还没被服务端认领的那几条：client_msg_id → 在哪个会话 */
+const pending = new Map<string, { convId: string; timer: number }>();
+/** 每个会话里手里最新的那条消息是什么时候的（补拉、判断手里的旧不旧都用它） */
+const cursor = new Map<string, number>();
+
+const byteLen = (text: string) => new TextEncoder().encode(text).length;
+const lastOf = (convId: string) => app.get().messages[convId]?.at(-1);
+
+const NO_HISTORY: HistoryState = { loaded: false, loading: false, done: false };
+
+function setHistory(convId: string, patch: Partial<HistoryState>) {
+  app.set(s => ({ history: { ...s.history, [convId]: { ...NO_HISTORY, ...s.history[convId], ...patch } } }));
+}
+
+/** 侧栏的摘要立刻跟到这条消息（比它新的不动）。 */
+function bumpLast(convId: string, msg: Msg | undefined) {
+  if (msg) patchConv(convId, c => ({ ...c, lastMsg: c.lastMsg && c.lastMsg.ts > msg.ts ? c.lastMsg : msg }));
+}
+
+/** 按时间插进它该在的位置（大多数时候就是接在最后）。同一秒里的保持先后顺序。 */
+function insertSorted(list: Msg[], msg: Msg): Msg[] {
+  if (!list.length || msg.ts >= list[list.length - 1].ts) return [...list, msg];
+  let at = list.length - 1;
+  while (at > 0 && list[at - 1].ts > msg.ts) at--;
+  return [...list.slice(0, at), msg, ...list.slice(at)];
+}
+
+/**
+ * 把服务端给的一批消息并进界面，返回其中新放进来的那几条。
+ * 已经有的跳过；自己发出去还没被认领的那条，换成服务端的版本。
+ */
+function ingest(convId: string, apiMsgs: ApiMessage[]): ApiMessage[] {
+  const known = seen.get(convId) ?? new Set<string>();
+  seen.set(convId, known);
+  const added: ApiMessage[] = [];
+  app.set(s => {
+    let list = s.messages[convId] ?? [];
+    const fresh: Msg[] = [];
+    for (const m of apiMsgs) {
+      const msg = toMsg(m);
+      const wait = m.client_msg_id ? pending.get(m.client_msg_id) : undefined;
+      if (wait) {
+        if (wait.convId !== convId) continue;
+        window.clearTimeout(wait.timer);
+        pending.delete(m.client_msg_id as string);
+        const at = list.findIndex(x => x.clientMsgId === m.client_msg_id);
+        if (at >= 0) list = list.map((x, i) => (i === at ? msg : x));
+        else if (!known.has(m.id)) fresh.push(msg);
+        known.add(m.id);
+        continue;
+      }
+      if (known.has(m.id)) continue;
+      known.add(m.id);
+      fresh.push(msg);
+      added.push(m);
+    }
+    if (!fresh.length && list === s.messages[convId]) return {};
+    for (const msg of fresh) list = insertSorted(list, msg);
+    return { messages: { ...s.messages, [convId]: list } };
+  });
+  const last = lastOf(convId);
+  if (last) cursor.set(convId, Math.max(cursor.get(convId) ?? 0, last.ts));
+  return added;
+}
+
+// ---------- 读历史 ----------
+
+/** 打开一段会话：把手里的消息清掉重新读一遍最近的消息，然后连上这个会话。 */
+export async function openInMessages(convId: string): Promise<void> {
+  const my = sessionId();
+  const gen = ++loadGen;
+  seen.set(convId, new Set());
+  cursor.delete(convId);
+  app.set(s => ({ messages: { ...s.messages, [convId]: [] }, history: { ...s.history, [convId]: { loaded: false, loading: true, done: false } } }));
+  let ok = false;
+  try {
+    const d = await api<{ messages: ApiMessage[] }>(`/api/conversations/${encodeURIComponent(convId)}/messages`);
+    if (my !== sessionId() || gen !== loadGen) return;
+    const msgs = [...(d.messages ?? [])].sort((a, b) => a.ts - b.ts);
+    ingest(convId, msgs);
+    setHistory(convId, { loaded: true, loading: false, done: msgs.length < PAGE });
+    for (const m of msgs) if (m.image_id) warmImage(m.image_id);
+    ok = true;
+  } catch (e) {
+    if (my !== sessionId() || gen !== loadGen) return;
+    setHistory(convId, { loaded: true, loading: false });
+    toast.error(errMsg(e, '消息加载失败'));
+  }
+  if (app.get().activeId === convId) connect(convId);
+  if (ok && app.get().convs.some(c => c.id === convId && c.unread)) markRead(convId, true);
+}
+
+/** 往上翻到头了再取更早的 100 条，接在前面。返回「有没有接上」（接上了要把滚动位置补回去）。 */
+export async function loadOlder(convId: string): Promise<boolean> {
+  const h = app.get().history[convId];
+  if (!h?.loaded || h.loading || h.done) return false;
+  const first = app.get().messages[convId]?.[0];
+  if (!first) {
+    setHistory(convId, { done: true });
+    return false;
+  }
+  const my = sessionId();
+  setHistory(convId, { loading: true });
+  try {
+    const d = await api<{ messages: ApiMessage[]; has_more?: boolean }>(
+      `/api/conversations/${encodeURIComponent(convId)}/messages?before_ts=${first.ts}&before_id=${encodeURIComponent(first.id)}&limit=${OLDER}`,
+    );
+    if (my !== sessionId()) return false;
+    const older = [...(d.messages ?? [])].sort((a, b) => a.ts - b.ts);
+    for (const m of older) if (m.image_id) warmImage(m.image_id);
+    const before = app.get().messages[convId]?.length ?? 0;
+    ingest(convId, older);
+    setHistory(convId, { loading: false, done: older.length < OLDER });
+    return (app.get().messages[convId]?.length ?? 0) > before;
+  } catch (e) {
+    if (my !== sessionId()) return false;
+    setHistory(convId, { loading: false });
+    toast.error(errMsg(e, '更早的消息加载失败'));
+    return false;
+  }
+}
+
+/**
+ * 放掉那些手里已经旧了的消息（不是眼前这个会话、列表里显示它有了新消息的）：摘要改用列表给的。
+ * 眼前这个会话要是也落后了，说明这条连接可能早断了，补拉一次。
+ */
+export function pruneStale(convs: Conv[]) {
+  const activeId = app.get().activeId;
+  app.set(s => {
+    let changed = false;
+    const messages = { ...s.messages };
+    for (const id of Object.keys(messages)) {
+      if (id === activeId || !s.history[id]?.loaded) continue;
+      const last = convs.find(c => c.id === id)?.lastMsg;
+      const mine = lastOf(id);
+      // 列表里的最后一条比手里的新（或者同一秒里多了一条自己没有的）
+      if (last && mine && (last.ts > mine.ts || (last.ts === mine.ts && last.id !== mine.id))) {
+        delete messages[id];
+        changed = true;
+      }
+    }
+    return changed ? { messages } : {};
+  });
+  const current = convs.find(c => c.id === activeId)?.lastMsg;
+  const mine = activeId ? lastOf(activeId) : undefined;
+  if (current && sock?.open && mine && (current.ts > mine.ts || current.id !== mine.id)) void syncMissed(activeId as string);
+}
+
+// ---------- WebSocket ----------
+
+/** 断开连接、忘掉手里的一切（切换会话前的收尾由调用方做，这里只管这条连接）。 */
+export function closeSocket() {
+  sockGen++;
+  window.clearTimeout(reconnectTimer);
+  reconnectTimer = undefined;
+  const old = sock;
+  sock = null;
+  sockConv = null;
+  old?.close();
+}
+
+/** 退出登录：连接、没确认的发送、去重记录全部清掉。 */
+export function teardownMessages() {
+  closeSocket();
+  loadGen++;
+  window.clearTimeout(typingTimer);
+  window.clearTimeout(readTimer);
+  typingTimer = readTimer = undefined;
+  pending.forEach(p => window.clearTimeout(p.timer));
+  pending.clear();
+  seen.clear();
+  cursor.clear();
+  sending = false;
+  syncing = false;
+  lastTypingAt = 0;
+}
+
+/** 连到眼前这个会话上。已经连着（或正在连）就不重复连。 */
+export function connect(convId: string) {
+  window.clearTimeout(reconnectTimer);
+  reconnectTimer = undefined;
+  if (!prefs.token() || app.get().activeId !== convId) return;
+  if (sock && sockConv === convId) return;
+  closeSocket();
+  const gen = sockGen;
+  sockConv = convId;
+  sock = new ChatSocket(convId, {
+    onOpen: () => {
+      if (gen !== sockGen) return;
+      void syncMissed(convId);
+    },
+    onEvent: ev => {
+      if (gen !== sockGen) return;
+      handleEvent(ev, convId);
+    },
+    onClose: () => {
+      if (gen !== sockGen) return;
+      sock = null;
+      scheduleReconnect(convId);
+    },
+  });
+}
+
+function scheduleReconnect(convId: string) {
+  if (reconnectTimer || !prefs.token() || app.get().activeId !== convId) return;
+  reconnectTimer = window.setTimeout(async () => {
+    reconnectTimer = undefined;
+    if (!prefs.token() || app.get().activeId !== convId) return;
+    // 先确认登录态还在（登录失效由会话列表那一轮轮询去处理）；网络还没好就等下一轮
+    try {
+      await api('/api/me', { quiet401: true });
+    } catch {
+      scheduleReconnect(convId);
+      return;
+    }
+    if (app.get().activeId === convId) connect(convId);
+  }, RECONNECT_MS);
+}
+
+/** 网络恢复了、或者切回这个页面：连接要是断了就马上重连，顺便把漏掉的补上。 */
+function wake() {
+  const activeId = app.get().activeId;
+  if (!activeId || !prefs.token() || app.get().modal?.kind === 'logout') return;
+  if (!document.hidden) markRead(activeId, true);
+  if (sock?.open) void syncMissed(activeId);
+  else if (!sock) connect(activeId);
+  else {
+    // 连着但没通好（网络断了以后它会一直卡在那儿）：掐掉重来
+    closeSocket();
+    connect(activeId);
+  }
+}
+
+/** 只挂一次那两个监听（登录时调用）。 */
+export function listenWake() {
+  if (listening) return;
+  listening = true;
+  window.addEventListener('online', wake);
+  window.addEventListener('offline', wake);
+  document.addEventListener('visibilitychange', wake);
+}
+
+/** 把漏掉的消息补回来：从手里最新那条的时间起（连同一秒的也带上），按 id 去重。 */
+async function syncMissed(convId: string) {
+  if (syncing || !prefs.token()) return;
+  syncing = true;
+  const my = sessionId();
+  try {
+    const after = Math.max(0, (cursor.get(convId) ?? 0) - 1);
+    const d = await api<{ messages: ApiMessage[] }>(`/api/conversations/${encodeURIComponent(convId)}/messages?after_ts=${after}`);
+    if (my !== sessionId() || !app.get().history[convId]?.loaded) return;
+    const msgs = [...(d.messages ?? [])].sort((a, b) => a.ts - b.ts);
+    for (const m of msgs) if (m.image_id) warmImage(m.image_id);
+    const added = ingest(convId, msgs);
+    // 补进来的别人的消息：正看着就算读了，没在看就记成未读
+    const others = added.filter(m => m.sender_id !== app.get().me.id);
+    if (others.length) {
+      patchConv(convId, c => ({ ...c, unread: viewing(convId) ? 0 : (c.unread ?? 0) + others.length }));
+      if (viewing(convId)) markRead(convId, true);
+    }
+    if (added.length) bumpLast(convId, lastOf(convId));
+  } catch {
+    /* 补不到就等下次 */
+  } finally {
+    syncing = false;
+  }
+}
+
+function handleEvent(ev: WsEvent, convId: string) {
+  if (ev.conv_id && ev.conv_id !== convId) return;
+  switch (ev.type) {
+    case 'msg':
+      onIncoming(convId, ev as unknown as ApiMessage);
+      break;
+    case 'message_update':
+      onUpdated(convId, ev.message as ApiMessage);
+      break;
+    case 'reaction':
+      onReaction(convId, String(ev.msg_id ?? ''), String(ev.emoji ?? ''), String(ev.nickname ?? ''), !!ev.added);
+      break;
+    case 'typing':
+      if (ev.sender_id && ev.sender_id !== app.get().me.id) onTyping(convId, String(ev.sender_id));
+      break;
+    case 'bot_error':
+      onBotError(ev);
+      break;
+    default:
+      break;
+  }
+}
+
+function onIncoming(convId: string, m: ApiMessage) {
+  if (!m?.id) return;
+  const mine = m.sender_id === app.get().me.id;
+  const claimed = !!m.client_msg_id && pending.has(m.client_msg_id);
+  const isNew = !seen.get(convId)?.has(m.id) && !claimed;
+  const added = ingest(convId, [m]);
+  if (!added.length && !claimed) return;
+  if (m.image_id) warmImage(m.image_id);
+  notePeople([{ id: m.sender_id, nickname: m.nickname }]);
+  app.set(s => (s.typingIn.includes(m.sender_id) ? { typingIn: s.typingIn.filter(id => id !== m.sender_id) } : {}));
+  bumpLast(convId, app.get().messages[convId]?.find(x => x.id === m.id));
+  if (!mine && isNew) {
+    patchConv(convId, c => ({ ...c, unread: viewing(convId) ? 0 : (c.unread ?? 0) + 1 }));
+    if (viewing(convId)) markRead(convId, true);
+  }
+}
+
+function onUpdated(convId: string, m: ApiMessage) {
+  if (!m?.id) return;
+  app.set(s => ({
+    messages: listPatch(s.messages, convId, m.id, old => {
+      const next = toMsg(m);
+      const recalled = m.content === RECALLED && !m.image_id;
+      return { ...next, reactions: recalled ? {} : next.reactions ?? old.reactions };
+    }),
+  }));
+}
+
+function onReaction(convId: string, msgId: string, emoji: string, nickname: string, added: boolean) {
+  if (!msgId || !emoji || !nickname) return;
+  app.set(s => ({
+    messages: listPatch(s.messages, convId, msgId, m => {
+      const reactions = { ...(m.reactions ?? {}) };
+      const list = uniq(reactions[emoji] ?? []);
+      const next = added ? uniq([...list, nickname]) : list.filter(n => n !== nickname);
+      if (next.length) reactions[emoji] = next;
+      else delete reactions[emoji];
+      return { ...m, reactions };
+    }),
+  }));
+}
+
+function onTyping(convId: string, senderId: string) {
+  app.set(s => (s.activeId === convId && !s.typingIn.includes(senderId) ? { typingIn: [...s.typingIn, senderId] } : {}));
+  window.clearTimeout(typingTimer);
+  typingTimer = window.setTimeout(() => app.set(s => (s.typingIn.length ? { typingIn: [] } : {})), TYPING_HOLD_MS);
+}
+
+function onBotError(ev: WsEvent) {
+  const sender = String(ev.sender_id ?? '');
+  app.set(s => (s.typingIn.includes(sender) ? { typingIn: s.typingIn.filter(id => id !== sender) } : {}));
+  // gone = 机器人被删除或移出了会话，那时只收起不提示
+  if (ev.reason !== 'gone') toast.info('模型暂时没有回应，请稍后再试');
+}
+
+// ---------- 发送 ----------
+
+/** 现在能不能发、发给谁。 */
+function gate(): Gate {
+  const s = app.get();
+  const conv = s.activeId ? s.convs.find(c => c.id === s.activeId) : null;
+  if (conv?.peerBotDeleted) return FAIL('这个机器人已删除，不会再回应');
+  if (!conv && !s.targetId) return FAIL('请先选择一个模型');
+  return OK;
+}
+
+function newClientId() {
+  return crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random().toString(36).slice(2);
+}
+
+function onEchoTimeout(convId: string, clientId: string, text: string) {
+  pending.delete(clientId);
+  app.set(s => {
+    const list = s.messages[convId];
+    if (!list?.some(m => m.clientMsgId === clientId)) return {};
+    return { messages: { ...s.messages, [convId]: list.filter(m => m.clientMsgId !== clientId) } };
+  });
+  if (app.get().activeId === convId) app.set({ prefill: text });
+  toast.warning('消息没有发出去，已放回输入框');
+}
+
+interface Payload {
+  content: string;
+  image_id: string;
+  client_msg_id: string;
+  reply_to: string;
+}
+
+/**
+ * 把一条消息交出去：眼前这个会话的连接是通的，就先在界面上放一条自己的，同时从连接发出去，
+ * 服务端认领以后换成真的那一条；否则走 HTTP。HTTP 失败会抛出来。
+ */
+async function dispatch(convId: string, payload: Payload, image?: Msg['image']): Promise<void> {
+  const live = !!sock?.open && sockConv === convId && app.get().activeId === convId && !!app.get().history[convId]?.loaded;
+  if (live) {
+    const who = app.get().me;
+    const optimistic: Msg = {
+      id: 'local-' + payload.client_msg_id,
+      clientMsgId: payload.client_msg_id,
+      senderId: who.id,
+      nickname: who.nickname,
+      text: payload.content,
+      image,
+      ts: Math.floor(Date.now() / 1000),
+      replyTo: payload.reply_to || undefined,
+    };
+    app.set(st => ({ messages: listAppend(st.messages, convId, optimistic) }));
+    cursor.set(convId, Math.max(cursor.get(convId) ?? 0, optimistic.ts));
+    pending.set(payload.client_msg_id, { convId, timer: window.setTimeout(() => onEchoTimeout(convId, payload.client_msg_id, payload.content), ECHO_TIMEOUT_MS) });
+    sock?.send({ type: 'msg', ...payload });
+    return;
+  }
+  const d = await api<{ message: ApiMessage }>(`/api/conversations/${encodeURIComponent(convId)}/send`, { body: payload });
+  if (app.get().history[convId]?.loaded) {
+    ingest(convId, [d.message]);
+    if (d.message?.image_id) warmImage(d.message.image_id);
+    bumpLast(convId, toMsg(d.message));
+  }
+}
+
+/** 发一条消息。文本去掉首尾空白，图片先压缩再上传。发失败了输入框里的原文不动。 */
+export async function sendMessage(text: string): Promise<Gate> {
+  const blocked = gate();
+  if (!blocked.ok) return blocked;
+  const trimmed = text.trim();
+  const att = app.get().attachment;
+  if (!trimmed && !att) return FAIL('');
+  if (byteLen(trimmed) > MAX_BYTES) return FAIL('消息太长了（最多 6000 字节，一个汉字算 3 个）');
+  if (sending) return FAIL('上一条还在发送，请稍等');
+
+  const my = sessionId();
+  const s = app.get();
+  const conv = s.activeId ? s.convs.find(c => c.id === s.activeId) ?? null : null;
+  const replyTo = s.replyTo;
+  const targetId = s.targetId;
+  sending = true;
+  try {
+    const imageId = att?.file ? await compressAndUploadImage(att.file) : '';
+    if (my !== sessionId()) return FAIL('');
+    let convId = conv?.id ?? '';
+    let fresh = false;
+    if (!convId && targetId) {
+      // 欢迎页上直接发：先建出这段会话
+      const d = await api<{ conversation: { id: string } }>('/api/conversations/with', { body: { peer_id: targetId } });
+      convId = d.conversation.id;
+      fresh = true;
+    }
+    if (!convId) return FAIL('请先选择一个模型');
+    await dispatch(convId, { content: trimmed, image_id: imageId, client_msg_id: newClientId(), reply_to: replyTo?.msgId ?? '' },
+      att ? { src: att.src, w: att.w, h: att.h, alt: att.name, imageId } : undefined);
+    if (my !== sessionId()) return OK;
+    const now = app.get();
+    app.set({
+      ...(now.attachment === att ? { attachment: null } : {}),
+      ...(now.replyTo === replyTo ? { replyTo: null } : {}),
+    });
+    // 新建的会话：打开它（消息已经在里面了）
+    if (fresh && targetId) await openFresh(convId, targetId);
+    return OK;
+  } catch (e) {
+    if (my === sessionId()) toast.error(errMsg(e, '没有发出去'));
+    return FAIL(errMsg(e, '没有发出去'));
+  } finally {
+    sending = false;
+  }
+}
+
+let openFresh: (convId: string, peerId: string) => Promise<void> = async () => undefined;
+/** 「欢迎页上直接发」建出了新会话以后，要由会话那一层把它打开（那边才知道怎么打开）。 */
+export const bindOpenFresh = (fn: (convId: string, peerId: string) => Promise<void>) => {
+  openFresh = fn;
+};
+
+/** 引用着某条消息直接发出去（海龟汤的裁决按钮就是这么用的）。 */
+export async function sendQuoteReply(convId: string, msgId: string, text: string): Promise<Gate> {
+  const content = text.trim();
+  if (!content) return FAIL('');
+  try {
+    await dispatch(convId, { content, image_id: '', client_msg_id: newClientId(), reply_to: msgId });
+    return OK;
+  } catch (e) {
+    toast.error(errMsg(e, '没有发出去'));
+    return FAIL(errMsg(e));
+  }
+}
+
+/** 在输入框里打字的时候叫一声：告诉同会话的其他人「我在输入」。一秒多最多一次。 */
+export function sendTyping(text: string) {
+  if (!text.trim() || !sock?.open) return;
+  const t = Date.now();
+  if (t - lastTypingAt < 1800) return;
+  lastTypingAt = t;
+  sock.send({ type: 'typing' });
+}
+
+/** 把一段会话记成已读（界面上已经先清成 0 了，这里只是告诉服务端）。半秒内的合并成一次。 */
+export function markRead(convId: string, force = false) {
+  if (!force && !app.get().convs.some(c => c.id === convId && c.unread)) return;
+  readConv = convId;
+  if (readTimer) return;
+  readTimer = window.setTimeout(() => {
+    readTimer = undefined;
+    const id = readConv;
+    readConv = null;
+    if (id) void api(`/api/conversations/${encodeURIComponent(id)}/read`, { method: 'POST' }).catch(() => undefined);
+  }, 250);
+}
+
+// ---------- 消息上的小动作 ----------
+
+export async function toggleReaction(convId: string, msgId: string, emoji: string): Promise<Gate> {
+  try {
+    const d = await api<{ added: boolean }>(`/api/conversations/${encodeURIComponent(convId)}/messages/${encodeURIComponent(msgId)}/react`, { body: { emoji } });
+    // 服务端也会把这次回应广播回来（包括给自己），这里先改好，界面不用等
+    onReaction(convId, msgId, emoji, app.get().me.nickname, !!d.added);
+    return OK;
+  } catch (e) {
+    toast.error(errMsg(e));
+    return FAIL(errMsg(e));
+  }
+}
+
+export function startReply(convId: string, msgId: string) {
+  const s = app.get();
+  const m = findMsg(s, convId, msgId);
+  if (!m) return;
+  app.set({
+    replyTo: {
+      msgId,
+      nickname: m.nickname,
+      snippet: m.image && !m.text ? '[图片]' : m.text.replace(/\s+/g, ' ').slice(0, 60),
+      own: m.senderId === s.me.id,
+    },
+  });
+}
+
+export async function editMessage(convId: string, msgId: string, text: string): Promise<Gate> {
+  const content = text.trim();
+  if (!content) return FAIL('');
+  if (byteLen(content) > MAX_BYTES) return FAIL('消息太长了（最多 6000 字节，一个汉字算 3 个）');
+  try {
+    const d = await api<{ message: ApiMessage }>(`/api/conversations/${encodeURIComponent(convId)}/messages/${encodeURIComponent(msgId)}`, {
+      method: 'PATCH',
+      body: { content },
+    });
+    onUpdated(convId, d.message);
+    return OK;
+  } catch (e) {
+    toast.error(errMsg(e));
+    return FAIL(errMsg(e));
+  }
+}
+
+/** 撤回：气泡里只剩一句「消息已撤回」，原文放回输入框。 */
+export async function recallMessage(convId: string, msgId: string): Promise<Gate> {
+  const old = findMsg(app.get(), convId, msgId);
+  if (!old || old.recalled) return FAIL('');
+  if (old.clientMsgId) return FAIL('消息还在发送，等一下再撤回');
+  try {
+    const d = await api<{ message: ApiMessage }>(`/api/conversations/${encodeURIComponent(convId)}/messages/${encodeURIComponent(msgId)}`, { method: 'DELETE' });
+    onUpdated(convId, d.message);
+    if (!viewing(convId)) return OK;
+    app.set(s => ({ prefill: s.prefill.trim() ? old.text + '\n' + s.prefill : old.text }));
+    return OK;
+  } catch (e) {
+    toast.error(errMsg(e));
+    return FAIL(errMsg(e));
+  }
+}

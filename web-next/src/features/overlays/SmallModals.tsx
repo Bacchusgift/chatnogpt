@@ -6,6 +6,7 @@ import {
 } from '../../store/app';
 import { ACCENTS, type AccentId } from '../../theme/tokens';
 import { ModalTitle, useModal } from '../ui/ModalTitle';
+import { signOut } from '../../store/real/session';
 
 /** 修改会话标题：只影响自己看到的标题。 */
 export function RenameModal() {
@@ -20,8 +21,9 @@ export function RenameModal() {
 
   const save = () => {
     const next = value.trim();
-    if (!next) return;
-    renameConversation(conv!.id, next);
+    if (!next || !conv) return;
+    // 没保存成功（网络、服务端拒绝）时窗口不关，错误已经提示过了
+    void renameConversation(conv.id, next);
   };
 
   return (
@@ -82,13 +84,13 @@ export function ConfirmHost() {
       okButtonProps: { danger: true },
       cancelText: '取消',
       centered: true,
-      onOk: () => {
+      onOk: async () => {
         if (kind === 'logout') {
-          message.info('设计稿没有做登录页：正式迁移时保留现有的登录 / 注册界面');
+          await signOut(true);
           return;
         }
-        deleteConversation(convId);
-        message.success(isRoom ? '已退出群聊' : '会话已删除');
+        const res = await deleteConversation(convId);
+        if (res.ok) message.success(isRoom ? '已退出群聊' : '会话已删除');
       },
       afterClose: () => app.set({ modal: null }),
     });

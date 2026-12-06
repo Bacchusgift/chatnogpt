@@ -1,0 +1,63 @@
+/* ================= 桌面端：拖动、给系统按钮让位、真正的玻璃 =================
+ *
+ * 桌面壳（desktop/）在首帧之前给 <html> 打三个标记（约定见 desktop/INTEGRATION.md）：
+ *   is-desktop                  在桌面壳里
+ *   data-desktop-material       窗口背后有没有系统材质：acrylic / mica / tabbed / vibrancy / none
+ *   data-desktop-controls       系统按钮长什么样：overlay（Windows 11，盖在右上角）/ traffic（macOS 红绿灯，左上角）/ none
+ *
+ * 有可用的材质时：不铺整页的壁纸，侧栏变成压了一层暗色的透明面，桌面（系统已经模糊过）从后面透出来；
+ * 对话区、内嵌页、弹层照旧是不透明的——要读的字都落在不透明的东西上。
+ * 材质不可用（none）、浏览器不支持背景模糊、系统要求减少透明度、低端设备：下面一条都不生效，照常用壁纸。
+ *
+ * 这一块是照着约定写的，还没有在桌面壳里实测过（见 MIGRATION.md）。 */
+
+/* ---- 拖动窗口：侧栏顶上的品牌行和对话区的顶栏就是窗口的标题栏（data-app-drag 标在元素上，壳自己处理） ---- */
+
+/* ---- 给系统按钮让位（和有没有材质无关） ---- */
+/* Windows 11：最小化、最大化、关闭在右上角，盖在页面上。按钮占了多宽由系统告诉页面，不写死。
+   顶栏底下的对话区是不透明的，所以按钮底下那一条本来就是深色 */
+html[data-desktop-controls='overlay'] .cx-head {
+  padding-right: calc(100vw - env(titlebar-area-width, 0px));
+}
+/* 机器人设置、插件面板挂在右边时，窗口的右上角是它的标题栏：关闭按钮要让开 */
+html[data-desktop-controls='overlay'] .cx-bot-panel .ant-drawer-header,
+html[data-desktop-controls='overlay'] .cx-plugin-drawer .ant-drawer-header {
+  padding-right: calc(100vw - env(titlebar-area-width, 0px) + 8px);
+}
+/* 内嵌页（机器人、插件）的页头在右上角有一颗按钮 */
+html[data-desktop-controls='overlay'] .cx-page-head {
+  padding-right: calc(100vw - env(titlebar-area-width, 0px));
+}
+/* macOS：红绿灯在左上角，侧栏顶上的品牌行让出约 80 × 32 */
+html[data-desktop-controls='traffic'] .cx-side-brand {
+  padding-left: 84px;
+}
+
+/* ---- 真正的玻璃 ---- */
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  @media (prefers-reduced-transparency: no-preference) {
+    /* 侧栏：压了一层暗色的透明面（着色玻璃）。暗色压到 45%：亮壁纸透成浅灰、窗口失去焦点变成中灰时，第三档的字还有 4.9:1 */
+    html.is-desktop:not(.cngp-lite)[data-desktop-material]:not([data-desktop-material='none']) {
+      --cngp-glass-side: rgba(12, 10, 18, 0.45);
+      /* 模糊是系统做过的；页面自己的背景模糊采不到窗口后面，不用再算一遍 */
+      --cngp-blur-side: none;
+    }
+    /* html、body、壳子都不铺底色，材质才透得出来 */
+    html.is-desktop:not(.cngp-lite)[data-desktop-material]:not([data-desktop-material='none']) body,
+    html.is-desktop:not(.cngp-lite)[data-desktop-material]:not([data-desktop-material='none']) .cx-shell {
+      background: transparent;
+    }
+    /* 壁纸只画在该不透明的那一块上（侧栏右边的对话区、内嵌页），侧栏背后留空 */
+    html.is-desktop:not(.cngp-lite)[data-desktop-material]:not([data-desktop-material='none']) .cx-wallpaper {
+      left: 304px;
+    }
+    html.is-desktop:not(.cngp-lite)[data-desktop-material]:not([data-desktop-material='none']) .cx-sidebar {
+      border-right-color: rgba(255, 255, 255, 0.06);
+    }
+    /* macOS 的红绿灯压在侧栏的玻璃上：按钮的符号是浅色的，底下那一条得是不透明的深色才看得清 */
+    html.is-desktop:not(.cngp-lite)[data-desktop-material]:not([data-desktop-material='none'])[data-desktop-controls='traffic'] .cx-side-brand {
+      background: #0d0e14;
+    }
+    /* 登录页本来就是一整块不透明的壁纸，不用改 */
+  }
+}

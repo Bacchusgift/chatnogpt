@@ -5,7 +5,7 @@
  * 群聊是插件面板，和机器人的私聊是它的资料与设置。
  */
 
-import { useEffect, useRef } from 'react';
+import { lazy, Suspense, useEffect, useRef } from 'react';
 import { Button, Dropdown, Tag, type MenuProps } from 'antd';
 import {
   BellOutlined, DeleteOutlined, EditOutlined, InboxOutlined, LayoutOutlined, MenuOutlined, MoreOutlined,
@@ -13,7 +13,9 @@ import {
 } from '@ant-design/icons';
 import { Welcome } from '@ant-design/x';
 import { greetingWord } from '../../lib/time';
-import { who, type Bot } from '../../mock/data';
+import { who } from '../../store/who';
+import type { Bot } from '../../store/types';
+import { busyIn } from './processing';
 import {
   app, hasPanel, isBotChat, setArchived, setPrefill, toggleBotPanel, toggleDrawer, togglePin,
 } from '../../store/app';
@@ -21,9 +23,11 @@ import { Composer } from './Composer';
 import { MessageList } from './MessageList';
 import { NotifRow } from './MessageParts';
 import { BotProfilePanel } from '../panels/BotProfilePanel';
-import { SoupDrawer } from '../panels/SoupDrawer';
 import { BotAvatar } from '../ui/BotAvatar';
 import { BotTag } from '../ui/BotTag';
+
+// 插件面板（设计稿里以海龟汤为例）连同它的假数据单独打成一个包：只有遇到带面板的会话才下载
+const SoupDrawer = lazy(() => import('../panels/SoupDrawer').then(m => ({ default: m.SoupDrawer })));
 
 const cls = (...parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join(' ');
 type MenuItem = NonNullable<MenuProps['items']>[number];
@@ -37,12 +41,14 @@ function ChatHeader({ isMobile }: { isMobile: boolean }) {
   const botPanelOpen = app.use(s => s.botPanelOpen);
   const meId = app.use(s => s.me.id);
   const bot = app.use(s => (conv?.kind === 'dm' && conv.peerId ? s.bots.find(b => b.id === conv.peerId) : undefined));
-  // 它正在思考或正在输出：头像外面有一圈呼吸的光环
+  // 它正在思考、正在输出、或者正在生成回答：头像外面有一圈呼吸的光环
+  const peerId = conv?.kind === 'dm' ? conv.peerId : undefined;
   const live = app.use(s =>
-    !!conv && !!conv.peerId &&
-    ((s.thinking?.convId === conv.id && s.thinking.senderId === conv.peerId) || !!s.messages[conv.id]?.some(m => m.senderId === conv.peerId && m.typing)),
+    !!peerId && !!conv &&
+    ((s.thinking?.convId === conv.id && s.thinking.senderId === peerId) || !!s.messages[conv.id]?.some(m => m.senderId === peerId && m.typing) || busyIn(s, conv.id, peerId)),
   );
   if (!conv) return null;
+  const memberCount = conv.memberIds?.length ?? conv.memberCount ?? 0;
   const isRoom = conv.kind === 'room';
   const panel = hasPanel(conv);
 
@@ -56,7 +62,7 @@ function ChatHeader({ isMobile }: { isMobile: boolean }) {
       ]
     : [
         item('search', <SearchOutlined />, '搜索当前会话'),
-        ...(isRoom ? [item('members', <TeamOutlined />, `群成员 · ${conv.memberIds?.length ?? 0} 人`)] : []),
+        ...(isRoom ? [item('members', <TeamOutlined />, `群成员 · ${memberCount} 人`)] : []),
         { type: 'divider' },
         item('rename', <EditOutlined />, '修改标题'),
         item('pin', conv.pinned ? <PushpinFilled /> : <PushpinOutlined />, conv.pinned ? '取消置顶' : '置顶'),
@@ -85,7 +91,7 @@ function ChatHeader({ isMobile }: { isMobile: boolean }) {
   };
 
   return (
-    <header className="cx-head">
+    <header className="cx-head" data-app-drag>
       <div className="cx-head-inner cx-column">
         {isMobile ? (
           <Button type="text" shape="circle" className="cx-head-btn" icon={<MenuOutlined />} aria-label="打开会话列表" data-shot="menu" onClick={() => app.set({ mobileSidebar: true })} />
@@ -107,7 +113,7 @@ function ChatHeader({ isMobile }: { isMobile: boolean }) {
         ) : (
           <div className="cx-head-title" data-shot="head-title">
             <span className="cx-head-name cngp-ellipsis">{conv.title}</span>
-            {isRoom ? <span className="cx-head-meta">{conv.memberIds?.length ?? 0} 人</span> : null}
+            {isRoom ? <span className="cx-head-meta">{memberCount} 人</span> : null}
           </div>
         )}
         <div className="cx-head-actions">
@@ -184,6 +190,8 @@ export function ChatStage({ isMobile }: { isMobile: boolean }) {
   const effort = app.use(s => s.effort);
   const drawerOpen = app.use(s => s.drawerOpen);
   const botPanelOpen = app.use(s => s.botPanelOpen);
+  // 这段会话的消息读出来了吗。没读出来之前消息列表是空的，但那不是「还没有消息」：先什么都不放，免得欢迎页闪一下
+  const loaded = app.use(s => (s.activeId ? s.history[s.activeId]?.loaded ?? true : true));
   const zoneRef = useRef<HTMLDivElement>(null);
 
   // 输入框浮在内容上面，所以它多高，消息列表底部就要留多少。它会长高（多行），所以盯着它的尺寸。
@@ -213,7 +221,7 @@ export function ChatStage({ isMobile }: { isMobile: boolean }) {
         <div className="cx-halo" aria-hidden />
         {conv ? <ChatHeader isMobile={isMobile} /> : <div className="cx-head" />}
         <div className="cx-stage-body">
-          {conv && hasMessages ? (
+          {conv && !loaded ? null : conv && hasMessages ? (
             <MessageList key={conv.id} convId={conv.id} />
           ) : botChat && bot ? (
             <BotWelcome bot={bot} />
@@ -225,7 +233,11 @@ export function ChatStage({ isMobile }: { isMobile: boolean }) {
           <Composer compact={isMobile} />
         </div>
       </div>
-      {conv && hasPanel(conv) ? <SoupDrawer isMobile={isMobile} /> : null}
+      {conv && hasPanel(conv) ? (
+        <Suspense fallback={null}>
+          <SoupDrawer isMobile={isMobile} />
+        </Suspense>
+      ) : null}
       {botChat ? <BotProfilePanel isMobile={isMobile} /> : null}
     </div>
   );

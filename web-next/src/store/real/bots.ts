@@ -1,0 +1,81 @@
+/**
+ * 机器人：名册（自己创建的 + 团队可见的）、新建、改资料、删除。
+ * 机器人背后用的是哪个模型，后端只给一个显示名（model_name）；地址、密钥和真正的模型名不出服务端。
+ */
+
+import { api, errMsg } from '../../api/http';
+import { toast } from '../../lib/toast';
+import { app, notePeople, sessionId, settle, OK, FAIL } from './state';
+import { presetNumber, toBot, type ApiBot } from './format';
+import { openConversation, refreshConvs } from './conversations';
+import type { Bot, Gate } from '../types';
+
+function applyBot(bot: Bot) {
+  app.set(s => ({ bots: s.bots.some(b => b.id === bot.id) ? s.bots.map(b => (b.id === bot.id ? bot : b)) : [...s.bots, bot] }));
+  notePeople([{ id: bot.id, nickname: bot.name, isBot: true, avatar: bot.avatar, isTeam: bot.isPublic }]);
+}
+
+/** 取一次名册。站点没开机器人（没配模型）时 enabled 是 false。 */
+export async function refreshBots(): Promise<void> {
+  const my = sessionId();
+  try {
+    const d = await api<{ enabled?: boolean; bots: ApiBot[] }>('/api/bots');
+    if (my !== sessionId()) return;
+    if (!d.enabled) {
+      app.set({ bots: [], botsEnabled: false });
+      return;
+    }
+    const bots = (d.bots ?? []).map(toBot);
+    // 已经删掉的机器人留下的那段对话还要能画出来，所以那几条「已删除」的资料留着
+    const stubs = app.get().bots.filter(b => b.deleted && !bots.some(x => x.id === b.id));
+    app.set({ bots: [...bots, ...stubs], botsEnabled: true });
+    notePeople(bots.map(b => ({ id: b.id, nickname: b.name, isBot: true, avatar: b.avatar, isTeam: b.isPublic })));
+  } catch {
+    // 网络不好：下一处用到名册的地方再取
+  }
+}
+
+/**
+ * 新建（不给 id）或者改资料（给 id）。新建以后直接进入和它的那段对话，它会先打个招呼。
+ * 失败时抛出来（名字被占用之类），message 是后端给的那句。返回机器人的 id。
+ */
+export async function saveBot(input: Omit<Bot, 'id' | 'ownerId'>, id?: string): Promise<string> {
+  const body: Record<string, unknown> = {
+    name: input.name.trim(),
+    bio: input.bio.trim(),
+    persona: input.persona.trim(),
+    public: input.isPublic,
+  };
+  // 头像是上传的图片就原样交回去；选了预设形象就交编号，后端会把图片清掉
+  if (input.avatar.startsWith('image:')) body.avatar_image = input.avatar.slice('image:'.length);
+  else body.avatar_preset = presetNumber(input.avatar);
+  if (id) {
+    const d = await api<{ bot: ApiBot }>(`/api/bots/${encodeURIComponent(id)}`, { method: 'PATCH', body });
+    applyBot(toBot(d.bot));
+    void refreshConvs();
+    return id;
+  }
+  const d = await api<{ bot: ApiBot; conversation: { id: string } }>('/api/bots', { body });
+  applyBot(toBot(d.bot));
+  await refreshBots();
+  await openConversation(d.conversation.id);
+  return d.bot.id;
+}
+
+/** 删除机器人：它不再回应、从各处名单消失；已有的私聊和历史消息保留（只读）。 */
+export async function deleteBot(botId: string): Promise<Gate> {
+  try {
+    await api(`/api/bots/${encodeURIComponent(botId)}`, { method: 'DELETE' });
+  } catch (e) {
+    toast.error(errMsg(e));
+    return FAIL(errMsg(e));
+  }
+  // 列表还没带上「已删除」之前，先把眼前的界面改成只读
+  app.set(s => ({
+    bots: s.bots.map(b => (b.id === botId ? { ...b, deleted: true } : b)),
+    convs: s.convs.map(c => (c.peerId === botId ? { ...c, peerBotDeleted: true } : c)),
+    botPanelOpen: false,
+  }));
+  await settle(refreshBots(), refreshConvs());
+  return OK;
+}

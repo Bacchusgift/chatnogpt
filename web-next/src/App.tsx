@@ -6,11 +6,25 @@ import { Torch } from './features/chat/MessageParts';
 import { Modals } from './features/overlays/Modals';
 import { BotsPanel } from './features/pages/BotsPanel';
 import { PluginsPanel } from './features/pages/PluginsPanel';
-import { app } from './store/app';
+import { AuthPage } from './features/auth/AuthPage';
+import { app, MODE } from './store/app';
+import { bindToast } from './lib/toast';
+
+/** 状态层、网络层里弹的轻提示（见 lib/toast）接到 antd 的 message 上。 */
+function ToastBridge() {
+  const { message } = AntApp.useApp();
+  useEffect(() => {
+    bindToast((kind, text) => {
+      message[kind](text);
+    });
+  }, [message]);
+  return null;
+}
 
 export function App() {
   const { message } = AntApp.useApp();
   const screens = Grid.useBreakpoint();
+  const authed = app.use(s => s.authed);
   // 断点还没量出来之前先按桌面渲染，避免首帧闪一下手机布局
   const isMobile = Object.keys(screens).length > 0 && !screens.md;
   const view = app.use(s => s.view);
@@ -28,11 +42,21 @@ export function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  // 截图用：?toast=文字 直接弹一条轻提示
+  // 截图用：?toast=文字 直接弹一条轻提示（只有设计稿认这个参数）
   useEffect(() => {
+    if (MODE !== 'demo') return;
     const text = new URLSearchParams(location.search).get('toast');
     if (text) message.success(text, 12);
   }, [message]);
+
+  if (!authed) {
+    return (
+      <>
+        <AuthPage />
+        <ToastBridge />
+      </>
+    );
+  }
 
   return (
     <div className="cx-shell">
@@ -61,6 +85,7 @@ export function App() {
 
       <Modals />
       <Torch />
+      <ToastBridge />
     </div>
   );
 }

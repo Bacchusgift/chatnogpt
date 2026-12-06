@@ -6,17 +6,20 @@
  * 「思考中 · Ns」→ 临时挂在最后的一行（role: thinking）
  * 跨天的小字 → role: divider
  * 开启系统通知的引导 → 消息流末尾的一行小字（role: sys），不再压在输入框正上方
+ *
+ * 正式数据里一开始只有最近的 200 条：翻到顶上再往前翻，就接着取更早的 100 条，
+ * 接在前面并把滚动位置补回去（眼前的那条消息不动）。
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Button } from 'antd';
 import { ArrowDownOutlined } from '@ant-design/icons';
 import { Bubble } from '@ant-design/x';
-import { ME, type Msg } from '../../mock/data';
+import type { Msg } from '../../store/types';
+import { who } from '../../store/who';
 import { dayLabel, fmtClock, needDayDivider } from '../../lib/time';
 import { nameColorMap } from '../../theme/names';
-import { app, type Thinking } from '../../store/app';
-import { onTyped } from '../../store/playback';
+import { app, loadOlderMessages, onTyped, type Thinking } from '../../store/app';
 import {
   CoverStack, ImageMsg, MessageActions, NameRow, NotifRow, OwnEditBox, Reactions, ThinkingRow,
   TypingText, coverTextFor, ownCoverText,
@@ -32,12 +35,15 @@ const cls = (...parts: (string | false | null | undefined)[]) => parts.filter(Bo
 /** 同一个人隔多久以内连着说话，名字只出一次。 */
 const GROUP_GAP_SEC = 5 * 60;
 
+/** 翻到离顶上多近就去取更早的消息。 */
+const LOAD_OLDER_PX = 160;
+
 /** 别人的一条回复：原文一层，需要时上面再盖一层密文。 */
 function AiContent({ msg, covered, onTyped, onTick }: { msg: Msg; covered: boolean; onTyped: () => void; onTick?: () => void }) {
   const real = (
     <>
       {msg.text ? <div className="cx-text">{msg.text}</div> : null}
-      {msg.image ? <ImageMsg msg={msg} /> : null}
+      {msg.image ? <ImageMsg msg={msg} preview={!covered} /> : null}
     </>
   );
   if (covered) {
@@ -62,8 +68,9 @@ function AiContent({ msg, covered, onTyped, onTick }: { msg: Msg; covered: boole
   );
 }
 
-function buildItems(messages: Msg[], thinking: Thinking | null, notif: boolean): Item[] {
+function buildItems(messages: Msg[], meId: string, thinking: Thinking | null, notif: boolean, loadingOlder: boolean): Item[] {
   const out: Item[] = [];
+  if (loadingOlder && messages.length) out.push({ key: '__older__', role: 'divider', content: '正在加载更早的消息…' });
   let day: number | undefined;
   for (const m of messages) {
     if (needDayDivider(day, m.ts)) {
@@ -73,7 +80,7 @@ function buildItems(messages: Msg[], thinking: Thinking | null, notif: boolean):
     out.push({
       key: m.id,
       id: 'msg-' + m.id,
-      role: m.senderId === ME.id ? 'user' : 'ai',
+      role: m.senderId === meId ? 'user' : 'ai',
       content: m.text,
       extraInfo: { msg: m },
     });
@@ -85,6 +92,8 @@ function buildItems(messages: Msg[], thinking: Thinking | null, notif: boolean):
 
 export function MessageList({ convId }: { convId: string }) {
   const messages = app.use(s => s.messages[convId]) ?? EMPTY;
+  const history = app.use(s => s.history[convId]);
+  const meId = app.use(s => s.me.id);
   const thinking = app.use(s => s.thinking);
   const effort = app.use(s => s.effort);
   const notifBanner = app.use(s => s.notifBanner);
@@ -97,6 +106,8 @@ export function MessageList({ convId }: { convId: string }) {
   const listRef = useRef<React.ComponentRef<typeof Bubble.List>>(null);
   const stick = useRef(true);
   const [atBottom, setAtBottom] = useState(true);
+  /** 取更早的消息之前记下的滚动位置：接上以后用它把眼前的那条消息按在原处 */
+  const anchor = useRef<{ firstId: string; height: number; top: number } | null>(null);
 
   /** 滚到底。列表刚挂载的那一帧滚动容器还没就绪，所以推到下一帧再做。 */
   const scrollBottom = useCallback((behavior: ScrollBehavior = 'auto') => {
@@ -113,16 +124,30 @@ export function MessageList({ convId }: { convId: string }) {
 
   const liveThinking = thinking?.convId === convId ? thinking : null;
   // 开着系统通知的引导时，只有贴着底部才跟着走，免得它刚出现就把内容顶上去
-  const items = useMemo(() => buildItems(messages, liveThinking, notifBanner), [messages, liveThinking, notifBanner]);
+  const items = useMemo(
+    () => buildItems(messages, meId, liveThinking, notifBanner, !!history?.loading && !history.done),
+    [messages, meId, liveThinking, notifBanner, history],
+  );
 
   useEffect(() => {
     follow();
   }, [items, follow]);
 
+  // 更早的消息接在了前面：往下挪一段，正好抵消多出来的高度
+  useLayoutEffect(() => {
+    const a = anchor.current;
+    if (!a || messages[0]?.id === a.firstId) return;
+    anchor.current = null;
+    const el = listRef.current?.scrollBoxNativeElement;
+    if (!el) return;
+    el.scrollTop = a.top + (el.scrollHeight - a.height);
+  }, [messages]);
+
   // 刚打开会话：直接到底
   useEffect(() => {
     stick.current = true;
     setAtBottom(true);
+    anchor.current = null;
     scrollBottom();
   }, [convId, scrollBottom]);
 
@@ -152,7 +177,7 @@ export function MessageList({ convId }: { convId: string }) {
   };
 
   const covered = effort === 'max';
-  const lastAiId = [...messages].reverse().find(m => m.senderId !== ME.id)?.id;
+  const lastAiId = [...messages].reverse().find(m => m.senderId !== meId)?.id;
   const lastId = messages[messages.length - 1]?.id;
   const lastSender = messages[messages.length - 1]?.senderId;
 
@@ -161,7 +186,7 @@ export function MessageList({ convId }: { convId: string }) {
     const head = (m: Msg) => (
       <NameRow
         nickname={m.nickname}
-        isBot={m.isBot}
+        isBot={m.isBot ?? who(m.senderId)?.isBot}
         stamp={fmtClock(m.ts)}
         thoughtSec={m.typing ? undefined : m.thoughtSec}
         color={isRoom ? colors[m.senderId] : undefined}
@@ -281,6 +306,15 @@ export function MessageList({ convId }: { convId: string }) {
     };
   }, [colors, convId, covered, editingId, follow, isRoom, lastAiId, lastId, lastSender, liveThinking, messages, verdictMode]);
 
+  /** 翻到顶上了：去取更早的。取之前记下滚动位置。 */
+  const maybeLoadOlder = () => {
+    if (!history?.loaded || history.done || history.loading) return;
+    const el = listRef.current?.scrollBoxNativeElement;
+    if (!el || el.scrollTop > LOAD_OLDER_PX) return;
+    anchor.current = { firstId: messages[0]?.id ?? '', height: el.scrollHeight, top: el.scrollTop };
+    void loadOlderMessages(convId);
+  };
+
   return (
     <div className="cx-list-wrap">
       <Bubble.List
@@ -294,6 +328,7 @@ export function MessageList({ convId }: { convId: string }) {
           const near = el.scrollHeight - el.scrollTop - el.clientHeight < 72;
           stick.current = near;
           setAtBottom(near);
+          maybeLoadOlder();
         }}
       />
       {!atBottom ? (

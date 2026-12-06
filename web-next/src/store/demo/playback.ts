@@ -6,8 +6,9 @@
  * 这里只是假数据的演示；真实迁移时把 playIncoming 接到 WebSocket 的 msg / typing 事件上即可。
  */
 
-import { who, type ImageRef } from '../mock/data';
-import { app, finishTyping, newId, tick, type AppState, type Thinking } from './app';
+import { who } from '../../mock/data';
+import type { AppState, ImageRef, Thinking } from '../types';
+import { app, finishTyping, newId, tick } from './app';
 
 interface Queued {
   convId: string;

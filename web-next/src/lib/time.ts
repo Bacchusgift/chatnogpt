@@ -1,8 +1,13 @@
 import dayjs from 'dayjs';
-import { MOCK_NOW } from '../mock/data';
 
-/** 设计稿里的「现在」。真实运行时换成 dayjs() 即可。 */
-export const now = () => MOCK_NOW * 1000;
+/**
+ * 「现在」（毫秒）。正式运行时是真实时钟；设计稿为了让截图可复现，把它换成固定的那一刻（见 store/demo）。
+ */
+let clock: () => number = () => Date.now();
+export const setClock = (fn: () => number) => {
+  clock = fn;
+};
+export const now = () => clock();
 
 const pad2 = (n: number) => String(n).padStart(2, '0');
 
@@ -65,14 +70,20 @@ export function greetingWord(ts: number = now() / 1000) {
   return '晚上好';
 }
 
-/** 侧栏里「上一条消息」是什么时候的：刚刚、N 分钟、N 小时、昨天、N 天、N 周，更早就写日期。 */
-export function relativeTime(ts: number) {
-  const diff = Math.max(0, now() / 1000 - ts);
-  if (diff < 60) return '刚刚';
-  if (diff < 3600) return Math.floor(diff / 60) + ' 分钟';
-  if (diff < 86400 && dayjs(ts * 1000).isSame(dayjs(now()), 'day')) return Math.floor(diff / 3600) + ' 小时';
-  if (dayjs(ts * 1000).isSame(dayjs(now()).subtract(1, 'day'), 'day')) return '昨天';
-  if (diff < 7 * 86400) return Math.floor(diff / 86400) + ' 天';
-  if (diff < 30 * 86400) return Math.floor(diff / (7 * 86400)) + ' 周';
-  return dayjs(ts * 1000).format('M月D日');
+/**
+ * 侧栏里「上一条消息」是什么时候的：只说隔了几天，不说几点几分。
+ * 今天、昨天；这一周（周一起）里的写星期几（周三）；再往前写隔了几天（3 天前）、几周（1 周前）；更早写日期。
+ * 按日历天算，不按满 24 小时算：昨晚十一点和今早八点之间只隔一个「昨天」。
+ */
+export function relativeTime(ts: number): string {
+  const d = dayjs(ts * 1000).startOf('day');
+  const today = dayjs(now()).startOf('day');
+  const days = today.diff(d, 'day'); // 今天是 0，昨天是 1；时钟不准导致「未来」的消息是负数
+  if (days <= 0) return '今天';
+  if (days === 1) return '昨天';
+  const monday = today.subtract((today.day() + 6) % 7, 'day');
+  if (!d.isBefore(monday, 'day')) return WEEKDAYS[d.day()];
+  if (days < 7) return `${days} 天前`;
+  if (days < 28) return `${Math.floor(days / 7)} 周前`;
+  return d.isSame(today, 'year') ? `${d.month() + 1}月${d.date()}日` : `${d.year()}年${d.month() + 1}月${d.date()}日`;
 }

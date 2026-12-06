@@ -1,0 +1,94 @@
+/**
+ * 正式实现的对外出口：界面零件用到的那组动作（和设计稿 store/demo 同名同形，见 types.ts 的 AppApi），
+ * 再加上几样只有真实数据才需要的（登录、往上翻历史、输入时打招呼）。
+ */
+
+import type { AppApi, Effort, Vote } from '../types';
+import { prefs } from '../../lib/settings';
+import { app } from './state';
+import * as conv from './conversations';
+import { loadOlder, sendTyping, sendMessage, toggleReaction, startReply, editMessage, recallMessage, sendQuoteReply } from './messages';
+import * as bots from './bots';
+import * as rooms from './rooms';
+import * as plugins from './plugins';
+import * as session from './session';
+import { refreshBots } from './bots';
+import { searchUsers } from './directory';
+
+export {
+  app,
+  // 登录
+  session,
+  // 只有真实数据才用得到的
+  loadOlder as loadOlderMessages,
+  sendTyping,
+  searchUsers,
+  refreshBots,
+};
+
+function toggleDrawer(_open?: boolean) {
+  // 插件面板是「插件」那一步的事：这一轮真实数据里没有带面板的会话，所以这里什么都不做
+}
+
+function onTyped() {
+  // 逐字输出的播放是下一步的事；这一轮收到的消息直接显示
+}
+
+function setVote(msgId: string, vote: Vote | null) {
+  app.set(s => {
+    const votes = { ...s.votes };
+    if (vote) votes[msgId] = vote;
+    else delete votes[msgId];
+    return { votes };
+  });
+}
+
+function setEffort(effort: Effort) {
+  app.set({ effort });
+  prefs.setEffort(effort);
+}
+
+export const real: AppApi = {
+  app,
+  openConversation: conv.openConversation,
+  hasPanel: conv.hasPanel,
+  isBotChat: conv.isBotChat,
+  toggleBotPanel: (open?: boolean) => {
+    app.set({ botPanelOpen: open ?? !app.get().botPanelOpen });
+  },
+  toggleDrawer,
+  openView: view => {
+    app.set({ view, mobileSidebar: false, modal: null });
+  },
+  selectTarget: conv.selectTarget,
+  startChatWith: conv.startChatWith,
+  sendMessage,
+  onTyped,
+  toggleReaction,
+  setVote,
+  startReply,
+  flashMessage: conv.flashMessage,
+  editMessage,
+  recallMessage,
+  sendQuoteReply,
+  togglePin: conv.togglePin,
+  setArchived: conv.setArchived,
+  deleteConversation: conv.deleteConversation,
+  renameConversation: conv.renameConversation,
+  toggleProjectOpen: conv.toggleProjectOpen,
+  moveConversation: conv.moveConversation,
+  createProject: conv.createProject,
+  createRoom: rooms.createRoom,
+  addMember: rooms.addMember,
+  removeMember: rooms.removeMember,
+  saveBot: bots.saveBot,
+  deleteBot: bots.deleteBot,
+  togglePlugin: plugins.togglePlugin,
+  setAttachment: att => {
+    app.set({ attachment: att });
+  },
+  setEffort,
+  setPrefill: prefill => {
+    app.set({ prefill });
+  },
+};

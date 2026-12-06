@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Button, Empty, Input, Modal } from 'antd';
 import { ArrowRightOutlined, PlusOutlined, SearchOutlined } from '@ant-design/icons';
-import { ACCOUNTS, botModelName, ME, type Bot } from '../../mock/data';
-import { app, startChatWith } from '../../store/app';
+import { app, refreshBots, startChatWith } from '../../store/app';
+import { loadModels, usableBots } from '../../store/real/directory';
 import { ModalTitle, useModal } from '../ui/ModalTitle';
 import { PersonAvatar } from '../ui/PersonAvatar';
 import { BotTag } from '../ui/BotTag';
@@ -17,37 +17,50 @@ interface Row {
   keywords: string;
 }
 
-/** 自己创建的 + 公开的机器人（已删除的不算）。 */
-export function usableBots(bots: Bot[]) {
-  return bots.filter(b => !b.deleted && (b.isPublic || b.ownerId === ME.id));
+/** 我能用的机器人：自己创建的 + 团队可见的（已删除的不算）。别人的私人机器人不在名单里。 */
+export function useUsableBots() {
+  const bots = app.use(s => s.bots);
+  const meId = app.use(s => s.me.id);
+  return useMemo(() => usableBots(bots, meId), [bots, meId]);
 }
 
-/** 新建会话：从模型和机器人里挑一个开始私聊。 */
+/** 新建会话：从模型和机器人里挑一个开始私聊。选真人每次新开一段，选机器人进的是那一段主对话。 */
 export function NewConvModal() {
   const open = useModal('newConv');
   const bots = app.use(s => s.bots);
+  const models = app.use(s => s.models);
+  const myBots = useUsableBots();
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
 
-  const models: Row[] = useMemo(
-    () => ACCOUNTS.filter(a => a.id !== ME.id).map(a => ({ id: a.id, name: a.username, sub: a.desc, isBot: false, keywords: a.nickname })),
-    [],
+  // 每次打开都对一次名单：别人后来才注册的、刚建好的机器人，也要马上能选到
+  useEffect(() => {
+    if (open) {
+      void loadModels().catch(() => undefined);
+      void refreshBots();
+    }
+  }, [open]);
+
+  // 真人：名字就是昵称（也就是登录用的那个模型名）；设计稿里大字是登录名、关键词是昵称
+  const modelRows: Row[] = useMemo(
+    () => models.map(m => ({ id: m.id, name: m.username ?? m.name, sub: m.desc ?? '', isBot: false, keywords: m.username ? m.name : '' })),
+    [models],
   );
   const robotRows: Row[] = useMemo(
     () =>
-      usableBots(bots).map(b => ({
+      myBots.map(b => ({
         id: b.id,
         name: b.name,
-        sub: b.bio || botModelName(b),
+        sub: b.bio || b.model,
         isBot: true,
         keywords: '',
       })),
-    [bots],
+    [myBots],
   );
 
   const needle = query.trim().toLowerCase();
   const match = (r: Row) => !needle || r.name.toLowerCase().includes(needle) || r.sub.toLowerCase().includes(needle) || r.keywords.toLowerCase().includes(needle);
-  const shownModels = models.filter(match);
+  const shownModels = modelRows.filter(match);
   const shownBots = robotRows.filter(match);
   const rows = [...shownModels, ...shownBots];
 
@@ -55,7 +68,7 @@ export function NewConvModal() {
 
   const pick = (id: string) => {
     setQuery('');
-    startChatWith(id);
+    void startChatWith(id, { fresh: true });
   };
 
   const row = (r: Row, index: number) => (
@@ -72,7 +85,7 @@ export function NewConvModal() {
           {r.name}
           {r.isBot ? <BotTag bot={bots.find(b => b.id === r.id)} /> : null}
         </span>
-        <span className="cx-pick-sub cngp-ellipsis">{r.sub}</span>
+        {r.sub ? <span className="cx-pick-sub cngp-ellipsis">{r.sub}</span> : null}
       </span>
       <ArrowRightOutlined className="cx-pick-go" />
     </button>

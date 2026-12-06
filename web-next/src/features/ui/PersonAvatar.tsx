@@ -1,5 +1,5 @@
 import { Avatar } from 'antd';
-import { who } from '../../mock/data';
+import { who } from '../../store/who';
 import { BotAvatar } from './BotAvatar';
 
 const cls = (...parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join(' ');

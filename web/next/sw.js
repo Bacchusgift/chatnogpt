@@ -6,7 +6,7 @@
 //   旧的在 activate 里清掉。
 // - BASE：新界面资源的前缀。过渡期是 /next/，正式切换后是 /。
 // 旧界面用的是根下的 /sw.js，和这个文件互不相干：缓存名带 cngp-next- 前缀，各管各的。
-const VERSION = '0.1.0+090cda8b5f1b';
+const VERSION = '0.1.0+4c501af7d40d';
 const BASE = '/next/';
 const OWN = 'cngp-next-';
 const SHELL_CACHE = OWN + 'shell-' + VERSION;

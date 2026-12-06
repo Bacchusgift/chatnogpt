@@ -3,14 +3,17 @@
  * 所以两处的文案、形象的选择、可见范围的两档、说明永远一致。
  */
 
-import { Input, Segmented, Select } from 'antd';
-import { BOT_MODELS, BOT_VISIBILITY, DEFAULT_BOT_MODEL, type Bot } from '../../mock/data';
+import { Input, Segmented } from 'antd';
+import { BOT_VISIBILITY, type Bot } from '../../store/types';
 import { BOT_AVATARS, DEFAULT_BOT_AVATAR } from '../../assets/avatars';
 import { BotAvatar } from './BotAvatar';
 
 const cls = (...parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join(' ');
 
-/** 表单里编辑的内容。isPublic 为真就是「团队」；model 是站点登记表里的一个 id；avatar 是预设形象里的一个。 */
+/** 后端没给模型名时显示的这个。 */
+const DEFAULT_MODEL_NAME = '本地模型';
+
+/** 表单里编辑的内容。isPublic 为真就是「团队」；model 是它背后那个模型的名字（只用来显示）；avatar 是预设形象里的一个。 */
 export interface BotFormValue {
   avatar: string;
   name: string;
@@ -21,7 +24,7 @@ export interface BotFormValue {
 }
 
 export const emptyBotForm = (): BotFormValue => ({
-  avatar: DEFAULT_BOT_AVATAR, name: '', bio: '', persona: '', model: DEFAULT_BOT_MODEL, isPublic: false,
+  avatar: DEFAULT_BOT_AVATAR, name: '', bio: '', persona: '', model: DEFAULT_MODEL_NAME, isPublic: false,
 });
 
 export const botFormOf = (bot?: Partial<Bot>): BotFormValue => ({
@@ -29,7 +32,7 @@ export const botFormOf = (bot?: Partial<Bot>): BotFormValue => ({
   name: bot?.name ?? '',
   bio: bot?.bio ?? '',
   persona: bot?.persona ?? '',
-  model: bot?.model || DEFAULT_BOT_MODEL,
+  model: bot?.model || DEFAULT_MODEL_NAME,
   isPublic: !!bot?.isPublic,
 });
 
@@ -40,7 +43,7 @@ export function normalizeBotForm(value: BotFormValue): Omit<Bot, 'id' | 'ownerId
     name: value.name.trim(),
     bio: value.bio.trim(),
     persona: value.persona.trim(),
-    model: value.model || DEFAULT_BOT_MODEL,
+    model: value.model || DEFAULT_MODEL_NAME,
     isPublic: value.isPublic,
   };
 }
@@ -48,10 +51,7 @@ export function normalizeBotForm(value: BotFormValue): Omit<Bot, 'id' | 'ownerId
 /** 隐私说明。创建者和非创建者看到的是同一句。 */
 export const BOT_PRIVACY_NOTE = '你和它的对话只属于你自己；创建者看不到别人和它的私聊。';
 
-/**
- * 它在群里的样子。这不是一个开关：机器人是参与者，没有专属的聊天规则。
- * 「没被点到时它自己决定接不接」要等后端做到了再加进来。
- */
+/** 它在群里的样子。 */
 export const BOT_GROUP_NOTE = '在群里被 @ 或被引用时，它会回应。';
 
 interface Props {
@@ -115,18 +115,11 @@ export function BotFormFields({ value, onChange, nameError, autoFocusName }: Pro
         />
       </div>
 
-      {/* 只列站点登记的模型的名字。地址和密钥都在服务端，这里没有也不该有填它们的地方 */}
+      {/* 它背后用的哪个模型是站点统一配的，这里只显示名字；地址和密钥都在服务端，这里没有也不该有填它们的地方 */}
       <div className="cx-field">
         <span className="cx-field-label">模型</span>
-        <Select<string>
-          className="cx-bot-model"
-          value={value.model}
-          onChange={v => set('model', v)}
-          options={BOT_MODELS.map(m => ({ value: m.id, label: m.name }))}
-          popupMatchSelectWidth={false}
-          data-shot="bot-model"
-        />
-        <div className="cx-field-desc">从站点登记好的模型里选一个，默认是本地模型；地址和密钥由站点保管。</div>
+        <div className="cx-bot-model-static" data-shot="bot-model">{value.model || DEFAULT_MODEL_NAME}</div>
+        <div className="cx-field-desc">由站点统一配置；地址和密钥由站点保管。</div>
       </div>
 
       <div className="cx-field">

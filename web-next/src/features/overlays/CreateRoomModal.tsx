@@ -1,11 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { App as AntApp, Button, Form, Input, Modal, Segmented, Select, Tag } from 'antd';
-import { ACCOUNTS, ME, ROOM_MODES } from '../../mock/data';
-import { app, createRoom } from '../../store/app';
+import { app, createRoom, MODE } from '../../store/app';
+import { candidatesOf } from '../../store/real/directory';
 import { ModalTitle, useModal } from '../ui/ModalTitle';
 import { PersonAvatar } from '../ui/PersonAvatar';
 import { BotTag } from '../ui/BotTag';
-import { usableBots } from './NewConvModal';
 
 interface Candidate {
   id: string;
@@ -26,18 +25,25 @@ export function CreateRoomModal() {
   const draft = app.use(s => (s.modal?.kind === 'createRoom' ? s.modal.draft : undefined));
   const { message } = AntApp.useApp();
   const bots = app.use(s => s.bots);
+  const people = app.use(s => s.people);
+  const models = app.use(s => s.models);
+  const plugins = app.use(s => s.plugins);
+  const meId = app.use(s => s.me.id);
   const [title, setTitle] = useState('');
   const [invite, setInvite] = useState<Picked[]>([]);
   const [mode, setMode] = useState('');
   const [search, setSearch] = useState('');
   const [dropOpen, setDropOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
 
   const candidates: Candidate[] = useMemo(
-    () => [
-      ...ACCOUNTS.filter(a => a.id !== ME.id).map(a => ({ id: a.id, name: a.nickname, sub: a.username, isBot: false })),
-      ...usableBots(bots).map(b => ({ id: b.id, name: b.name, sub: b.bio, isBot: true })),
-    ],
-    [bots],
+    () => candidatesOf(people, models, bots, meId).map(c => ({ id: c.id, name: c.name, sub: c.sub, isBot: c.isBot })),
+    [people, models, bots, meId],
+  );
+  // 对话模式：设计稿里是已启用插件贡献的那几种。正式界面这一轮还没有接插件的脚本，所以只有「普通对话」，这一项先不显示
+  const modes = useMemo(
+    () => (MODE === 'demo' ? [{ id: '', label: '普通对话' }, ...plugins.filter(p => p.enabled).flatMap(p => p.modes ?? [])] : []),
+    [plugins],
   );
   const nameOf = (value: string) => candidates.find(c => c.id === value)?.name ?? value;
   const chosen = invite.map(i => i.value);
@@ -53,17 +59,26 @@ export function CreateRoomModal() {
     setTitle(draft?.title ?? '');
     setInvite((draft?.invite ?? []).map(value => ({ value, label: nameOf(value) })));
     setMode(draft?.mode ?? '');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, draft]);
 
   const close = () => app.set({ modal: null });
 
-  const submit = () => {
-    // 手敲回车加进来、但没对上任何成员的名字，会被原样带过去（服务端会报「未找到成员」）
-    const resolved = chosen.map(v => candidates.find(c => c.id === v || c.name === v)?.id ?? null);
-    const missing = resolved.map((id, i) => (id ? null : chosen[i])).filter((x): x is string => !!x);
-    createRoom({ title, invite: resolved.filter((id): id is string => !!id), mode });
-    if (missing.length) message.warning('未找到成员：' + missing.join('、'));
-    else if (mode === 'turtle-soup') message.info('已进入海龟汤房间：在右侧面板选一个故事本开局');
+  const submit = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      // 手敲回车加进来、但没对上任何成员的名字，会被原样带过去
+      const resolved = chosen.map(v => candidates.find(c => c.id === v || c.name === v)?.id ?? v);
+      const id = await createRoom({ title, invite: resolved, mode });
+      if (!id) return;
+      // 对不上人的名字：正式数据里服务端会报，设计稿里在这里报
+      const missing = MODE === 'demo' ? resolved.filter((x, i) => x === chosen[i] && !candidates.some(c => c.name === x)) : [];
+      if (missing.length) message.warning('未找到成员：' + missing.join('、'));
+      else if (mode === 'turtle-soup') message.info('已进入海龟汤房间：在右侧面板选一个故事本开局');
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
@@ -80,7 +95,7 @@ export function CreateRoomModal() {
       footer={
         <>
           <Button onClick={close}>取消</Button>
-          <Button type="primary" onClick={submit}>创建房间</Button>
+          <Button type="primary" loading={busy} onClick={() => void submit()}>创建房间</Button>
         </>
       }
     >
@@ -130,7 +145,7 @@ export function CreateRoomModal() {
                         {c.name}
                         {c.isBot ? <BotTag bot={bots.find(b => b.id === c.id)} withTip={false} /> : null}
                       </span>
-                      <span className="cx-opt-sub cngp-ellipsis">{c.sub}</span>
+                      {c.sub ? <span className="cx-opt-sub cngp-ellipsis">{c.sub}</span> : null}
                     </span>
                   </div>
                 );
@@ -139,9 +154,11 @@ export function CreateRoomModal() {
           </div>
         </Form.Item>
 
-        <Form.Item label="对话模式" style={{ marginBottom: 0 }}>
-          <Segmented<string> block className="cx-modes" value={mode} onChange={value => setMode(value)} options={ROOM_MODES.map(m => ({ label: m.label, value: m.id }))} />
-        </Form.Item>
+        {modes.length > 1 ? (
+          <Form.Item label="对话模式" style={{ marginBottom: 0 }}>
+            <Segmented<string> block className="cx-modes" value={mode} onChange={value => setMode(value)} options={modes.map(m => ({ label: m.label, value: m.id }))} />
+          </Form.Item>
+        ) : null}
       </Form>
     </Modal>
   );

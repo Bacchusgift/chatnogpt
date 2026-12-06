@@ -6,7 +6,8 @@
 import { useEffect, useState } from 'react';
 import { App as AntApp, Button, Drawer, Popconfirm } from 'antd';
 import { DeleteOutlined } from '@ant-design/icons';
-import { BOT_VISIBILITY, botModelName, who } from '../../mock/data';
+import { who } from '../../store/who';
+import { BOT_VISIBILITY } from '../../store/types';
 import { app, deleteBot, saveBot, toggleBotPanel } from '../../store/app';
 import { botAvatarTint } from '../../assets/avatars';
 import {
@@ -32,6 +33,7 @@ export function BotProfilePanel({ isMobile }: { isMobile: boolean }) {
 
   const [value, setValue] = useState<BotFormValue>(botForm);
   const [nameError, setNameError] = useState('');
+  const [busy, setBusy] = useState(false);
 
   // 每次打开（或换了一个机器人）都从它当前的资料读起；保存后不重置，免得把正在编辑的内容冲掉。
   // 所以只盯着「是否打开」和「是哪个机器人」，不盯着机器人对象本身。
@@ -39,21 +41,30 @@ export function BotProfilePanel({ isMobile }: { isMobile: boolean }) {
     if (!open) return;
     setValue(botFormOf(bot));
     setNameError('');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, botId]);
 
   const dirty = editable && !sameForm(value, botForm);
 
   const close = () => toggleBotPanel(false);
 
-  const save = () => {
+  const save = async () => {
+    if (busy) return;
     const form = normalizeBotForm(value);
     if (!form.name) {
       setNameError('请先给机器人起个名字');
       return;
     }
     if (!botId) return;
-    saveBot(form, botId);
-    message.success('已保存');
+    setBusy(true);
+    try {
+      await saveBot(form, botId);
+      message.success('已保存');
+    } catch (e) {
+      setNameError(e instanceof Error ? e.message : '没有保存成功，请稍后再试');
+    } finally {
+      setBusy(false);
+    }
   };
 
   const owner = bot ? who(bot.ownerId)?.nickname ?? '其他人' : '';
@@ -80,16 +91,16 @@ export function BotProfilePanel({ isMobile }: { isMobile: boolean }) {
               okButtonProps={{ danger: true }}
               cancelText="取消"
               placement="topRight"
-              onConfirm={() => {
+              onConfirm={async () => {
                 if (!botId) return;
-                deleteBot(botId);
-                message.success('机器人已删除');
+                const res = await deleteBot(botId);
+                if (res.ok) message.success('机器人已删除');
               }}
             >
               <Button type="text" danger icon={<DeleteOutlined />}>删除机器人</Button>
             </Popconfirm>
             <span className="cx-bot-panel-spacer" />
-            <Button type="primary" disabled={!dirty} onClick={save} data-shot="bot-save">保存</Button>
+            <Button type="primary" loading={busy} disabled={!dirty} onClick={() => void save()} data-shot="bot-save">保存</Button>
           </div>
         ) : null
       }
@@ -130,7 +141,7 @@ export function BotProfilePanel({ isMobile }: { isMobile: boolean }) {
               </div>
               <div className="cx-bot-fact">
                 <span className="cx-bot-fact-label">模型</span>
-                <span className="cx-bot-fact-value">{botModelName(bot)}</span>
+                <span className="cx-bot-fact-value">{bot.model}</span>
               </div>
               <div className="cx-bot-fact">
                 <span className="cx-bot-fact-label">群聊</span>

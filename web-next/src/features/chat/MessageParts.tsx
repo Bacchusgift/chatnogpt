@@ -11,11 +11,13 @@ import {
   AimOutlined, BellOutlined, CloseOutlined, CopyOutlined, DislikeOutlined, EditOutlined, LikeOutlined, MessageOutlined,
   ReloadOutlined, RollbackOutlined, SmileOutlined, ThunderboltOutlined, UndoOutlined,
 } from '@ant-design/icons';
-import { COVER_LINES, type Msg } from '../../mock/data';
+import type { Msg } from '../../store/types';
 import {
   app, editMessage, recallMessage, sendQuoteReply, setVote, startReply, toggleReaction,
 } from '../../store/app';
-import { typingRateFor } from '../../store/playback';
+import { COVER_LINES } from '../../lib/coverLines';
+import { typingRateFor } from '../../lib/typing';
+import { imageSize, useImageUrl } from '../../api/images';
 
 const cls = (...parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join(' ');
 
@@ -203,7 +205,12 @@ export function NameRow({
  * 引用回复：沿用旧版的伪装规则——平时不留任何痕迹，只在悬停操作条的「回应」按钮时浮出被引用的那句。
  * 点一下跳回原消息。
  */
-export function QuoteAction({ quoted, onJump }: { quoted: Msg; onJump: () => void }) {
+export function QuoteAction({ quoted, onJump, covered }: { quoted: Msg; onJump: () => void; covered?: boolean }) {
+  const meId = app.use(s => s.me.id);
+  // 思考伪装最高档下，浮出来的这一句也不能是原文
+  const plain = quoted.text.replace(/\s+/g, ' ').slice(0, 80);
+  const cipher = quoted.senderId === meId ? ownCoverText(quoted.text).slice(0, 80) : coverTextFor(quoted.id);
+  const text = quoted.image && !quoted.text ? '[图片]' : quoted.recalled ? '消息已撤回' : covered ? cipher : plain;
   return (
     <Popover
       trigger={['hover']}
@@ -214,7 +221,7 @@ export function QuoteAction({ quoted, onJump }: { quoted: Msg; onJump: () => voi
           <span className="cx-quote-pop-bar" />
           <span className="cx-quote-pop-main">
             <span className="cx-quote-pop-who">回应 {quoted.nickname}</span>
-            <span className="cx-quote-pop-text">{quoted.image && !quoted.text ? '[图片]' : quoted.text.replace(/\s+/g, ' ').slice(0, 80)}</span>
+            <span className="cx-quote-pop-text">{text}</span>
           </span>
           <AimOutlined className="cx-quote-pop-icon" />
         </button>
@@ -227,15 +234,28 @@ export function QuoteAction({ quoted, onJump }: { quoted: Msg; onJump: () => voi
   );
 }
 
-export function ImageMsg({ msg, style }: { msg: Msg; style?: CSSProperties }) {
-  if (!msg.image) return null;
+/**
+ * 聊天里的图片。设计稿里地址是现成的；正式数据里只有服务端的图片 id，
+ * 由图片缓存去换一个带得动登录头的地址（见 api/images.ts），换回来之前先按比例占位。
+ * preview：点开看原图。思考伪装最高档下别人的图片不能点开——原图只在圆孔里。
+ */
+export function ImageMsg({ msg, style, preview = true }: { msg: Msg; style?: CSSProperties; preview?: boolean }) {
+  const image = msg.image;
+  const remote = useImageUrl(image?.imageId);
+  if (!image) return null;
+  const src = image.imageId ? remote : image.src;
+  const size = image.imageId ? imageSize(image.imageId) : undefined;
+  const ratio = `${size?.w ?? image.w} / ${size?.h ?? image.h}`;
+  const shape: CSSProperties = { borderRadius: 20, display: 'block', maxWidth: '100%', aspectRatio: ratio, maxHeight: 320, ...style };
+  if (!src) return <div className="cx-img-slot" style={shape} role="img" aria-label={image.alt || '图片'} />;
   return (
     <Image
-      src={msg.image.src}
-      alt={msg.image.alt}
+      src={src}
+      alt={image.alt}
       width={320}
-      style={{ borderRadius: 20, display: 'block', objectFit: 'cover', aspectRatio: `${msg.image.w} / ${msg.image.h}`, maxHeight: 320, maxWidth: '100%', ...style }}
+      style={{ ...shape, objectFit: 'cover' }}
       placeholder={false}
+      preview={preview}
     />
   );
 }
@@ -298,7 +318,9 @@ const circleIcon = (inner: ReactNode) => (
 export function MessageActions({ msg, convId, verdictMode, quoted }: { msg: Msg; convId: string; verdictMode: boolean; quoted?: Msg }) {
   const { message } = App.useApp();
   const votes = app.use(s => s.votes);
-  const mine = msg.senderId === app.get().me.id;
+  const meId = app.use(s => s.me.id);
+  const covered = app.use(s => s.effort === 'max');
+  const mine = msg.senderId === meId;
 
   const copy = () => {
     navigator.clipboard?.writeText(msg.text).then(
@@ -309,7 +331,7 @@ export function MessageActions({ msg, convId, verdictMode, quoted }: { msg: Msg;
   const reactItems: ActionItem[] = EMOJIS.map(e => ({ key: e, label: e, onItemClick: () => toggleReaction(convId, msg.id, e) }));
   // 引用了别人：操作条里多一个「回应」按钮，悬停才看到被引用的那句
   const quoteItem: ActionItem[] = quoted
-    ? [{ key: 'quote', actionRender: <QuoteAction quoted={quoted} onJump={() => app.set({ flashMsgId: quoted.id })} /> }]
+    ? [{ key: 'quote', actionRender: <QuoteAction quoted={quoted} covered={covered} onJump={() => app.set({ flashMsgId: quoted.id })} /> }]
     : [];
 
   let items: ActionItem[];
@@ -328,9 +350,9 @@ export function MessageActions({ msg, convId, verdictMode, quoted }: { msg: Msg;
             okText="撤回"
             cancelText="取消"
             placement="topRight"
-            onConfirm={() => {
-              recallMessage(convId, msg.id);
-              message.success('已撤回，内容已放回输入框');
+            onConfirm={async () => {
+              const res = await recallMessage(convId, msg.id);
+              if (res.ok) message.success('已撤回，内容已放回输入框');
             }}
           >
             <span className="cx-action-item" role="button" aria-label="撤回">
@@ -386,7 +408,7 @@ export function MessageActions({ msg, convId, verdictMode, quoted }: { msg: Msg;
 }
 
 export function Reactions({ msg, convId }: { msg: Msg; convId: string }) {
-  const me = app.get().me.nickname;
+  const me = app.use(s => s.me.nickname);
   const entries = Object.entries(msg.reactions ?? {});
   if (!entries.length) return null;
   return (
@@ -416,7 +438,15 @@ export function OwnEditBox({ msg, convId }: { msg: Msg; convId: string }) {
       <div className="cx-edit-bar">
         <span className="cx-edit-hint">编辑后会更新这条消息</span>
         <Button size="small" onClick={close}>取消</Button>
-        <Button size="small" type="primary" disabled={!value.trim()} onClick={() => { editMessage(convId, msg.id, value.trim()); close(); }}>
+        <Button
+          size="small"
+          type="primary"
+          disabled={!value.trim()}
+          onClick={async () => {
+            const res = await editMessage(convId, msg.id, value.trim());
+            if (res.ok) close();
+          }}
+        >
           保存
         </Button>
       </div>

@@ -9,15 +9,18 @@ import { Conversations } from '@ant-design/x';
 import {
   app, createProject, isBotChat, moveConversation, openConversation, openView, setArchived, togglePin, toggleProjectOpen,
 } from '../../store/app';
-import { who, type Conv } from '../../mock/data';
+import { who } from '../../store/who';
+import type { Conv, Msg } from '../../store/types';
 import { ACCENTS } from '../../theme/tokens';
-import { NOTHING_YET, lastLineOf } from '../chat/lastLine';
+import { NOTHING_YET, lastLineOf, lastMessageOf } from '../chat/lastLine';
+import { processingOf } from '../chat/processing';
 import { BotAvatar } from '../ui/BotAvatar';
 import { RoomAvatar } from '../ui/PersonAvatar';
 import { BotTag } from '../ui/BotTag';
 
 /** 侧栏一行的头像多大。机器人和真人用同一个尺寸，行高才一致。 */
 const ROW_AVATAR = 56;
+
 
 type ConvItem = NonNullable<React.ComponentProps<typeof Conversations>['items']>[number];
 
@@ -30,7 +33,9 @@ function ConvAvatar({ conv }: { conv: Conv }) {
   const bot = app.use(s => (peerId ? s.bots.find(b => b.id === peerId) : undefined));
   const live = app.use(s =>
     !!peerId &&
-    ((s.thinking?.convId === conv.id && s.thinking.senderId === peerId) || !!s.messages[conv.id]?.some(m => m.senderId === peerId && m.typing)),
+    ((s.thinking?.convId === conv.id && s.thinking.senderId === peerId) ||
+      !!s.messages[conv.id]?.some(m => m.senderId === peerId && m.typing) ||
+      processingOf(s, conv.id).includes(peerId)),
   );
   if (bot) return <BotAvatar avatar={bot.avatar} size={ROW_AVATAR} live={live} muted={conv.peerBotDeleted} />;
   if (peerId) {
@@ -46,24 +51,43 @@ function ConvAvatar({ conv }: { conv: Conv }) {
   return <RoomAvatar memberIds={conv.memberIds} size={ROW_AVATAR} />;
 }
 
-/** 一行会话的名字和摘要：名字（粗、白）、右边时间；下一行摘要（灰、一行）、右边未读点。 */
+/**
+ * 一行会话的名字和摘要：名字（粗、白）、右边相对天数（今天 / 昨天 / 周三 / 3 天前，不写几点几分）；
+ * 下一行摘要（灰、一行）、右边未读的小圆点（不显示数字）。
+ * 处理中的两种：机器人在生成回答时，摘要的位置是一条流动的微光；真人在输入时写「某某正在输入…」。
+ * 处理中的那一行不算未读。
+ */
 function ConvLabel({ conv }: { conv: Conv }) {
   const me = app.use(s => s.me.id);
-  const last = app.use(s => s.messages[conv.id]?.[s.messages[conv.id].length - 1]);
   const covered = app.use(s => s.effort === 'max');
   const bot = app.use(s => (conv.kind === 'dm' && conv.peerId ? s.bots.find(b => b.id === conv.peerId) : undefined));
-  const line = last ? lastLineOf(app.get().messages[conv.id], conv, me, covered) : { text: NOTHING_YET, time: '' };
+  const loaded = app.use(s => s.messages[conv.id]);
+  const listed = app.use(s => s.convs.find(c => c.id === conv.id)?.lastMsg);
+  const unread = app.use(s => !!s.convs.find(c => c.id === conv.id)?.unread);
+  const botBusy = app.use(s => processingOf(s, conv.id).some(id => s.people[id]?.isBot));
+  const typingId = app.use(s => processingOf(s, conv.id).find(id => !s.people[id]?.isBot) ?? null);
+  const last: Msg | undefined = lastMessageOf(loaded, { ...conv, lastMsg: listed });
+  const line = last ? lastLineOf(last, conv, me, covered) : { text: NOTHING_YET, time: '' };
   const name = bot?.name ?? conv.title;
+  const busy = { bot: botBusy, human: typingId };
+  const typingName = typingId ? who(typingId)?.nickname ?? '' : '';
+  const showDot = unread && !busy.bot && !busy.human;
   return (
-    <span className="cx-conv-label" data-shot={'conv-' + conv.id}>
+    <span className="cx-conv-label" data-shot={'conv-' + conv.id} data-busy={busy.bot ? 'bot' : busy.human ? 'typing' : undefined}>
       <span className="cx-conv-line">
         <span className="cx-conv-name cngp-ellipsis">{name}</span>
         {bot ? (conv.peerBotDeleted ? <Tag variant="outlined" className="cx-bot-tag is-private">已删除</Tag> : <BotTag bot={bot} />) : null}
         <span className="cx-conv-time cngp-tabular">{line.time}</span>
       </span>
       <span className="cx-conv-line">
-        <span className={conv.unread ? 'cx-conv-excerpt is-unread cngp-ellipsis' : 'cx-conv-excerpt cngp-ellipsis'}>{line.text}</span>
-        {conv.unread ? <Badge dot color="var(--cngp-accent)" className="cx-conv-dot" /> : null}
+        {busy.bot ? (
+          <span className="cx-conv-shimmer" role="status" aria-label="正在生成回答" />
+        ) : busy.human ? (
+          <span className="cx-conv-excerpt is-typing cngp-ellipsis" role="status">{typingName}正在输入…</span>
+        ) : (
+          <span className={showDot ? 'cx-conv-excerpt is-unread cngp-ellipsis' : 'cx-conv-excerpt cngp-ellipsis'}>{line.text}</span>
+        )}
+        {showDot ? <Badge dot color="var(--cngp-accent)" className="cx-conv-dot" /> : null}
       </span>
     </span>
   );
@@ -125,6 +149,8 @@ export function SidebarBody({ inDrawer = false }: { inDrawer?: boolean }) {
   const accent = app.use(s => s.accent);
   const me = app.use(s => s.me);
   const bots = app.use(s => s.bots);
+  // 这个站点没开机器人（没配模型）：侧栏里就不放「机器人」这个入口
+  const botsEnabled = app.use(s => s.botsEnabled);
   // 和机器人的对话里有没读的：底部「机器人」图标上点一个小圆点
   const botUnread = app.use(s => s.convs.some(c => !c.archived && c.unread && isBotChat(c)));
 
@@ -173,7 +199,7 @@ export function SidebarBody({ inDrawer = false }: { inDrawer?: boolean }) {
 
   return (
     <div className={inDrawer ? 'cx-sidebar is-drawer' : 'cx-sidebar'} data-shot="sidebar">
-      <div className="cx-side-brand">
+      <div className="cx-side-brand" data-app-drag>
         <span className="cx-logo" aria-hidden>
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none">
             <path d="M12 3.2 20 7.6v8.8L12 20.8 4 16.4V7.6L12 3.2Z" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" />
@@ -241,7 +267,13 @@ export function SidebarBody({ inDrawer = false }: { inDrawer?: boolean }) {
             }]}
           />
         ))}
-        {groups.loose.length ? <Conversations items={groups.loose.map(convItem)} {...listProps} /> : null}
+        {/* 不在任何分组里的私聊。前面已经有别的组时给它一个组名，不然它看上去像是「项目」下面的 */}
+        {groups.loose.length ? (
+          <>
+            {groups.botChats.length || groups.pinned.length || groups.rooms.length || projects.length ? <SectionTitle title="私聊" /> : null}
+            <Conversations items={groups.loose.map(convItem)} {...listProps} />
+          </>
+        ) : null}
 
         <div className="cx-side-archive">
           <Button type="text" size="small" className="cx-archive-toggle" onClick={() => app.set({ showArchived: !showArchived })}>
@@ -257,11 +289,13 @@ export function SidebarBody({ inDrawer = false }: { inDrawer?: boolean }) {
           <Tooltip title="搜索" placement="top">
             <Button type="text" shape="circle" className="cx-side-tool" aria-label="搜索" data-shot="nav-search" icon={<SearchOutlined />} onClick={() => app.set({ modal: { kind: 'search', scope: 'all' } })} />
           </Tooltip>
-          <Tooltip title="机器人" placement="top">
-            <Button type="text" shape="circle" className="cx-side-tool" aria-label="机器人" data-shot="nav-bots" icon={<RobotOutlined />} onClick={() => openView('bots')}>
-              {botUnread ? <Badge dot color="var(--cngp-accent)" className="cx-side-tool-dot" /> : null}
-            </Button>
-          </Tooltip>
+          {botsEnabled ? (
+            <Tooltip title="机器人" placement="top">
+              <Button type="text" shape="circle" className="cx-side-tool" aria-label="机器人" data-shot="nav-bots" icon={<RobotOutlined />} onClick={() => openView('bots')}>
+                {botUnread ? <Badge dot color="var(--cngp-accent)" className="cx-side-tool-dot" /> : null}
+              </Button>
+            </Tooltip>
+          ) : null}
           <Tooltip title="插件" placement="top">
             <Button type="text" shape="circle" className="cx-side-tool" aria-label="插件" data-shot="nav-plugins" icon={<AppstoreOutlined />} onClick={() => openView('plugins')} />
           </Tooltip>

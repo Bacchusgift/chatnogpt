@@ -1,8 +1,8 @@
 import { Badge, Button, Grid, Tooltip } from 'antd';
 import { ArrowLeftOutlined, PlusOutlined, SettingOutlined } from '@ant-design/icons';
-import { botModelName, ME, who } from '../../mock/data';
+import { who } from '../../store/who';
 import { app, openView, startChatWith } from '../../store/app';
-import { lastLineOf } from '../chat/lastLine';
+import { lastLineOf, lastMessageOf } from '../chat/lastLine';
 import { botAvatarTint } from '../../assets/avatars';
 import { BotAvatar } from '../ui/BotAvatar';
 import { BotTag } from '../ui/BotTag';
@@ -16,21 +16,21 @@ const cls = (...parts: (string | false | null | undefined)[]) => parts.filter(Bo
  */
 function BotCard({ botId }: { botId: string }) {
   const bot = app.use(s => s.bots.find(b => b.id === botId));
+  const me = app.use(s => s.me.id);
   // 我和它的那一段对话：摘要和未读都从这里取
   const chat = app.use(s => s.convs.find(c => c.kind === 'dm' && !c.archived && c.peerId === botId));
-  const chatId = chat?.id;
-  const last = app.use(s => (chatId ? s.messages[chatId]?.[s.messages[chatId].length - 1] : undefined));
-  const me = app.use(s => s.me.id);
+  const loaded = app.use(s => (chat ? s.messages[chat.id] : undefined));
   const covered = app.use(s => s.effort === 'max');
   if (!bot) return null;
-  const mine = bot.ownerId === ME.id;
+  const mine = bot.ownerId === me;
   const owner = who(bot.ownerId)?.nickname;
-  const line = chat && last ? lastLineOf(app.get().messages[chat.id], chat, me, covered) : { text: '还没有聊过', time: '' };
+  const last = chat ? lastMessageOf(loaded, chat) : undefined;
+  const line = chat && last ? lastLineOf(last, chat, me, covered) : { text: '还没有聊过', time: '' };
 
   return (
     <article className="cx-bot-card" data-shot={'bot-' + bot.id} style={{ '--tint': botAvatarTint(bot.avatar) } as React.CSSProperties}>
       {/* 点卡片就进入「我和它的那一段对话」；已经有就打开它，不会每点一次新开一段 */}
-      <button type="button" className="cx-bot-card-main" onClick={() => startChatWith(bot.id)} aria-label={'打开和 ' + bot.name + ' 的对话'}>
+      <button type="button" className="cx-bot-card-main" onClick={() => void startChatWith(bot.id)} aria-label={'打开和 ' + bot.name + ' 的对话'}>
         <BotAvatar avatar={bot.avatar} size={72} />
         <span className="cx-bot-card-name">
           {bot.name}
@@ -45,7 +45,7 @@ function BotCard({ botId }: { botId: string }) {
       </span>
       <span className="cx-bot-card-meta">
         <Tooltip title="它背后用的模型">
-          <span className="cx-model-chip" data-shot={'model-' + bot.id}>{botModelName(bot)}</span>
+          <span className="cx-model-chip" data-shot={'model-' + bot.id}>{bot.model}</span>
         </Tooltip>
         {!mine ? <span className="cx-bot-card-owner">{owner} 创建</span> : null}
       </span>
@@ -57,7 +57,7 @@ function BotCard({ botId }: { botId: string }) {
             className="cx-bot-card-gear"
             icon={<SettingOutlined />}
             aria-label="机器人设置"
-            onClick={() => startChatWith(bot.id, { botPanel: true })}
+            onClick={() => void startChatWith(bot.id, { botPanel: true })}
           />
         </Tooltip>
       ) : null}
@@ -91,10 +91,11 @@ export function BotsPanel() {
   const screens = Grid.useBreakpoint();
   const isMobile = Object.keys(screens).length > 0 && !screens.md;
   const bots = app.use(s => s.bots);
+  const me = app.use(s => s.me.id);
   // 我能用的：自己创建的 + 团队可见的；别人设成「私人」的不会出现在这里
-  const usable = bots.filter(b => !b.deleted && (b.ownerId === ME.id || b.isPublic));
-  const mine = usable.filter(b => b.ownerId === ME.id).map(b => b.id);
-  const team = usable.filter(b => b.ownerId !== ME.id).map(b => b.id);
+  const usable = bots.filter(b => !b.deleted && (b.ownerId === me || b.isPublic));
+  const mine = usable.filter(b => b.ownerId === me).map(b => b.id);
+  const team = usable.filter(b => b.ownerId !== me).map(b => b.id);
 
   return (
     <div className="cx-page cx-roster-page" data-shot="bots-page">

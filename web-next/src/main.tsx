@@ -12,16 +12,24 @@ import xZhCN from '@ant-design/x/locale/zh_CN';
 import './theme/global.css';
 import './theme/app.css';
 import './theme/overlays.css';
+import './theme/auth.css';
+import './theme/desktop.css';
 import { App } from './App';
-import { app } from './store/app';
+import { app, MODE } from './store/app';
+import { boot } from './store/real/session';
 import { applyCssVars, buildTheme } from './theme/tokens';
-import { applyScenario } from './mock/scenarios';
 import './size-probe';
 
 dayjs.locale('zh-cn');
 
-// 设计稿的「场景」：用 ?s=xxx 直接摆好某个界面状态，方便截图和逐个查看。
-applyScenario(new URLSearchParams(location.search).get('s'));
+if (MODE === 'demo') {
+  // 设计稿的「场景」：用 ?s=xxx 直接摆好某个界面状态，方便截图和逐个查看。
+  const { applyScenario } = await import('./mock/scenarios');
+  applyScenario(new URLSearchParams(location.search).get('s'));
+} else {
+  // 正式界面：拿着上次的登录态去认一下这个人
+  void boot();
+}
 
 void import('@fontsource-variable/noto-sans-sc/wght.css');
 

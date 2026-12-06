@@ -1,136 +1,24 @@
 /**
  * 设计稿用的假数据。内容照着真实用法写：中文、朋友之间的口吻、有机器人参与。
  * 不连后端；时间以 MOCK_NOW 为「现在」来算，保证截图可复现。
+ *
+ * 只有设计稿（地址带 ?s= 时）才会加载这个文件；正式界面不碰它。
+ * 类型的定义在 store/types.ts，这里只是转出去，设计稿的各个文件照旧从这儿拿。
  */
 
 import dayjs from 'dayjs';
+
+import type { Account, Bot, Conv, ImageRef, Msg, Person, PluginMeta, Project } from '../store/types';
+
+export {
+  BOT_VISIBILITY,
+  type Account, type Bot, type Conv, type ConvKind, type ImageRef, type Msg, type Person, type PluginMeta, type Project,
+} from '../store/types';
 
 /** 固定的「现在」：2026-12-05 周六 20:41。 */
 export const MOCK_NOW = dayjs('2026-12-05 20:41:00').unix();
 
 const at = (s: string) => dayjs(s).unix();
-
-export interface Account {
-  id: string;
-  /** 登录名，也是别人眼里的「模型名」 */
-  username: string;
-  /** 以 AI 身份发言时显示的名字 */
-  nickname: string;
-  /** 头像底色 */
-  color: string;
-  /** 模型选择器里的介绍（维持 AI 网站的观感） */
-  desc: string;
-  online?: boolean;
-}
-
-export interface Bot {
-  id: string;
-  name: string;
-  /** 头像：预设形象里的一个 id（见 src/assets/avatars）。正式实现里是一张图片的 id。 */
-  avatar: string;
-  /** 一句话介绍 */
-  bio: string;
-  /** 人设：只有创建者看得到 */
-  persona: string;
-  /**
-   * 可见范围，对应后端的 public 字段：
-   * false = 私人（只有创建者看得到、用得到）；
-   * true = 团队（本站的其他成员都能看到它、和它私聊、把它拉进群聊）。
-   */
-  isPublic: boolean;
-  /**
-   * 它背后用的是哪个模型：站点后台登记表里的一个 id。
-   * 地址和密钥都留在服务端，界面只拿得到名字。
-   */
-  model: string;
-  ownerId: string;
-  deleted?: boolean;
-}
-
-/** 两个可见范围选项，界面上的文案只写在这里。 */
-export const BOT_VISIBILITY = {
-  private: { label: '私人', desc: '只有你看得到、用得到。' },
-  team: { label: '团队', desc: '这个站点的其他成员都能看到它、和它私聊、把它拉进群聊。' },
-} as const;
-
-/**
- * 站点后台登记的、机器人能用的模型。正式实现里这份清单来自服务端，而且只有名字——
- * 地址和密钥不会下发到浏览器。第一个是默认的本地模型。
- */
-export const BOT_MODELS = [
-  { id: 'local', name: '本地模型' },
-  { id: 'glm', name: 'GLM-5.3' },
-  { id: 'deepseek', name: 'DeepSeek-V4' },
-] as const;
-export const DEFAULT_BOT_MODEL = BOT_MODELS[0].id;
-
-/** 机器人用的模型叫什么。填的是登记表里已经没有的，就当它用默认的那个。 */
-export function botModelName(bot: Pick<Bot, 'model'>): string {
-  return BOT_MODELS.find(m => m.id === bot.model)?.name ?? BOT_MODELS[0].name;
-}
-
-export interface ImageRef {
-  src: string;
-  w: number;
-  h: number;
-  alt: string;
-}
-
-export interface Msg {
-  id: string;
-  senderId: string;
-  nickname: string;
-  isBot?: boolean;
-  text: string;
-  image?: ImageRef;
-  /** unix 秒 */
-  ts: number;
-  /** 实时收到时记下的「思考时长」；历史消息没有 */
-  thoughtSec?: number;
-  replyTo?: string;
-  /** emoji → 回应的人 */
-  reactions?: Record<string, string[]>;
-  /** 正在打字机输出 */
-  typing?: boolean;
-  /** 自己撤回过的消息 */
-  recalled?: boolean;
-}
-
-export type ConvKind = 'dm' | 'room';
-
-export interface Conv {
-  id: string;
-  kind: ConvKind;
-  title: string;
-  /** 私聊对方 */
-  peerId?: string;
-  /** 群聊成员（真人和机器人） */
-  memberIds?: string[];
-  ownerId?: string;
-  /** 群聊的对话模式（插件贡献） */
-  mode?: string;
-  pinned?: boolean;
-  projectId?: string;
-  archived?: boolean;
-  unread?: number;
-  /** 私聊对方是已删除的机器人：只读 */
-  peerBotDeleted?: boolean;
-}
-
-export interface Project {
-  id: string;
-  name: string;
-}
-
-export interface PluginMeta {
-  name: string;
-  title: string;
-  icon: string;
-  desc: string;
-  enabled: boolean;
-  detail: { type: 'step' | 'note'; text: string }[];
-  modes?: { id: string; label: string }[];
-}
 
 // ---------- 账号 ----------
 
@@ -161,36 +49,36 @@ export const BOTS: Bot[] = [
     id: 'b_tang', name: '汤婆婆', avatar: 'bot-01',
     bio: '海龟汤主持人：出题、守谜底，只回答是 / 不是',
     persona: '你是汤婆婆，一个爱开玩笑但守口如瓶的海龟汤主持人。说话简短，从不主动泄露谜底。',
-    isPublic: true, model: 'local', ownerId: 'u_me',
+    isPublic: true, model: '本地模型', ownerId: 'u_me',
   },
   {
     id: 'b_watcher', name: '守夜人', avatar: 'bot-02',
     bio: '深夜陪聊，语速很慢，记得你说过的事',
     persona: '你是守夜人，只在深夜出现。回答很慢、很短，像一个睡不着的朋友。',
-    isPublic: true, model: 'glm', ownerId: 'u_laobai',
+    isPublic: true, model: 'GLM-5.3', ownerId: 'u_laobai',
   },
   {
     id: 'b_gua', name: '呱呱', avatar: 'bot-03',
     bio: '群里的捧场王，被 @ 就冒泡',
     persona: '你是呱呱，群里最爱凑热闹的那一个。每句话最多带一个「呱」。',
-    isPublic: true, model: 'local', ownerId: 'u_qixi',
+    isPublic: true, model: '本地模型', ownerId: 'u_qixi',
   },
   {
     id: 'b_merlin', name: '梅林', avatar: 'bot-04',
     bio: '跑团助手，会掷骰子，也会救场',
     persona: '你是梅林，一个见多识广的跑团助手。擅长即兴编故事，会替卡住的玩家解围。',
-    isPublic: false, model: 'deepseek', ownerId: 'u_me',
+    isPublic: false, model: 'DeepSeek-V4', ownerId: 'u_me',
   },
   {
     id: 'b_star', name: '小星', avatar: 'bot-08',
-    bio: '', persona: '', isPublic: false, model: 'local', ownerId: 'u_me', deleted: true,
+    bio: '', persona: '', isPublic: false, model: '本地模型', ownerId: 'u_me', deleted: true,
   },
 ];
 
 export const botById = (id: string) => BOTS.find(b => b.id === id);
 
 /** 找某人（真人或机器人）的显示信息。isTeam：团队可见的机器人。 */
-export function who(id: string): { nickname: string; isBot: boolean; avatar?: string; color?: string; username?: string; isTeam?: boolean } | null {
+export function who(id: string): Person | null {
   const a = byId(id);
   if (a) return { nickname: a.nickname, isBot: false, color: a.color, username: a.username };
   const b = botById(id);
@@ -387,16 +275,3 @@ export const SOUP_GAME = {
   ],
   startedAt: at('2026-12-05 19:58'),
 };
-
-// ---------- 思考伪装：最高档显示的技术文稿（与 web/cover.go 同源，取前 8 条） ----------
-
-export const COVER_LINES = [
-  '先梳理请求从入口到存储层的完整调用链，再给各段标注超时预算。当前重试发生在两个层级，同一次故障可能被放大成多次下游调用；把重试收敛到边界层，并让幂等键贯穿整条链路，才能准确统计失败率。',
-  '缓存失效不能只看平均命中率，还要看高峰时段的回源并发。对热点键增加短暂的请求合并，过期时间保留随机抖动；即使缓存不可用，也应限制回源数量，而不是把全部流量直接转交数据库。',
-  '数据库索引的顺序要和实际查询条件一起验证。先用执行计划确认过滤字段的选择性，再观察排序和分页是否触发额外扫描；如果读路径变快却显著增加写入成本，应把索引调整与业务查询改造放在同一次评审里。',
-  '消息发送可以允许网络层重复投递，但落库必须保证幂等。客户端生成请求标识，服务端在同一会话内做唯一性校验；重连后的补拉按消息标识去重，这样不会因为一次短暂断线在页面上出现两条相同的回复。',
-  '异步任务进入队列之前，先定义积压上限和失败后的处理方式。无限排队只会把故障延迟到更晚的时间点；设置最大重试次数、指数退避和可查询的失败记录，排查时才能区分暂时超时与永久无效的数据。',
-  '版本切换期间，新旧实例会同时读写同一批数据。字段变更先保证旧版能够忽略新增字段，再逐步切换读取路径；确认所有实例升级完成后才能清理兼容逻辑，否则一次紧急回滚就可能遇到无法解析的记录。',
-  '性能分析先确定瓶颈所在的阶段，不要只依据总耗时判断。分别记录排队、序列化、网络往返和存储操作的时间；如果长尾主要出现在排队阶段，增加缓存未必有效，应先检查并发上限和工作线程的占用情况。',
-  '接口鉴权要在查询具体资源之前完成，同时核对资源归属关系。对无权限与不存在的会话返回相同的外部响应，避免暴露内部标识是否有效；日志仍可保留不同的内部错误码，便于定位配置错误和异常请求。',
-];

@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Empty, Input, Modal, Segmented } from 'antd';
 import { SearchOutlined } from '@ant-design/icons';
-import { app, flashMessage } from '../../store/app';
+import { api, errMsg } from '../../api/http';
+import { app, flashMessage, MODE } from '../../store/app';
 import { useModal } from '../ui/ModalTitle';
 
 const cls = (...parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join(' ');
@@ -18,6 +19,38 @@ interface Hit {
 
 type Scope = 'all' | 'conv';
 
+/** 把一条消息截出命中前后的那一段。 */
+function cut(text: string, needle: string): Omit<Hit, 'convId' | 'convTitle' | 'msgId' | 'nickname'> {
+  const idx = text.toLowerCase().indexOf(needle.toLowerCase());
+  const at = idx < 0 ? 0 : idx;
+  const start = Math.max(0, at - 20);
+  const end = Math.min(text.length, at + needle.length + 26);
+  return {
+    before: (start > 0 ? '…' : '') + text.slice(start, at),
+    match: text.slice(at, at + needle.length),
+    after: text.slice(at + needle.length, end) + (end < text.length ? '…' : ''),
+  };
+}
+
+/**
+ * 正式数据里消息在服务端：让服务端搜（只搜当前会话，或者搜全部会话——后者要连着数据库）。
+ * 设计稿里消息都在浏览器里，直接在本地筛。
+ */
+async function searchServer(scope: Scope, convId: string | null, needle: string): Promise<Hit[]> {
+  const base = scope === 'conv' && convId ? `/api/conversations/${encodeURIComponent(convId)}/search` : '/api/search';
+  const d = await api<{ hits: { conv_id: string; title: string; message: { id: string; nickname: string; content: string } }[] }>(
+    base + '?q=' + encodeURIComponent(needle),
+  );
+  const convs = app.get().convs;
+  return (d.hits ?? []).map(h => ({
+    convId: h.conv_id,
+    convTitle: convs.find(c => c.id === h.conv_id)?.title ?? h.title,
+    msgId: h.message.id,
+    nickname: h.message.nickname,
+    ...cut((h.message.content ?? '').replace(/\s+/g, ' '), needle),
+  }));
+}
+
 /** 搜索消息：一个命令面板。scope 决定搜全部会话还是只搜当前会话。 */
 export function SearchModal() {
   const open = useModal('search');
@@ -28,48 +61,84 @@ export function SearchModal() {
   const [scope, setScope] = useState<Scope>('all');
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
+  const [remote, setRemote] = useState<Hit[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [error, setError] = useState('');
 
   useEffect(() => {
     if (!open) return;
     setScope(initialScope);
     setQuery('');
     setActive(0);
+    setRemote([]);
+    setError('');
   }, [open, initialScope]);
 
   const needle = query.trim().toLowerCase();
-  const hits = useMemo<Hit[]>(() => {
+  const local = useMemo<Hit[]>(() => {
     if (!needle) return [];
     const out: Hit[] = [];
     for (const c of convs) {
       if (scope === 'conv' && c.id !== activeId) continue;
       for (const m of messages[c.id] ?? []) {
-        const text = m.text.replace(/\s+/g, ' ');
-        const idx = text.toLowerCase().indexOf(needle);
-        if (idx < 0) continue;
-        const start = Math.max(0, idx - 20);
-        const end = Math.min(text.length, idx + needle.length + 26);
-        out.push({
-          convId: c.id,
-          convTitle: c.title,
-          msgId: m.id,
-          nickname: m.nickname,
-          before: (start > 0 ? '…' : '') + text.slice(start, idx),
-          match: text.slice(idx, idx + needle.length),
-          after: text.slice(idx + needle.length, end) + (end < text.length ? '…' : ''),
-        });
+        if (!m.text.toLowerCase().includes(needle)) continue;
+        out.push({ convId: c.id, convTitle: c.title, msgId: m.id, nickname: m.nickname, ...cut(m.text.replace(/\s+/g, ' '), needle) });
         if (out.length >= 60) return out;
       }
     }
     return out;
   }, [needle, scope, convs, messages, activeId]);
 
+  // 正式数据：停手以后再问服务端，免得每敲一个字都发一次请求
+  useEffect(() => {
+    if (MODE !== 'real') return;
+    if (!needle) {
+      setRemote([]);
+      setError('');
+      return;
+    }
+    let dead = false;
+    setSearching(true);
+    const timer = window.setTimeout(async () => {
+      try {
+        const list = await searchServer(scope, activeId, needle);
+        if (!dead) {
+          setRemote(list);
+          setError('');
+        }
+      } catch (e) {
+        if (!dead) {
+          setRemote([]);
+          setError(errMsg(e));
+        }
+      } finally {
+        if (!dead) setSearching(false);
+      }
+    }, 180);
+    return () => {
+      dead = true;
+      window.clearTimeout(timer);
+    };
+  }, [needle, scope, activeId]);
+
+  const hits = MODE === 'demo' ? local : remote;
+
   useEffect(() => setActive(0), [needle, scope]);
 
   const close = () => app.set({ modal: null });
   const openHit = (hit: Hit) => {
     close();
-    flashMessage(hit.convId, hit.msgId);
+    void flashMessage(hit.convId, hit.msgId);
   };
+
+  // 搜全部会话要连着数据库；没连的服务端会直接拒绝，说人话
+  const hintText = error
+    ? scope === 'conv'
+      ? '搜索失败：' + error
+      : /数据库/.test(error)
+        ? '搜索全部会话需要连接数据库后使用'
+        : '搜索失败：' + error
+    : '';
 
   return (
     <Modal
@@ -123,6 +192,10 @@ export function SearchModal() {
             <div className="cx-search-hint">
               {scope === 'conv' ? '在当前会话里找一句话、一个名字，或者一个数字' : '在所有会话里找一句话、一个名字，或者一个数字'}
             </div>
+          ) : hintText ? (
+            <div className="cx-search-hint">{hintText}</div>
+          ) : searching ? (
+            <div className="cx-search-hint">搜索中…</div>
           ) : hits.length === 0 ? (
             <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有找到相关消息" />
           ) : (

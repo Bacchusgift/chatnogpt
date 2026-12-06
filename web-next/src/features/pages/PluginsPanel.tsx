@@ -1,6 +1,6 @@
 import { Button, Card, Collapse, Steps, Switch, Tag } from 'antd';
 import { ArrowLeftOutlined } from '@ant-design/icons';
-import type { PluginMeta } from '../../mock/data';
+import type { PluginMeta } from '../../store/types';
 import { app, openView, togglePlugin } from '../../store/app';
 
 function PluginCard({ plugin }: { plugin: PluginMeta }) {

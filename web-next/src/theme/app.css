@@ -251,6 +251,42 @@
   margin-right: 2px;
   width: 8px;
 }
+/* 处理中（机器人正在生成回答）：摘要的位置是一条流动的微光——一条慢慢走过去的亮带，不放任何字 */
+.cx-conv-shimmer {
+  flex: none;
+  width: 118px;
+  max-width: 72%;
+  height: 6px;
+  border-radius: 3px;
+  background: linear-gradient(
+    90deg,
+    rgba(236, 238, 242, 0.14) 0%,
+    rgba(236, 238, 242, 0.14) 40%,
+    rgba(236, 238, 242, 0.42) 50%,
+    rgba(236, 238, 242, 0.14) 60%,
+    rgba(236, 238, 242, 0.14) 100%
+  );
+  background-size: 240% 100%;
+  animation: cx-shimmer 1.6s linear infinite;
+}
+@keyframes cx-shimmer {
+  from {
+    background-position: 130% 0;
+  }
+  to {
+    background-position: -130% 0;
+  }
+}
+/* 处理中（真人在输入）：这一行写「某某正在输入…」 */
+.cx-conv-excerpt.is-typing {
+  font-style: italic;
+  color: var(--cngp-t2);
+}
+@media (prefers-reduced-motion: reduce) {
+  .cx-conv-shimmer {
+    animation: none;
+  }
+}
 
 /* 机器人的头像：一枚插画形象裁成圆。组件给了 size 就由它定大小；没给就跟着外框走（形象选择里用，见 overlays.css） */
 .cx-bot-avatar {
@@ -327,8 +363,8 @@
   /* 「已删除」是要读的信息，用第三档；第四档只留给禁用态 */
   color: var(--cngp-t3);
 }
-/* 机器人的标签一律是描边：1px 强调色的边、强调色提亮一档的字、透明底，高 18px，不抢眼。
-   字不直接用强调色：侧栏现在是盖在壁纸上的玻璃，比原来的实色面亮，强调色的字压在上面只有 3.8:1 */
+/* 机器人的标签一律是描边：1px 中性色的边、第三档的字、透明底，高 18px，不抢眼。
+   「团队」和「私人」是同一种样子：它只是在说这个机器人谁能用，强调色不往它身上落（强调色只跟「活的」东西走） */
 .cx-bot-tag.ant-tag {
   margin: 0 0 0 6px;
   padding: 0 6px;
@@ -336,18 +372,14 @@
   border-radius: 999px;
   font-size: 12px;
   line-height: 16px;
-  border: 1px solid var(--cngp-accent-line);
+  border: 1px solid var(--cngp-line-strong);
   background: transparent;
-  color: var(--cngp-accent-text);
+  color: var(--cngp-t3);
   vertical-align: 1px;
   transition: background 0.15s ease-out;
 }
 .cx-bot-tag.ant-tag:hover {
-  background: var(--cngp-accent-soft);
-}
-.cx-bot-tag.is-private.ant-tag {
-  border-color: var(--cngp-line-strong);
-  color: var(--cngp-t3);
+  background: rgba(255, 255, 255, 0.08);
 }
 .cx-bot-tag-wrap {
   display: inline-flex;
@@ -681,6 +713,8 @@
 }
 .cx-list-wrap .ant-bubble-list-scroll-box {
   min-height: 0;
+  /* 更早的消息接在前面以后，滚动位置由 MessageList 自己补回去；浏览器的滚动锚定要关掉，不然会补两遍 */
+  overflow-anchor: none;
   -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 18px, #000 calc(100% - 10px), transparent 100%);
   mask-image: linear-gradient(to bottom, transparent 0, #000 18px, #000 calc(100% - 10px), transparent 100%);
 }
@@ -1248,20 +1282,58 @@
 .cx-plus.ant-btn:disabled {
   color: var(--cngp-t4);
 }
-/* 「模型」胶囊：三样东西里的第二样 */
+/* 「+」后面的三枚图标按钮：分组、权限、思考强度。
+   纯图标，没有文字也没有下拉的小三角；名字在悬停提示里。
+   这一项选的不是默认值时（归进了某个项目、权限不是「完全访问」、思考强度开了「最高」）：图标亮起，右上角点一个小圆点 */
+.cx-tool.ant-btn {
+  position: relative;
+  width: 32px;
+  min-width: 32px;
+  height: 36px;
+  padding: 0;
+  color: var(--cngp-t3);
+}
+.cx-tool.ant-btn > .ant-btn-icon {
+  font-size: 17px;
+}
+.cx-tool.ant-btn:not(:disabled):hover {
+  color: var(--cngp-t1) !important;
+  background: rgba(255, 255, 255, 0.08) !important;
+}
+.cx-tool.ant-btn.is-on {
+  color: var(--cngp-accent-text);
+}
+.cx-tool.ant-btn.is-on::after {
+  content: '';
+  position: absolute;
+  top: 7px;
+  right: 6px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--cngp-accent);
+  box-shadow: 0 0 0 2px var(--cngp-glass-bg);
+}
+.cx-tool.ant-btn:disabled {
+  color: var(--cngp-t4);
+}
+/* 菜单里靠边的对勾要占着位置，没选中的那些前面留一格空的，名字才对得齐 */
+.cx-menu-blank {
+  display: inline-block;
+  width: 14px;
+}
+/* 「模型」按钮：一枚图标（群里是人群图标，机器人是它的头像，真人是首字头像），点开是模型、机器人和群成员 */
 .cx-pill {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  max-width: 220px;
-  height: 32px;
-  padding: 0 10px 0 9px;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
   border: 0;
   border-radius: 999px;
   background: transparent;
   color: var(--cngp-t2);
-  font: inherit;
-  font-size: 14px;
   cursor: pointer;
   transition: background 0.15s ease-out, color 0.15s ease-out;
 }
@@ -1270,21 +1342,18 @@
   background: rgba(255, 255, 255, 0.08);
   color: var(--cngp-t1);
 }
+.cx-pill:disabled {
+  cursor: default;
+  color: var(--cngp-t4);
+}
 .cx-pill-icon.anticon {
-  font-size: 16px;
+  font-size: 18px;
   color: var(--cngp-t3);
 }
-/* 胶囊里机器人的小头像 */
+/* 按钮里机器人的小头像 */
 .cx-pill .cx-bot-avatar {
   width: 20px;
   height: 20px;
-}
-.cx-pill-flag.anticon {
-  font-size: 16px;
-  color: var(--cngp-accent);
-}
-.cx-pill .cx-caret {
-  color: var(--cngp-t3);
 }
 /* 发送键：36px 的圆钮。空的时候是灰的，有字以后是强调色 */
 .cx-send.ant-btn {
@@ -1676,14 +1745,13 @@
   :root {
     --cngp-hole: 104px;
   }
-  /* 手机上胶囊只留名字，短一点 */
-  .cx-pill {
-    max-width: 128px;
-    padding: 0 8px 0 10px;
+  /* 手机屏窄：三枚图标按钮再收一点 */
+  .cx-tool.ant-btn {
+    width: 30px;
+    min-width: 30px;
   }
-  .cx-pill-icon.anticon,
-  .cx-pill .cx-bot-avatar {
-    display: none;
+  .cx-tool.ant-btn > .ant-btn-icon {
+    font-size: 16px;
   }
   .cx-welcome {
     padding: 56px 16px calc(var(--cx-composer-h, 92px) + 4vh);
@@ -1822,4 +1890,16 @@
   text-align: right;
   font-size: 12px;
   color: var(--cngp-t3);
+}
+
+/* 聊天图片还在取的时候（正式数据里要先带登录头去换地址）：先按真实比例占一块淡淡的面，取到了再换上 */
+.cx-img-slot {
+  width: 320px;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+/* 只有一小块设置、没有菜单的面板（思考强度）：给够宽度，里面的字不折行 */
+.cx-pop.cx-pop-plain {
+  min-width: 268px;
+  padding: 2px;
 }

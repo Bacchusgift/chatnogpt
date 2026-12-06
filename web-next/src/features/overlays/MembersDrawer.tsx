@@ -1,11 +1,12 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { App as AntApp, AutoComplete, Avatar, Button, Drawer, Popconfirm, Tag, Typography } from 'antd';
-import { ACCOUNTS, botModelName, ME, who, type Conv } from '../../mock/data';
+import { who } from '../../store/who';
+import { addMember, app, MODE, removeMember, searchUsers } from '../../store/app';
+import { candidatesOf } from '../../store/real/directory';
+import type { Conv } from '../../store/types';
 import { BotAvatar } from '../ui/BotAvatar';
 import { PersonAvatar } from '../ui/PersonAvatar';
 import { BotTag } from '../ui/BotTag';
-import { addMember, app, removeMember } from '../../store/app';
-import { usableBots } from './NewConvModal';
 
 interface Candidate {
   id: string;
@@ -44,7 +45,7 @@ function MemberRow({ conv, memberId, onRemove }: { conv: Conv; memberId: string;
           ) : null}
         </span>
         <span className="cx-member-sub cngp-ellipsis">
-          {info?.isBot ? (bot ? bot.bio || botModelName(bot) : '机器人') : info?.username}
+          {info?.isBot ? (bot ? bot.bio || bot.model : '机器人') : info?.username || '模型'}
         </span>
       </span>
       {iAmOwner && !isMe ? (
@@ -69,23 +70,53 @@ export function MembersDrawer() {
   const convId = app.use(s => (s.modal?.kind === 'members' ? s.modal.convId : ''));
   const conv = app.use(s => s.convs.find(c => c.id === convId));
   const bots = app.use(s => s.bots);
+  const people = app.use(s => s.people);
+  const models = app.use(s => s.models);
+  const meId = app.use(s => s.me.id);
   const { message } = AntApp.useApp();
   const [query, setQuery] = useState('');
+  const [hits, setHits] = useState<Candidate[]>([]);
 
-  const memberIds = conv?.memberIds ?? [];
+  const memberIds = conv?.memberIds;
+  // 能邀请的：真人在前（按名字排），能用的机器人在后
   const candidates: Candidate[] = useMemo(
-    () => [
-      ...ACCOUNTS.filter(a => a.id !== ME.id && !memberIds.includes(a.id)).map(a => ({ id: a.id, name: a.nickname, sub: a.username })),
-      ...usableBots(bots).filter(b => !memberIds.includes(b.id)).map(b => ({ id: b.id, name: b.name, sub: b.bio })),
-    ],
-    // memberIds 来自 conv，conv 变了它才会变
-    [bots, conv],
+    () => candidatesOf(people, models, bots, meId).filter(c => c.id !== meId && !memberIds?.includes(c.id)).map(c => ({ id: c.id, name: c.name, sub: c.sub })),
+    [people, models, bots, meId, memberIds],
   );
-  const needle = query.trim().toLowerCase();
-  const hits = needle
-    ? candidates.filter(c => c.name.toLowerCase().includes(needle) || c.sub.toLowerCase().includes(needle)).slice(0, 6)
-    : [];
-  const owner = !!conv && conv.ownerId === ME.id;
+
+  // 按名字找：正式数据让服务端找（/api/users?q=），设计稿在候选里筛。停手以后再找，省得每敲一个字都发一次请求
+  useEffect(() => {
+    const needle = query.trim();
+    if (!needle) {
+      setHits([]);
+      return;
+    }
+    let dead = false;
+    const run = async () => {
+      let pool = candidates;
+      if (MODE === 'real') {
+        try {
+          const ids = await searchUsers(needle);
+          pool = candidatesOf(app.get().people, app.get().models, app.get().bots, meId)
+            .filter(c => ids.includes(c.id) && c.id !== meId && !memberIds?.includes(c.id))
+            .map(c => ({ id: c.id, name: c.name, sub: c.sub }));
+        } catch {
+          pool = [];
+        }
+      } else {
+        const n = needle.toLowerCase();
+        pool = candidates.filter(c => c.name.toLowerCase().includes(n) || c.sub.toLowerCase().includes(n));
+      }
+      if (!dead) setHits(pool.slice(0, 6));
+    };
+    const timer = window.setTimeout(run, 180);
+    return () => {
+      dead = true;
+      window.clearTimeout(timer);
+    };
+  }, [query, candidates, meId, memberIds]);
+
+  const owner = !!conv && conv.ownerId === meId;
 
   return (
     <Drawer
@@ -96,21 +127,22 @@ export function MembersDrawer() {
       title={
         <span className="cx-drawer-title">
           群成员
-          <Typography.Text type="secondary" className="cx-drawer-count">{memberIds.length} 人</Typography.Text>
+          <Typography.Text type="secondary" className="cx-drawer-count">{memberIds?.length ?? conv?.memberCount ?? 0} 人</Typography.Text>
         </span>
       }
       classNames={{ header: 'cx-drawer-head', body: 'cx-drawer-body' }}
     >
       {conv ? (
         <div className="cx-members" data-shot="members">
-          {memberIds.map(id => (
+          {(memberIds ?? []).map(id => (
             <MemberRow
               key={id}
               conv={conv}
               memberId={id}
               onRemove={target => {
-                removeMember(conv.id, target);
-                message.success('已移出群聊');
+                void removeMember(conv.id, target).then(res => {
+                  if (res.ok) message.success('已移出群聊');
+                });
               }}
             />
           ))}
@@ -129,7 +161,7 @@ export function MembersDrawer() {
                       <PersonAvatar id={c.id} size={22} />
                       <span className="cx-opt-main">
                         <span className="cx-opt-name">{c.name}</span>
-                        <span className="cx-opt-sub cngp-ellipsis">{c.sub}</span>
+                        {c.sub ? <span className="cx-opt-sub cngp-ellipsis">{c.sub}</span> : null}
                       </span>
                     </span>
                   ),
@@ -137,9 +169,12 @@ export function MembersDrawer() {
                 filterOption={false}
                 open={hits.length > 0}
                 onSelect={value => {
-                  addMember(conv.id, String(value));
-                  setQuery('');
-                  message.success('已添加');
+                  void addMember(conv.id, String(value)).then(res => {
+                    if (res.ok) {
+                      setQuery('');
+                      message.success('已添加');
+                    }
+                  });
                 }}
                 placeholder="输入成员名称，机器人也可以"
               />
