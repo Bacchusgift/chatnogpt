@@ -28,7 +28,7 @@ func TestBotAvatar(t *testing.T) {
 	env := newBotEnv(t, nil)
 	ts := env.ts
 	tokA, uidA := registerUID(t, ts, "ava-a", "甲")
-	tokB, _ := registerUID(t, ts, "ava-b", "乙")
+	tokB, uidB := registerUID(t, ts, "ava-b", "乙")
 	create := func(tok string, body map[string]any) (int, map[string]any) {
 		return doJSON(t, "POST", ts.URL+"/api/bots", tok, body)
 	}
@@ -174,11 +174,12 @@ func TestBotAvatar(t *testing.T) {
 		t.Fatalf("a human member must not carry bot avatar fields: %v", m)
 	}
 
-	// 读头像图片：创建者、用得了这个机器人的人都能读；用不了的人读不了
+	// 读头像图片：创建者、用得了这个机器人的人都能读；用不了的人读不了。
+	// 头像可以按 id 缓存一天（每次上传都是新的 id）；聊天里的图片照旧不落盘。
 	_, priv := env.createBot(tokA, map[string]any{"name": "私有头像", "avatar_image": imgID})
 	privID := botOf(priv)["id"].(string)
-	if code, _, _ := imageGet(t, ts.URL, tokA, imgID); code != http.StatusOK {
-		t.Fatalf("owner reading the avatar: %d", code)
+	if code, _, h := imageGet(t, ts.URL, tokA, imgID); code != http.StatusOK || h.Get("Cache-Control") != "private, max-age=86400" {
+		t.Fatalf("owner reading the avatar: %d %v", code, h)
 	}
 	if code, _, _ := imageGet(t, ts.URL, tokB, imgID); code != http.StatusNotFound {
 		t.Fatalf("B must not read a private bot's avatar: %d", code)
@@ -189,8 +190,15 @@ func TestBotAvatar(t *testing.T) {
 	if code, _ := patch(privID, tokA, map[string]any{"public": true}); code != http.StatusOK {
 		t.Fatalf("make public: %d", code)
 	}
-	if code, body, h := imageGet(t, ts.URL, tokB, imgID); code != http.StatusOK || string(body) != string(tinyWebP()) || h.Get("Content-Type") != "image/webp" {
+	if code, body, h := imageGet(t, ts.URL, tokB, imgID); code != http.StatusOK || string(body) != string(tinyWebP()) || h.Get("Content-Type") != "image/webp" || h.Get("Cache-Control") != "private, max-age=86400" {
 		t.Fatalf("B should read a public bot's avatar once it is usable: %d %d bytes %v", code, len(body), h)
+	}
+	chat := postOK(t, ts.URL, "/api/conversations/with", tokA, map[string]any{"peer_id": uidB})
+	if code, out := doJSON(t, "POST", ts.URL+"/api/conversations/"+convIDOf(chat)+"/send", tokB, map[string]any{"image_id": upB["id"], "client_msg_id": "ava-chat-1"}); code != http.StatusOK {
+		t.Fatalf("B sending a picture: %d %v", code, out)
+	}
+	if code, _, h := imageGet(t, ts.URL, tokA, upB["id"].(string)); code != http.StatusOK || h.Get("Cache-Control") != "private, no-store" {
+		t.Fatalf("a picture sent in a chat must stay uncacheable: %d %v", code, h)
 	}
 }
 
