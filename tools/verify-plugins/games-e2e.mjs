@@ -82,7 +82,8 @@ async function pickPort(preferred) {
   });
 }
 
-// 临时服务端：全新的数据目录（文件存储），服务端日志留在目录里，跑完一起看有没有 panic
+// 临时服务端：全新的数据目录（文件存储）。服务端的输出由这个脚本转写进目录里的 server.log，跑完一起看有没有 panic。
+// 不让服务端自己持有日志文件：进程退出之前文件被占着，Windows 上目录删不掉。
 async function startApp(binary) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cngp-plugins-e2e-'));
   const log = path.join(dir, 'server.log');
@@ -92,12 +93,24 @@ async function startApp(binary) {
   }
   const port = await pickPort(18873);
   const fd = fs.openSync(log, 'w');
-  const proc = spawn(binary, ['-addr', `127.0.0.1:${port}`, '-data', path.join(dir, 'data'), '-open=false'], { stdio: ['ignore', fd, fd], cwd: dir });
-  const stop = () => {
+  const proc = spawn(binary, ['-addr', `127.0.0.1:${port}`, '-data', path.join(dir, 'data'), '-open=false'], { stdio: ['ignore', 'pipe', 'pipe'], cwd: dir });
+  for (const stream of [proc.stdout, proc.stderr]) {
+    stream.on('data', chunk => { try { fs.writeSync(fd, chunk); } catch {} });
+  }
+  // 停服务端：等它真的退出，关掉日志，再删临时目录（文件还被占着时重试几次）
+  const stop = async () => {
+    const exited = new Promise(resolve => { if (proc.exitCode !== null) resolve(); else proc.once('exit', resolve); });
     try { proc.kill(); } catch {}
-    try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
+    await Promise.race([exited, sleep(5000)]);
+    try { fs.closeSync(fd); } catch {}
+    try {
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    } catch (e) {
+      say(`临时目录没有删掉：${dir}（${e.message}）`);
+    }
   };
-  process.on('exit', stop);
+  // 脚本中途出错直接退出时，至少把服务端停掉
+  process.on('exit', () => { try { proc.kill(); } catch {} });
   for (let i = 0; i < 600 && (await portFree(port)); i++) await sleep(50);
   if (await portFree(port)) throw new Error(`端口 ${port} 一直没起来（服务端日志：${fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '没有'}）`);
   const readLog = () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '');
@@ -698,7 +711,7 @@ try {
 }
 const log = app.readLog();
 await browser.close();
-app.stop();
+await app.stop();
 step('页面和服务端的报错');
 for (const who of WHO) {
   if (!problems[who]) continue;
