@@ -146,6 +146,15 @@ func (s *server) handleImage(w http.ResponseWriter, r *http.Request) {
 	}
 	owner, ok := s.store.CanReadImage(id, u.ID)
 	if !ok {
+		// 机器人的头像：用得了这个机器人的人都能读（ListBots 只列用得了的）
+		for _, b := range s.store.ListBots(u.ID) {
+			if b.AvatarImage == id {
+				owner, ok = b.OwnerID, true
+				break
+			}
+		}
+	}
+	if !ok {
 		http.NotFound(w, r)
 		return
 	}

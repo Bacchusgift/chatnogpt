@@ -23,6 +23,8 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -699,16 +701,46 @@ func (e *botEngine) say(convID, botID, text string) {
 
 // ---- HTTP：/api/bots ----
 
-func botView(b *Bot, actorID string) map[string]any {
+// modelName 机器人背后那个模型在界面上的名字（llm.json 的 display_name，没写就是「本地模型」）。
+// 现在所有机器人共用一个模型，所以每个机器人的这个名字都一样。
+func (s *server) modelName() string {
+	if cfg, ok := s.llm.Get(); ok {
+		return cfg.displayName()
+	}
+	return llmDefaultDisplayName
+}
+
+// botView 一个机器人给前端的样子。modelName 是它用的模型在界面上的名字。
+// 头像两项总会带着：avatar_image 非空就用这张图（/api/images/{id}），否则看 avatar_preset（预设形象的编号），都没有就是还没选。
+func botView(b *Bot, actorID, modelName string) map[string]any {
 	v := map[string]any{
 		"id": b.ID, "name": b.Name, "emoji": b.Emoji, "bio": b.Bio,
 		"public": b.Public, "owner_id": b.OwnerID,
-		"mine": b.OwnerID == actorID, "created_at": b.CreatedAt,
+		"avatar_preset": b.AvatarPreset, "avatar_image": b.AvatarImage,
+		"model_name": modelName,
+		"mine":       b.OwnerID == actorID, "created_at": b.CreatedAt,
 	}
 	if b.OwnerID == actorID {
 		v["persona"] = b.Persona // 人设只给创建者看
 	}
 	return v
+}
+
+// checkBotAvatar 头像图片得是这个人自己用 /api/images 传上来的（所以一定是验过的 WebP），
+// 而且当头像用的限到 256 KB 以内：名册一次要列出好几个头像。
+func (s *server) checkBotAvatar(actorID, imageID string) error {
+	imageID = strings.TrimSpace(imageID)
+	if imageID == "" {
+		return nil
+	}
+	owner := s.store.ImageOwner(imageID)
+	if owner != actorID {
+		return errors.New("头像图片不存在，请先上传")
+	}
+	if st, err := os.Stat(filepath.Join(s.store.Dir(), "images", owner, imageID+".webp")); err != nil || st.Size() > botMaxAvatarBytes {
+		return fmt.Errorf("头像图片不能超过 %d KB", botMaxAvatarBytes>>10)
+	}
+	return nil
 }
 
 // handleBots GET 列出我能用的机器人并告知功能是否开启；POST 新建。
@@ -725,9 +757,10 @@ func (s *server) handleBots(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		list := s.store.ListBots(u.ID)
+		model := s.modelName()
 		out := make([]map[string]any, 0, len(list))
 		for i := range list {
-			out = append(out, botView(&list[i], u.ID))
+			out = append(out, botView(&list[i], u.ID, model))
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"enabled": true, "bots": out})
 	case http.MethodPost:
@@ -736,18 +769,25 @@ func (s *server) handleBots(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var req struct {
-			Name    string `json:"name"`
-			Emoji   string `json:"emoji"`
-			Bio     string `json:"bio"`
-			Persona string `json:"persona"`
-			Public  bool   `json:"public"`
+			Name         string `json:"name"`
+			Emoji        string `json:"emoji"`
+			Bio          string `json:"bio"`
+			Persona      string `json:"persona"`
+			Public       bool   `json:"public"`
+			AvatarPreset int    `json:"avatar_preset"`
+			AvatarImage  string `json:"avatar_image"`
 		}
 		if err := readJSON(r, &req); err != nil {
 			writeErr(w, http.StatusBadRequest, err)
 			return
 		}
+		if err := s.checkBotAvatar(u.ID, req.AvatarImage); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
 		bot, err := s.store.CreateBot(u.ID, req.Name, BotProfile{
 			Emoji: req.Emoji, Bio: req.Bio, Persona: req.Persona, Public: req.Public,
+			AvatarPreset: req.AvatarPreset, AvatarImage: req.AvatarImage,
 		})
 		if err != nil {
 			writeErr(w, statusOf(err), err)
@@ -759,7 +799,7 @@ func (s *server) handleBots(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusInternalServerError, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"bot": botView(bot, u.ID), "conversation": conv})
+		writeJSON(w, http.StatusOK, map[string]any{"bot": botView(bot, u.ID, s.modelName()), "conversation": conv})
 	default:
 		writeErr(w, http.StatusMethodNotAllowed, errors.New("method not allowed"))
 	}
@@ -784,28 +824,48 @@ func (s *server) handleBotSub(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodPatch:
 		var req struct {
-			Name    *string `json:"name"`
-			Emoji   *string `json:"emoji"`
-			Bio     *string `json:"bio"`
-			Persona *string `json:"persona"`
-			Public  *bool   `json:"public"`
+			Name         *string `json:"name"`
+			Emoji        *string `json:"emoji"`
+			Bio          *string `json:"bio"`
+			Persona      *string `json:"persona"`
+			Public       *bool   `json:"public"`
+			AvatarPreset *int    `json:"avatar_preset"`
+			AvatarImage  *string `json:"avatar_image"`
 		}
 		if err := readJSON(r, &req); err != nil {
 			writeErr(w, http.StatusBadRequest, err)
 			return
 		}
-		if req.Name == nil && req.Emoji == nil && req.Bio == nil && req.Persona == nil && req.Public == nil {
+		if req.Name == nil && req.Emoji == nil && req.Bio == nil && req.Persona == nil && req.Public == nil &&
+			req.AvatarPreset == nil && req.AvatarImage == nil {
 			writeErr(w, http.StatusBadRequest, errors.New("没有要修改的内容"))
 			return
 		}
-		bot, err := s.store.UpdateBot(id, u.ID, BotPatch{
+		if req.AvatarImage != nil {
+			if err := s.checkBotAvatar(u.ID, *req.AvatarImage); err != nil {
+				writeErr(w, http.StatusBadRequest, err)
+				return
+			}
+		}
+		patch := BotPatch{
 			Name: req.Name, Emoji: req.Emoji, Bio: req.Bio, Persona: req.Persona, Public: req.Public,
-		})
+			AvatarPreset: req.AvatarPreset, AvatarImage: req.AvatarImage,
+		}
+		// 头像只能是图片或预设形象之一：这次设了其中一个，另一个跟着清掉
+		switch {
+		case req.AvatarImage != nil && strings.TrimSpace(*req.AvatarImage) != "":
+			zero := 0
+			patch.AvatarPreset = &zero
+		case req.AvatarPreset != nil && *req.AvatarPreset != 0:
+			empty := ""
+			patch.AvatarImage = &empty
+		}
+		bot, err := s.store.UpdateBot(id, u.ID, patch)
 		if err != nil {
 			writeErr(w, botStatusOf(err), err)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"bot": botView(bot, u.ID)})
+		writeJSON(w, http.StatusOK, map[string]any{"bot": botView(bot, u.ID, s.modelName())})
 	case http.MethodDelete:
 		if err := s.store.DeleteBot(id, u.ID); err != nil {
 			writeErr(w, botStatusOf(err), err)

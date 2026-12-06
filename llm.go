@@ -24,6 +24,9 @@ const (
 	llmDefaultHistoryChars = 6000 // 带给模型的历史消息字符预算
 	llmDefaultMaxMessages  = 100  // 最多取最近多少条消息
 	llmMaxResponseBytes    = 4 << 20
+
+	llmDefaultDisplayName  = "本地模型" // llm.json 没写 display_name 时，界面上叫这个名字
+	llmMaxDisplayNameRunes = 40
 )
 
 // llmSettingsCheckEvery 多久看一眼 llm.json 有没有被改动。
@@ -34,6 +37,10 @@ type llmConfig struct {
 	BaseURL string `json:"base_url"` // 接口地址，如 http://127.0.0.1:8091/v1
 	APIKey  string `json:"api_key,omitempty"`
 	Model   string `json:"model"` // 模型名
+
+	// DisplayName 这个模型在界面上叫什么（「本地模型」「GLM-5.3」……），不填就是「本地模型」。
+	// 接口只把它给前端看；地址、密钥、真正的模型名都不出服务端。
+	DisplayName string `json:"display_name,omitempty"`
 
 	Concurrency int      `json:"concurrency,omitempty"` // 同时进行的生成数，默认 1
 	TimeoutSec  int      `json:"timeout_sec,omitempty"` // 单次请求超时（秒），默认 120
@@ -77,6 +84,18 @@ func (c *llmConfig) maxMessages() int {
 		return 500
 	}
 	return c.MaxMessages
+}
+
+// displayName 界面上显示的模型名字：llm.json 的 display_name，没写、或者只写了空白，就是「本地模型」。
+func (c *llmConfig) displayName() string {
+	name := strings.TrimSpace(c.DisplayName)
+	if name == "" {
+		return llmDefaultDisplayName
+	}
+	if r := []rune(name); len(r) > llmMaxDisplayNameRunes {
+		name = string(r[:llmMaxDisplayNameRunes])
+	}
+	return name
 }
 
 // endpoint 把接口地址补成完整的 chat/completions 地址：填到 /v1 或 /v1/ 都可以，

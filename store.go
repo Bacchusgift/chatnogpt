@@ -52,24 +52,41 @@ type Bot struct {
 	Public    bool   `json:"public"`
 	CreatedAt int64  `json:"created_at"`
 	DeletedAt int64  `json:"deleted_at,omitempty"` // 非 0 = 已删除
+
+	// 头像。两者只留一个：上传了图片（AvatarImage，是 /api/images 里的图片 id）就用图片；
+	// 没有的是预设形象的编号 AvatarPreset（1 到 botAvatarPresets，见 web-next/src/assets/avatars）。
+	// 都没有 = 还没选。
+	AvatarPreset int    `json:"avatar_preset,omitempty"`
+	AvatarImage  string `json:"avatar_image,omitempty"`
 }
+
+// botAvatarPresets 新界面里预备的形象有几个；botMaxAvatarBytes 上传的头像最大多大。
+const (
+	botAvatarPresets  = 12
+	botMaxAvatarBytes = 256 << 10
+)
 
 // BotProfile 是创建机器人时填写的字段（名字单独传）。
 type BotProfile struct {
-	Emoji   string
-	Bio     string
-	Persona string
-	Public  bool
+	Emoji        string
+	Bio          string
+	Persona      string
+	Public       bool
+	AvatarPreset int
+	AvatarImage  string
 }
 
 // BotPatch 是修改机器人时的部分字段，nil 表示不改。
 // Public 从 true 改成 false（可见范围改回「私人」）时，机器人会退出它所在的全部群聊。
+// AvatarPreset 传 0、AvatarImage 传空串都是「把它清掉」。
 type BotPatch struct {
-	Name    *string
-	Emoji   *string
-	Bio     *string
-	Persona *string
-	Public  *bool
+	Name         *string
+	Emoji        *string
+	Bio          *string
+	Persona      *string
+	Public       *bool
+	AvatarPreset *int
+	AvatarImage  *string
 }
 
 // botUsableBy 这个人能不能用这个机器人：创建者本人，或者机器人是公开的（「团队」）。
@@ -205,13 +222,15 @@ func sortConvs(list []convSummary) {
 	})
 }
 
-// UserBrief 群成员搜索结果（仅公开字段）。
+// UserBrief 群成员搜索结果（仅公开字段）。机器人带着头像。
 type UserBrief struct {
-	ID       string `json:"id"`
-	Nickname string `json:"nickname"`
-	IsBot    bool   `json:"is_bot,omitempty"`
-	Emoji    string `json:"emoji,omitempty"`
-	Bio      string `json:"bio,omitempty"`
+	ID           string `json:"id"`
+	Nickname     string `json:"nickname"`
+	IsBot        bool   `json:"is_bot,omitempty"`
+	Emoji        string `json:"emoji,omitempty"`
+	Bio          string `json:"bio,omitempty"`
+	AvatarPreset int    `json:"avatar_preset,omitempty"`
+	AvatarImage  string `json:"avatar_image,omitempty"`
 }
 
 type publicMember struct {
@@ -219,6 +238,9 @@ type publicMember struct {
 	Nickname string `json:"nickname"`
 	JoinedAt int64  `json:"joined_at"`
 	IsBot    bool   `json:"is_bot,omitempty"`
+	// 机器人成员带着头像
+	AvatarPreset int    `json:"avatar_preset,omitempty"`
+	AvatarImage  string `json:"avatar_image,omitempty"`
 }
 
 type convOut struct {
@@ -242,6 +264,9 @@ type modelInfo struct {
 	IsBot bool   `json:"is_bot,omitempty"`
 	Emoji string `json:"emoji,omitempty"`
 	Bio   string `json:"bio,omitempty"`
+	// 机器人带着头像（图片 id 优先于预设形象编号）；真人没有这两项
+	AvatarPreset int    `json:"avatar_preset,omitempty"`
+	AvatarImage  string `json:"avatar_image,omitempty"`
 }
 
 type imageRecord struct {
@@ -378,6 +403,13 @@ func validateBotProfile(p *BotProfile) error {
 	p.Persona = strings.TrimSpace(p.Persona)
 	if len([]rune(p.Persona)) > botMaxPersonaRunes {
 		return fmt.Errorf("人设需在 %d 字以内", botMaxPersonaRunes)
+	}
+	p.AvatarImage = strings.TrimSpace(p.AvatarImage)
+	if p.AvatarPreset < 0 || p.AvatarPreset > botAvatarPresets {
+		return fmt.Errorf("形象编号需在 1-%d 之间", botAvatarPresets)
+	}
+	if p.AvatarImage != "" {
+		p.AvatarPreset = 0 // 图片和形象同时给了：用图片
 	}
 	return nil
 }

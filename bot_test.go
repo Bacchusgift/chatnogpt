@@ -1355,8 +1355,21 @@ func TestLLMSettingsReload(t *testing.T) {
 		t.Fatal(err)
 	}
 	settle()
-	if cfg3, ok := off.Get(); !ok || cfg3.Model != "model-b" {
+	cfg3, ok := off.Get()
+	if !ok || cfg3.Model != "model-b" {
 		t.Fatalf("changed config not reloaded: %+v", cfg3)
+	}
+	// 没写 display_name：界面上叫「本地模型」；写了就用写的（两边的空白去掉），改了也自动生效
+	if cfg3.displayName() != "本地模型" {
+		t.Fatalf("default display name = %q", cfg3.displayName())
+	}
+	if err := os.WriteFile(path, []byte(`{"base_url":"http://127.0.0.1:8091/v1","model":"model-b","display_name":" GLM-5.3 "}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	settle()
+	cfg4, ok := off.Get()
+	if !ok || cfg4.displayName() != "GLM-5.3" {
+		t.Fatalf("display_name not reloaded: %q", cfg4.displayName())
 	}
 	// 删除文件：功能关闭
 	if err := os.Remove(path); err != nil {

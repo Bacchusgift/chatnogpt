@@ -117,6 +117,8 @@ CREATE TABLE IF NOT EXISTS bots (
   bio VARCHAR(255) NOT NULL DEFAULT '',
   persona TEXT NULL,
   is_public TINYINT NOT NULL DEFAULT 0,
+  avatar_preset TINYINT NOT NULL DEFAULT 0,
+  avatar_image CHAR(12) NOT NULL DEFAULT '',
   created_at BIGINT NOT NULL,
   deleted_at BIGINT NOT NULL DEFAULT 0,
   KEY idx_bots_owner (owner_id)
@@ -179,6 +181,12 @@ func newDBStore(dsn, dir string) (*dbStore, error) {
 	if _, err := db.Exec("ALTER TABLE conv_members ADD COLUMN pinned_at BIGINT NOT NULL DEFAULT 0"); err != nil && sqlErrCode(err) != 1060 {
 		db.Close()
 		return nil, fmt.Errorf("初始化会话置顶: %w", err)
+	}
+	for _, column := range []string{"avatar_preset TINYINT NOT NULL DEFAULT 0", "avatar_image CHAR(12) NOT NULL DEFAULT ''"} {
+		if _, err := db.Exec("ALTER TABLE bots ADD COLUMN " + column); err != nil && sqlErrCode(err) != 1060 {
+			db.Close()
+			return nil, fmt.Errorf("初始化机器人头像: %w", err)
+		}
 	}
 	return &dbStore{db: db, dir: dir}, nil
 }
@@ -302,7 +310,8 @@ var modelNames = []string{
 // 机器人也在结果里：自己创建的和公开的；别人的私有机器人搜不到。
 func (s *dbStore) SearchUsers(q, excludeUserID string) []UserBrief {
 	pattern := "%" + strings.NewReplacer("\\", "\\\\", "%", "\\%", "_", "\\_").Replace(strings.ToLower(strings.TrimSpace(q))) + "%"
-	rows, err := s.db.Query(`SELECT u.id, u.nickname, COALESCE(u.is_bot,0), COALESCE(b.emoji,''), COALESCE(b.bio,'')
+	rows, err := s.db.Query(`SELECT u.id, u.nickname, COALESCE(u.is_bot,0), COALESCE(b.emoji,''), COALESCE(b.bio,''),
+		COALESCE(b.avatar_preset,0), COALESCE(b.avatar_image,'')
 		FROM users u LEFT JOIN bots b ON b.id=u.id AND b.deleted_at=0
 		WHERE u.id<>? AND (u.nickname_lc LIKE ? OR u.username_lc LIKE ?)
 		  AND (COALESCE(u.is_bot,0)=0 OR (b.id IS NOT NULL AND (b.is_public<>0 OR b.owner_id=?)))
@@ -315,7 +324,7 @@ func (s *dbStore) SearchUsers(q, excludeUserID string) []UserBrief {
 	for rows.Next() {
 		var u UserBrief
 		var isBot int
-		if err := rows.Scan(&u.ID, &u.Nickname, &isBot, &u.Emoji, &u.Bio); err == nil {
+		if err := rows.Scan(&u.ID, &u.Nickname, &isBot, &u.Emoji, &u.Bio, &u.AvatarPreset, &u.AvatarImage); err == nil {
 			u.IsBot = isBot != 0
 			out = append(out, u)
 		}
@@ -727,8 +736,10 @@ func (s *dbStore) ConvDetail(convID, userID string) (convOut, error) {
 		return convOut{}, err
 	}
 	out.Title = myTitle
-	memRows, err := s.db.Query(`SELECT cm.user_id, COALESCE(u.nickname,''), cm.joined_at, COALESCE(u.is_bot,0)
-		FROM conv_members cm LEFT JOIN users u ON u.id=cm.user_id WHERE cm.conv_id=?`, convID)
+	memRows, err := s.db.Query(`SELECT cm.user_id, COALESCE(u.nickname,''), cm.joined_at, COALESCE(u.is_bot,0),
+		COALESCE(b.avatar_preset,0), COALESCE(b.avatar_image,'')
+		FROM conv_members cm LEFT JOIN users u ON u.id=cm.user_id
+		LEFT JOIN bots b ON b.id=cm.user_id AND b.deleted_at=0 WHERE cm.conv_id=?`, convID)
 	if err != nil {
 		return convOut{}, err
 	}
@@ -736,7 +747,7 @@ func (s *dbStore) ConvDetail(convID, userID string) (convOut, error) {
 	out.Members = []publicMember{}
 	for memRows.Next() {
 		var pm publicMember
-		if err := memRows.Scan(&pm.ID, &pm.Nickname, &pm.JoinedAt, &pm.IsBot); err != nil {
+		if err := memRows.Scan(&pm.ID, &pm.Nickname, &pm.JoinedAt, &pm.IsBot, &pm.AvatarPreset, &pm.AvatarImage); err != nil {
 			return convOut{}, err
 		}
 		out.Members = append(out.Members, pm)
@@ -849,7 +860,7 @@ func (s *dbStore) CanReadImage(id, userID string) (string, bool) {
 
 func (s *dbStore) ListModels(exceptUserID string) []modelInfo {
 	rows, err := s.db.Query(`SELECT u.id, u.nickname, COALESCE(u.is_bot,0), COALESCE(b.emoji,''), COALESCE(b.bio,''),
-		b.id, b.owner_id, COALESCE(b.is_public,0)
+		b.id, b.owner_id, COALESCE(b.is_public,0), COALESCE(b.avatar_preset,0), COALESCE(b.avatar_image,'')
 		FROM users u LEFT JOIN bots b ON b.id=u.id AND b.deleted_at=0
 		WHERE u.id<>? ORDER BY u.nickname`, exceptUserID)
 	if err != nil {
@@ -861,7 +872,7 @@ func (s *dbStore) ListModels(exceptUserID string) []modelInfo {
 		var m modelInfo
 		var isBot, isPublic int
 		var live, owner sql.NullString
-		if err := rows.Scan(&m.ID, &m.Name, &isBot, &m.Emoji, &m.Bio, &live, &owner, &isPublic); err != nil {
+		if err := rows.Scan(&m.ID, &m.Name, &isBot, &m.Emoji, &m.Bio, &live, &owner, &isPublic, &m.AvatarPreset, &m.AvatarImage); err != nil {
 			continue
 		}
 		if isBot != 0 {
@@ -1429,11 +1440,11 @@ func (s *dbStore) SetPluginDisabled(userID, plugin string, disabled bool) error 
 
 // botCols 机器人档案的查询列（b = bots，u = 对应的 users 行）。
 const botCols = `b.id, b.owner_id, COALESCE(u.nickname,''), COALESCE(b.emoji,''), COALESCE(b.bio,''),
-	COALESCE(b.persona,''), b.is_public, b.created_at`
+	COALESCE(b.persona,''), b.is_public, COALESCE(b.avatar_preset,0), COALESCE(b.avatar_image,''), b.created_at`
 
 func scanBot(row interface{ Scan(dest ...any) error }) (*Bot, error) {
 	var b Bot
-	err := row.Scan(&b.ID, &b.OwnerID, &b.Name, &b.Emoji, &b.Bio, &b.Persona, &b.Public, &b.CreatedAt)
+	err := row.Scan(&b.ID, &b.OwnerID, &b.Name, &b.Emoji, &b.Bio, &b.Persona, &b.Public, &b.AvatarPreset, &b.AvatarImage, &b.CreatedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -1495,10 +1506,10 @@ func (s *dbStore) CreateBot(ownerID, name string, p BotProfile) (*Bot, error) {
 		return nil, err
 	}
 	b := &Bot{ID: id, OwnerID: ownerID, Name: name, Emoji: p.Emoji, Bio: p.Bio, Persona: p.Persona,
-		Public: p.Public, CreatedAt: u.CreatedAt}
-	if _, err := tx.Exec(`INSERT INTO bots (id, owner_id, emoji, bio, persona, is_public, created_at)
-		VALUES (?,?,?,?,?,?,?)`,
-		b.ID, b.OwnerID, b.Emoji, b.Bio, nullStr(b.Persona), b.Public, b.CreatedAt); err != nil {
+		Public: p.Public, AvatarPreset: p.AvatarPreset, AvatarImage: p.AvatarImage, CreatedAt: u.CreatedAt}
+	if _, err := tx.Exec(`INSERT INTO bots (id, owner_id, emoji, bio, persona, is_public, avatar_preset, avatar_image, created_at)
+		VALUES (?,?,?,?,?,?,?,?,?)`,
+		b.ID, b.OwnerID, b.Emoji, b.Bio, nullStr(b.Persona), b.Public, b.AvatarPreset, b.AvatarImage, b.CreatedAt); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -1524,6 +1535,12 @@ func (s *dbStore) UpdateBot(botID, actorID string, patch BotPatch) (*Bot, error)
 	}
 	if patch.Persona != nil {
 		prof.Persona = *patch.Persona
+	}
+	if patch.AvatarPreset != nil {
+		prof.AvatarPreset = *patch.AvatarPreset
+	}
+	if patch.AvatarImage != nil {
+		prof.AvatarImage = *patch.AvatarImage
 	}
 	if err := validateBotProfile(&prof); err != nil {
 		return nil, err
@@ -1572,6 +1589,10 @@ func (s *dbStore) UpdateBot(botID, actorID string, patch BotPatch) (*Bot, error)
 			}
 		}
 		sets, args = append(sets, "is_public=?"), append(args, *patch.Public)
+	}
+	if patch.AvatarPreset != nil || patch.AvatarImage != nil {
+		// 两个一起写：头像只能是图片或预设形象之一，设了一个另一个就清掉
+		sets, args = append(sets, "avatar_preset=?", "avatar_image=?"), append(args, prof.AvatarPreset, prof.AvatarImage)
 	}
 	if len(sets) > 0 {
 		args = append(args, botID)

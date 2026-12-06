@@ -294,6 +294,7 @@ func (s *fileStore) SearchUsers(q, excludeUserID string) []UserBrief {
 				continue
 			}
 			brief.IsBot, brief.Emoji, brief.Bio = true, b.Emoji, b.Bio
+			brief.AvatarPreset, brief.AvatarImage = b.AvatarPreset, b.AvatarImage
 		}
 		if needle == "" ||
 			strings.Contains(strings.ToLower(u.Nickname), needle) ||
@@ -647,8 +648,12 @@ func (s *fileStore) ConvDetail(convID, userID string) (convOut, error) {
 		if u := s.d.Users[mm.UserID]; u != nil {
 			nick = u.Nickname
 		}
-		members = append(members, publicMember{ID: mm.UserID, Nickname: nick, JoinedAt: mm.JoinedAt,
-			IsBot: s.d.Users[mm.UserID] != nil && s.d.Users[mm.UserID].IsBot})
+		pm := publicMember{ID: mm.UserID, Nickname: nick, JoinedAt: mm.JoinedAt,
+			IsBot: s.d.Users[mm.UserID] != nil && s.d.Users[mm.UserID].IsBot}
+		if b := s.botLiveLocked(mm.UserID); b != nil {
+			pm.AvatarPreset, pm.AvatarImage = b.AvatarPreset, b.AvatarImage
+		}
+		members = append(members, pm)
 	}
 	sort.Slice(members, func(i, j int) bool { return members[i].JoinedAt < members[j].JoinedAt })
 	peerID, _ := s.peerOf(c, userID)
@@ -813,6 +818,7 @@ func (s *fileStore) ListModels(exceptUserID string) []modelInfo {
 				continue
 			}
 			mi.IsBot, mi.Emoji, mi.Bio = true, b.Emoji, b.Bio
+			mi.AvatarPreset, mi.AvatarImage = b.AvatarPreset, b.AvatarImage
 		}
 		out = append(out, mi)
 	}
@@ -1271,7 +1277,7 @@ func (s *fileStore) CreateBot(ownerID, name string, p BotProfile) (*Bot, error) 
 	u.Salt = base64.StdEncoding.EncodeToString(randomBytes(16))
 	u.Hash = base64.StdEncoding.EncodeToString(randomBytes(32))
 	b := &Bot{ID: id, OwnerID: ownerID, Emoji: p.Emoji, Bio: p.Bio, Persona: p.Persona,
-		Public: p.Public, CreatedAt: u.CreatedAt}
+		Public: p.Public, AvatarPreset: p.AvatarPreset, AvatarImage: p.AvatarImage, CreatedAt: u.CreatedAt}
 	s.d.Users[id] = u
 	s.d.ByName[u.Username] = id
 	s.d.ByNick[strings.ToLower(name)] = id
@@ -1297,6 +1303,12 @@ func (s *fileStore) UpdateBot(botID, actorID string, patch BotPatch) (*Bot, erro
 	}
 	if patch.Persona != nil {
 		prof.Persona = *patch.Persona
+	}
+	if patch.AvatarPreset != nil {
+		prof.AvatarPreset = *patch.AvatarPreset
+	}
+	if patch.AvatarImage != nil {
+		prof.AvatarImage = *patch.AvatarImage
 	}
 	if err := validateBotProfile(&prof); err != nil {
 		return nil, err
@@ -1330,6 +1342,10 @@ func (s *fileStore) UpdateBot(botID, actorID string, patch BotPatch) (*Bot, erro
 	}
 	if patch.Persona != nil {
 		b.Persona = prof.Persona
+	}
+	if patch.AvatarPreset != nil || patch.AvatarImage != nil {
+		// 两个一起写：头像只能是图片或预设形象之一，设了一个另一个就清掉
+		b.AvatarPreset, b.AvatarImage = prof.AvatarPreset, prof.AvatarImage
 	}
 	if patch.Public != nil {
 		if b.Public && !*patch.Public {
