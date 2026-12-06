@@ -2355,7 +2355,6 @@ function openBotModal(bot) {
     return { seg, get value() { return value; } };
   }
   const scope = segment([{ value: false, label: '仅自己' }, { value: true, label: '所有人' }], editing ? !!bot.public : false);
-  const reply = segment([{ value: false, label: '被 @ 或引用时才回' }, { value: true, label: '每条都回' }], editing ? !!bot.reply_all : false);
 
   // —— 状态 / 按钮 ——
   const status = document.createElement('p');
@@ -2388,7 +2387,7 @@ function openBotModal(bot) {
   save.onclick = async () => {
     const body = {
       name: name.value.trim(), emoji: emoji.value.trim(), bio: bio.value.trim(), persona: persona.value.trim(),
-      public: scope.value, reply_all: reply.value,
+      public: scope.value,
     };
     if (!body.name) { status.textContent = '请先给机器人起个名字'; name.focus(); return; }
     save.disabled = true;
@@ -2451,7 +2450,7 @@ function openBotModal(bot) {
 
   panel.append(title, sub, label('名字'), row, emojiRow, label('一句话介绍（选填）'), bio,
     label('人设（选填）'), persona,
-    label('谁可以使用'), scope.seg, label('群里回应方式'), reply.seg, status, actions);
+    label('谁可以使用'), scope.seg, status, actions);
   actions.append(save, cancel);
   overlay.appendChild(panel);
   root.appendChild(overlay);
