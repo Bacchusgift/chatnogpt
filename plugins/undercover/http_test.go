@@ -258,9 +258,6 @@ func TestHTTPStartAndViewPrivacy(t *testing.T) {
 			if _, has := row["my_word"]; has {
 				t.Fatalf("%s 看到了 %s 的词: %s", id, other, v.raw)
 			}
-			if row["is_under"] == true {
-				t.Fatalf("%s 看到了 %s 是不是卧底: %s", id, other, v.raw)
-			}
 		}
 	}
 	under := ucFindUnder(words, ids)
@@ -270,6 +267,12 @@ func TestHTTPStartAndViewPrivacy(t *testing.T) {
 	for _, id := range ids {
 		if id != under && strings.Contains(views[id], words[under]) {
 			t.Fatalf("平民 %s 的返回里出现了卧底词 %q", id, words[under])
+		}
+	}
+	// 谁是卧底只留在服务端：三个人的返回里都没有 is_under 这个字段（本人也一样）
+	for _, id := range ids {
+		if strings.Contains(views[id], "is_under") {
+			t.Fatalf("%s 的返回里出现了 is_under: %s", id, views[id])
 		}
 	}
 
@@ -282,6 +285,13 @@ func TestHTTPStartAndViewPrivacy(t *testing.T) {
 		if _, has := r.body["uc"]; has {
 			t.Fatalf("GET %s 不该带 uc: %s", path, r.raw)
 		}
+		if strings.Contains(r.raw, "is_under") {
+			t.Fatalf("GET %s 的返回里出现了 is_under: %s", path, r.raw)
+		}
+	}
+	// 操作接口的返回里同样没有
+	if r := ucDo(t, ts, http.MethodPost, root+"/games/cv1/described", under, "{}"); strings.Contains(r.raw, "is_under") {
+		t.Fatalf("操作的返回里出现了 is_under: %s", r.raw)
 	}
 
 	// 重新加载实例（模拟重启）：房间登记和对局都还在

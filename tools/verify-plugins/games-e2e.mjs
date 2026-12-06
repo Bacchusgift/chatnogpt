@@ -444,6 +444,17 @@ try {
       check(!!node && node.fromSecureBlock && node.hasRealLayer && node.hasCoverLayer && node.plaintextNodes === 1 && /(^| )uc-word( |$)/.test(node.className),
         `${label(who)}面板上的词语节点是 CNGP.secureBlock 返回的伪装块`, node ? `class="${node.className}" key=${node.key}` : '没有词语节点');
     }
+    // 谁是卧底只留在服务端：三个人各自调接口，返回里都没有 is_under（看了网络响应也不知道谁是卧底）
+    {
+      const leaks = [];
+      for (const who of WHO) {
+        for (const path of [`${UC}?conv=${room}`, `${UC}/games?conv_id=${room}`]) {
+          const r = await apiAs(await tokenOf(P[who]), 'GET', path);
+          if (r.status !== 200 || /is_under/.test(r.text)) leaks.push(`${label(who)} ${path.replace(UC, '')} → ${r.status}${/is_under/.test(r.text) ? '，含 is_under' : ''}`);
+        }
+      }
+      check(leaks.length === 0, '谁是卧底只留在服务端：三个人的接口返回里都没有 is_under', leaks.join('；'));
+    }
     for (const who of WHO) {
       const text = await drawerText(P[who]);
       check(/我说完了/.test(text) && (await buttonState(P[who], '结束本局')) === 'enabled', `${label(who)}的面板上有「我说完了」和「结束本局」`);

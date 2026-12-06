@@ -82,9 +82,9 @@ function game(extra) {
     conv_id: CONV, phase: 'describe', round: 1, me: '苹果', alive: 3, described: 0, voted: 0, voted_count: 0,
     winner: '', last_event: '第 1 轮描述开始',
     players: [
-      { id: 'me', nickname: '甲', alive: true, described: false, is_under: false, my_word: '苹果' },
-      { id: 'b', nickname: '乙', alive: true, described: false, is_under: false },
-      { id: 'c', nickname: '丙', alive: true, described: false, is_under: false },
+      { id: 'me', nickname: '甲', alive: true, described: false, my_word: '苹果' },
+      { id: 'b', nickname: '乙', alive: true, described: false },
+      { id: 'c', nickname: '丙', alive: true, described: false },
     ],
   }, extra);
 }

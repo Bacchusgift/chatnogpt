@@ -47,8 +47,8 @@ const (
 type UPlayer struct {
 	ID       string `json:"id"`
 	Nickname string `json:"nickname"`
-	Word     string `json:"word"` // 私密：仅本人可见（View 按身份裁剪）
-	IsUnder  bool   `json:"is_under"`
+	Word     string `json:"word"`     // 私密：仅本人的词下发给本人（View 按身份裁剪）
+	IsUnder  bool   `json:"is_under"` // 只存服务端，视图里不下发
 	Alive    bool   `json:"alive"`
 }
 
@@ -590,12 +590,12 @@ func (p *Plugin) View(convID, userID string) (map[string]any, error) {
 	myWord := ""
 	for i := range st.Players {
 		pl := st.Players[i]
+		// 谁是卧底只留在服务端：视图里不带 is_under，本人也只能从「自己的词和别人不一样」去猜
 		entry := map[string]any{
 			"id": pl.ID, "nickname": pl.Nickname, "alive": pl.Alive,
-			"described": st.Described[pl.ID], "is_under": false,
+			"described": st.Described[pl.ID],
 		}
 		if pl.ID == userID {
-			entry["is_under"] = pl.IsUnder
 			entry["my_word"] = pl.Word
 			myWord = pl.Word
 		}
