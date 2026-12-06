@@ -237,38 +237,37 @@
   font-size: 12px;
   color: #f6a6a6;
 }
-.cx-bot-name-row {
-  display: flex;
+/* 选一个形象：十二枚插画风格的预设头像，一行六个、两行，把所在面板的宽度填满——
+   新建弹窗里一枚 64（再大弹窗就顶到屏幕上下边了），设置面板里一枚 48，手机上 46 左右。选中的一枚外面一圈强调色的环 */
+.cx-avatar-pick {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 8px;
 }
-.cx-bot-emoji-field.ant-input {
-  flex: none;
-  width: 56px;
-  padding-inline: 6px;
-  text-align: center;
-  font-size: 20px;
-}
-.cx-bot-emoji-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0;
-  margin: -2px;
-}
-.cx-bot-emoji {
-  width: 32px;
-  height: 32px;
+.cx-avatar-choice {
+  display: grid;
+  width: 100%;
+  max-width: 64px;
+  aspect-ratio: 1;
+  padding: 0;
   border: 0;
-  border-radius: 8px;
+  border-radius: 50%;
   background: transparent;
-  font-size: 16px;
-  line-height: 1;
   cursor: pointer;
-  transition: background 0.15s ease-out;
+  transition: transform 0.15s ease-out, box-shadow 0.15s ease-out;
 }
-.cx-bot-emoji:hover,
-.cx-bot-emoji.is-active {
-  background: rgba(255, 255, 255, 0.09);
+.cx-avatar-choice:hover {
+  transform: translateY(-1px);
 }
+.cx-avatar-choice.is-active {
+  box-shadow: 0 0 0 2px var(--cngp-n3), 0 0 0 4px var(--cngp-accent);
+}
+/* 形象撑满它那一格（按钮是 grid，形象不会被文字基线往下顶出几像素，选中的环才是正圆） */
+.cx-avatar-choice .cx-bot-avatar {
+  width: 100%;
+  height: 100%;
+}
+
 /* 隐私说明：一句安静的话，不用警示色 */
 .cx-privacy-note {
   padding: 10px 12px;
@@ -307,12 +306,28 @@
   gap: 14px;
 }
 .cx-bot-profile-head {
+  position: relative;
+  isolation: isolate;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 4px;
   padding: 2px 0 0;
   text-align: center;
+}
+/* 大头像后面一团跟着形象主色走的光（--tint 由组件按形象写进来），和名册卡片上是同一种点缀 */
+.cx-bot-profile-head::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 0;
+  z-index: -1;
+  width: 300px;
+  height: 190px;
+  transform: translateX(-50%);
+  background: radial-gradient(closest-side, var(--tint, var(--cngp-accent)), transparent);
+  opacity: 0.18;
+  pointer-events: none;
 }
 .cx-bot-profile-name {
   display: flex;
@@ -586,6 +601,8 @@
   display: flex;
   flex-direction: column;
   padding: 24px 32px 40px;
+  /* 和对话区一样，盖在壁纸上、遮得很实的一层 */
+  background: var(--cngp-veil);
 }
 .cx-page-head {
   display: flex;
@@ -638,19 +655,19 @@
   margin: 0 4px 4px 0;
 }
 
-/* ---------- 机器人名册（机器人页）：像联系人列表，不是卡片墙 ---------- */
+/* ---------- 机器人名册（机器人页）：一组卡片，照「伙伴」参考图 ---------- */
 .cx-roster-page .cx-page-head,
 .cx-roster-page .cx-page-body {
-  max-width: 792px;
+  max-width: 1040px;
 }
 .cx-roster-group + .cx-roster-group {
-  margin-top: 28px;
+  margin-top: 32px;
 }
 .cx-roster-head {
   display: flex;
   align-items: baseline;
   gap: 8px;
-  margin: 0 0 10px 6px;
+  margin: 0 0 12px 6px;
   font-size: 12px;
   font-weight: 500;
   letter-spacing: 0.04em;
@@ -658,34 +675,50 @@
 }
 .cx-roster-count {
   font-weight: 400;
-  color: var(--cngp-t3);
 }
-.cx-roster-list {
+.cx-bot-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(288px, 1fr));
+  gap: 16px;
+}
+/* 一张卡片：左上一枚大的圆形插画头像，下面名字、标签、介绍，最底下一条上一条消息的摘要 */
+.cx-bot-card {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 20px;
   border: 1px solid var(--cngp-line);
   border-radius: 20px;
-  background: var(--cngp-n2);
-  overflow: hidden;
+  background: rgba(27, 28, 34, 0.72);
+  transition: background-color 0.15s ease-out, border-color 0.15s ease-out;
 }
-.cx-roster-row {
+/* 头像后面一团跟着形象主色走的淡淡的光（--tint 由组件按形象写进来）：每张名片带着自己形象的颜色 */
+.cx-bot-card::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: radial-gradient(150px 150px at 56px 56px, var(--tint, var(--cngp-accent)), transparent 70%);
+  opacity: 0.2;
+  pointer-events: none;
+  transition: opacity 0.15s ease-out;
+}
+.cx-bot-card:hover {
+  border-color: var(--cngp-line-strong);
+  background: rgba(38, 39, 48, 0.78);
+}
+.cx-bot-card:hover::before {
+  opacity: 0.32;
+}
+.cx-bot-card-main {
   display: flex;
-  align-items: center;
-  gap: 4px;
-  padding-right: 12px;
-  transition: background 0.15s ease-out;
-}
-.cx-roster-row + .cx-roster-row {
-  border-top: 1px solid var(--cngp-line);
-}
-.cx-roster-row:hover {
-  background: rgba(255, 255, 255, 0.035);
-}
-.cx-roster-main {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 12px 8px 12px 12px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 0;
   border: 0;
   background: none;
   color: inherit;
@@ -693,73 +726,86 @@
   text-align: left;
   cursor: pointer;
 }
-.cx-roster-main:focus-visible {
+.cx-bot-card-main:focus-visible {
   outline: 2px solid var(--cngp-line-strong);
-  outline-offset: -2px;
+  outline-offset: 6px;
+  border-radius: 12px;
 }
-.cx-roster-text {
-  flex: 1;
-  min-width: 0;
+.cx-bot-card-name {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.cx-roster-name {
-  display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 2px;
-  row-gap: 3px;
+  gap: 4px;
   font-size: 16px;
   font-weight: 600;
   color: var(--cngp-t1);
 }
-.cx-roster-name .ant-badge {
+.cx-bot-card-name .ant-badge {
   margin-left: 2px;
 }
-/* 它背后用的模型：一个描边小胶囊，和实心的可见范围标签区分开 */
+.cx-bot-card-bio {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  min-height: 44px;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--cngp-t2);
+}
+.cx-bot-card-last {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 12px;
+  border-top: 1px solid var(--cngp-line);
+  font-size: 12px;
+  color: var(--cngp-t3);
+}
+.cx-bot-card-last.is-unread {
+  color: var(--cngp-t2);
+}
+.cx-bot-card-time {
+  flex: none;
+  margin-left: auto;
+}
+.cx-bot-card-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--cngp-t3);
+}
+/* 它背后用的模型：一个描边小胶囊，只有名字 */
 .cx-model-chip {
   flex: none;
   max-width: 200px;
-  margin-left: 2px;
   padding: 0 7px;
   border: 1px solid var(--cngp-line-strong);
   border-radius: 999px;
   font-size: 12px;
-  font-weight: 400;
-  line-height: 16px;
+  line-height: 18px;
   color: var(--cngp-t3);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.cx-roster-bio {
-  font-size: 14px;
+/* 自己创建的：悬停时右上角出一个齿轮，点它直接进对话并展开机器人设置 */
+.cx-bot-card-gear.ant-btn {
+  position: absolute;
+  top: 14px;
+  right: 14px;
   color: var(--cngp-t2);
-}
-.cx-roster-owner {
-  font-size: 12px;
-  color: var(--cngp-t3);
-}
-/* 自己创建的：悬停时出现一个齿轮，点它直接进对话并展开资料与设置 */
-.cx-roster-gear.ant-btn {
-  flex: none;
-  color: var(--cngp-t3);
   opacity: 0;
   transition: opacity 0.15s ease-out;
 }
-.cx-roster-row:hover .cx-roster-gear.ant-btn,
-.cx-roster-gear.ant-btn:focus-visible {
+.cx-bot-card:hover .cx-bot-card-gear.ant-btn,
+.cx-bot-card-gear.ant-btn:focus-visible {
   opacity: 1;
 }
-.cx-roster-gear.ant-btn:hover {
+.cx-bot-card-gear.ant-btn:hover {
   color: var(--cngp-t1) !important;
   background: rgba(255, 255, 255, 0.08) !important;
-}
-.cx-roster-go {
-  flex: none;
-  font-size: 16px;
-  color: var(--cngp-t3);
 }
 .cx-roster-empty {
   padding: 20px;
@@ -827,13 +873,13 @@
 
 /* ================= 手机 ================= */
 @media (max-width: 767px) {
-  .cx-roster-main {
-    gap: 12px;
-    padding: 10px 6px 10px 8px;
-  }
   /* 触屏上没有悬停，齿轮永远出不来；进了对话点顶栏头像就能打开设置，所以这里不占位 */
-  .cx-roster-gear.ant-btn {
+  .cx-bot-card-gear.ant-btn {
     display: none;
+  }
+  .cx-bot-cards {
+    grid-template-columns: 1fr;
+    gap: 12px;
   }
   .cx-bot-panel .cx-drawer-body.ant-drawer-body {
     padding: 4px 16px 20px;

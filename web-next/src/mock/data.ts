@@ -26,7 +26,8 @@ export interface Account {
 export interface Bot {
   id: string;
   name: string;
-  emoji: string;
+  /** 头像：预设形象里的一个 id（见 src/assets/avatars）。正式实现里是一张图片的 id。 */
+  avatar: string;
   /** 一句话介绍 */
   bio: string;
   /** 人设：只有创建者看得到 */
@@ -157,31 +158,31 @@ export const byId = (id: string) => ACCOUNTS.find(a => a.id === id);
 
 export const BOTS: Bot[] = [
   {
-    id: 'b_tang', name: '汤婆婆', emoji: '🦊',
+    id: 'b_tang', name: '汤婆婆', avatar: 'bot-01',
     bio: '海龟汤主持人：出题、守谜底，只回答是 / 不是',
     persona: '你是汤婆婆，一个爱开玩笑但守口如瓶的海龟汤主持人。说话简短，从不主动泄露谜底。',
     isPublic: true, model: 'local', ownerId: 'u_me',
   },
   {
-    id: 'b_watcher', name: '守夜人', emoji: '🦉',
+    id: 'b_watcher', name: '守夜人', avatar: 'bot-02',
     bio: '深夜陪聊，语速很慢，记得你说过的事',
     persona: '你是守夜人，只在深夜出现。回答很慢、很短，像一个睡不着的朋友。',
     isPublic: true, model: 'glm', ownerId: 'u_laobai',
   },
   {
-    id: 'b_gua', name: '呱呱', emoji: '🐸',
+    id: 'b_gua', name: '呱呱', avatar: 'bot-03',
     bio: '群里的捧场王，被 @ 就冒泡',
     persona: '你是呱呱，群里最爱凑热闹的那一个。每句话最多带一个「呱」。',
     isPublic: true, model: 'local', ownerId: 'u_qixi',
   },
   {
-    id: 'b_merlin', name: '梅林', emoji: '🧙',
+    id: 'b_merlin', name: '梅林', avatar: 'bot-04',
     bio: '跑团助手，会掷骰子，也会救场',
     persona: '你是梅林，一个见多识广的跑团助手。擅长即兴编故事，会替卡住的玩家解围。',
     isPublic: false, model: 'deepseek', ownerId: 'u_me',
   },
   {
-    id: 'b_star', name: '小星', emoji: '🌟',
+    id: 'b_star', name: '小星', avatar: 'bot-08',
     bio: '', persona: '', isPublic: false, model: 'local', ownerId: 'u_me', deleted: true,
   },
 ];
@@ -189,11 +190,11 @@ export const BOTS: Bot[] = [
 export const botById = (id: string) => BOTS.find(b => b.id === id);
 
 /** 找某人（真人或机器人）的显示信息。isTeam：团队可见的机器人。 */
-export function who(id: string): { nickname: string; isBot: boolean; emoji?: string; color?: string; username?: string; isTeam?: boolean } | null {
+export function who(id: string): { nickname: string; isBot: boolean; avatar?: string; color?: string; username?: string; isTeam?: boolean } | null {
   const a = byId(id);
   if (a) return { nickname: a.nickname, isBot: false, color: a.color, username: a.username };
   const b = botById(id);
-  if (b) return { nickname: b.name, isBot: true, emoji: b.emoji, isTeam: b.isPublic };
+  if (b) return { nickname: b.name, isBot: true, avatar: b.avatar, isTeam: b.isPublic };
   return null;
 }
 

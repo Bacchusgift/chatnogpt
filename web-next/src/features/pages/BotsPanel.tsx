@@ -1,53 +1,67 @@
-import { Avatar, Badge, Button, Grid, Tooltip } from 'antd';
-import { ArrowLeftOutlined, PlusOutlined, RightOutlined, SettingOutlined } from '@ant-design/icons';
+import { Badge, Button, Grid, Tooltip } from 'antd';
+import { ArrowLeftOutlined, PlusOutlined, SettingOutlined } from '@ant-design/icons';
 import { botModelName, ME, who } from '../../mock/data';
 import { app, openView, startChatWith } from '../../store/app';
+import { lastLineOf } from '../chat/lastLine';
+import { botAvatarTint } from '../../assets/avatars';
+import { BotAvatar } from '../ui/BotAvatar';
 import { BotTag } from '../ui/BotTag';
 
+const cls = (...parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join(' ');
+
 /**
- * 机器人名册里的一行：大头像、名字、可见范围标签、用的哪个模型、一句话介绍；
- * 不是自己创建的，再带一句谁创建的。
+ * 名册里的一张卡片，照「伙伴」参考图的样子：左上一枚大的圆形插画头像，
+ * 下面是名字、可见范围标签、一句话介绍、上一条消息的摘要。
+ * 不是自己创建的，再带一句谁创建的。它背后用的模型只有名字（地址和密钥都在服务端）。
  */
-function RosterRow({ botId }: { botId: string }) {
+function BotCard({ botId }: { botId: string }) {
   const bot = app.use(s => s.bots.find(b => b.id === botId));
+  // 我和它的那一段对话：摘要和未读都从这里取
   const chat = app.use(s => s.convs.find(c => c.kind === 'dm' && !c.archived && c.peerId === botId));
+  const chatId = chat?.id;
+  const last = app.use(s => (chatId ? s.messages[chatId]?.[s.messages[chatId].length - 1] : undefined));
+  const me = app.use(s => s.me.id);
+  const covered = app.use(s => s.effort === 'max');
   if (!bot) return null;
   const mine = bot.ownerId === ME.id;
   const owner = who(bot.ownerId)?.nickname;
+  const line = chat && last ? lastLineOf(app.get().messages[chat.id], chat, me, covered) : { text: '还没有聊过', time: '' };
 
   return (
-    <div className="cx-roster-row" data-shot={'bot-' + bot.id}>
-      {/* 点这一行就进入「我和它的那一段对话」；已经有就打开它，不会每点一次新开一段 */}
-      <button type="button" className="cx-roster-main" onClick={() => startChatWith(bot.id)}>
-        <Avatar size={48} className="cx-bot-avatar">{bot.emoji}</Avatar>
-        <span className="cx-roster-text">
-          <span className="cx-roster-name">
-            {bot.name}
-            <BotTag bot={bot} />
-            {/* 它背后用的模型：只有名字，地址和密钥都在服务端 */}
-            <Tooltip title="它背后用的模型">
-              <span className="cx-model-chip" data-shot={'model-' + bot.id}>{botModelName(bot)}</span>
-            </Tooltip>
-            {chat?.unread ? <Badge dot color="var(--cngp-accent)" /> : null}
-          </span>
-          <span className="cx-roster-bio cngp-ellipsis">{bot.bio || '还没有介绍。'}</span>
-          {!mine ? <span className="cx-roster-owner">{owner} 创建</span> : null}
+    <article className="cx-bot-card" data-shot={'bot-' + bot.id} style={{ '--tint': botAvatarTint(bot.avatar) } as React.CSSProperties}>
+      {/* 点卡片就进入「我和它的那一段对话」；已经有就打开它，不会每点一次新开一段 */}
+      <button type="button" className="cx-bot-card-main" onClick={() => startChatWith(bot.id)} aria-label={'打开和 ' + bot.name + ' 的对话'}>
+        <BotAvatar avatar={bot.avatar} size={72} />
+        <span className="cx-bot-card-name">
+          {bot.name}
+          <BotTag bot={bot} />
+          {chat?.unread ? <Badge dot color="var(--cngp-accent)" /> : null}
         </span>
+        <span className="cx-bot-card-bio">{bot.bio || '还没有介绍。'}</span>
       </button>
+      <span className={cls('cx-bot-card-last', !!chat?.unread && 'is-unread')}>
+        <span className="cngp-ellipsis">{line.text}</span>
+        <span className="cx-bot-card-time cngp-tabular">{line.time}</span>
+      </span>
+      <span className="cx-bot-card-meta">
+        <Tooltip title="它背后用的模型">
+          <span className="cx-model-chip" data-shot={'model-' + bot.id}>{botModelName(bot)}</span>
+        </Tooltip>
+        {!mine ? <span className="cx-bot-card-owner">{owner} 创建</span> : null}
+      </span>
       {mine ? (
         <Tooltip title="机器人设置">
           <Button
             type="text"
             shape="circle"
-            className="cx-roster-gear"
+            className="cx-bot-card-gear"
             icon={<SettingOutlined />}
             aria-label="机器人设置"
             onClick={() => startChatWith(bot.id, { botPanel: true })}
           />
         </Tooltip>
       ) : null}
-      <RightOutlined className="cx-roster-go" />
-    </div>
+    </article>
   );
 }
 
@@ -59,8 +73,8 @@ function RosterGroup({ title, ids, empty }: { title: string; ids: string[]; empt
         <span className="cx-roster-count cngp-tabular">{ids.length}</span>
       </div>
       {ids.length ? (
-        <div className="cx-roster-list">
-          {ids.map(id => <RosterRow key={id} botId={id} />)}
+        <div className="cx-bot-cards">
+          {ids.map(id => <BotCard key={id} botId={id} />)}
         </div>
       ) : (
         <div className="cx-roster-empty">{empty}</div>
@@ -70,8 +84,7 @@ function RosterGroup({ title, ids, empty }: { title: string; ids: string[]; empt
 }
 
 /**
- * 机器人页：一本名册。像即时通讯软件里的联系人列表，不是后台的卡片墙。
- * 「我的」是自己创建的；「团队的」是别人创建、设成了团队可见的。
+ * 机器人页：一本名册，一组卡片。「我的」是自己创建的；「团队的」是别人创建、设成了团队可见的。
  */
 export function BotsPanel() {
   // 断点没量出来之前按桌面渲染

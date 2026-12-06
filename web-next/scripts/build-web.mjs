@@ -14,7 +14,7 @@
  * 3. Service Worker（public/sw.js）的版本号和前缀在构建时写进去，不用手改。
  *    版本号 = package.json 的版本号 + 产物内容的哈希，每次重新构建都会变。
  * 4. 文本类文件（HTML、JS、CSS、SVG）预压缩成 .gz 和 .br，Go 按 Accept-Encoding 直接发对应的文件；
- *    字体（woff2）和图片本来就是压缩过的，不做。
+ *    字体（woff2）和位图本来就是压缩过的，不做。
  * 5. 写出 _build-manifest.json：源码文件和产物文件各自的哈希。Go 测试（web_ui_test.go）照着它核对两件事：
  *    web-next 的源码和构建时是否一致（改了源码就要重新跑这个命令），web/next 里的文件和清单是否一致
  *    （不能少提交，也不能留旧文件）。文件名以下划线开头，go:embed 不会把它打进程序。
@@ -273,7 +273,7 @@ const add = (cat, kind, n) => {
 for (const [name, bytes] of files) {
   const ext = path.extname(name);
   if (ext === '.gz' || ext === '.br') continue;
-  const cat = !name.startsWith('assets/') ? '其它' : /\.js$/.test(name) ? 'JS' : /\.css$/.test(name) ? 'CSS' : '字体';
+  const cat = !name.startsWith('assets/') ? '其它' : /\.js$/.test(name) ? 'JS' : /\.css$/.test(name) ? 'CSS' : /\.woff2?$/.test(name) ? '字体' : '图片';
   add(cat, 'raw', bytes.length);
   for (const ext2 of ['.gz', '.br']) {
     const variant = path.join(OUT, name + ext2);

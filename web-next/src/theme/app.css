@@ -1,15 +1,35 @@
 /* ChatNoGPT 布局与少量自写样式。方向 C「深空光晕」。
    规矩：组件外观走 ConfigProvider 的 token；这里只放
-   ① 布局（壳子、侧栏、对话区、输入框区）② 光晕、玻璃、动画零件 ③ 插槽内容的排版。
-   字号只有 12 / 14 / 16 / 20 / 28；圆角只有 8 / 12 / 20 / 胶囊，输入框外壳单独 24。 */
+   ① 布局（壳子、侧栏、对话区、输入框区）② 壁纸、光晕、玻璃、动画零件 ③ 插槽内容的排版。
+   字号只有 12 / 14 / 16 / 20 / 28；圆角只有 8 / 12 / 16 / 20 / 胶囊，输入框外壳单独 24。 */
 
 /* ================= 壳子 ================= */
+/*
+ * 最底下是一张深空的壁纸（src/assets/wallpaper-space.webp，自己生成的，见 scripts/wallpaper.mjs）。
+ * 侧栏是盖在它上面的半透明玻璃；聊天区盖同一张壁纸，但遮得更实，正文对比度有富余。
+ * 壁纸按「60% 90%」对齐：它最亮的那一团就在图的这个位置上，所以窗口不管什么比例，这一团总落在视口的 60% × 90%——
+ * 桌面布局下正好在输入框后面，就是那团光晕的来源。
+ * 不支持模糊、系统要求减少透明度、低端设备：面板换成不透明的，壁纸也就看不见了（见 global.css 末尾）。
+ */
 .cx-shell {
+  position: relative;
   display: flex;
   height: 100vh;
   height: 100dvh;
   background: var(--cngp-n1);
   color: var(--cngp-t1);
+}
+.cx-wallpaper {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  background: var(--cngp-n1) var(--cngp-wallpaper) 60% 90% / cover no-repeat;
+  pointer-events: none;
+}
+.cx-sidebar,
+.cx-stage {
+  position: relative;
+  z-index: 1;
 }
 .cx-stage {
   flex: 1;
@@ -19,20 +39,36 @@
   flex-direction: column;
 }
 
-/* ================= 侧栏 ================= */
+/* ================= 侧栏：盖在壁纸上的半透明玻璃 ================= */
 .cx-sidebar {
-  width: 264px;
+  width: 304px;
   flex: none;
   display: flex;
   flex-direction: column;
   min-height: 0;
-  background: var(--cngp-n0);
-  border-right: 1px solid var(--cngp-line);
+  background: var(--cngp-glass-side);
+  -webkit-backdrop-filter: var(--cngp-blur-side);
+  backdrop-filter: var(--cngp-blur-side);
+  border-right: 1px solid var(--cngp-line-strong);
+}
+/* 手机上侧栏是从左滑出的抽屉：同一块玻璃，只是遮得更实一点（80%）——
+   竖屏时壁纸是放大了取中间一段的，抽屉底下可能是比较亮的星星，甚至是那团星云 */
+.cx-side-drawer .ant-drawer-section,
+.cx-side-drawer .ant-drawer-content {
+  background: var(--cngp-glass-side-drawer);
+  -webkit-backdrop-filter: var(--cngp-blur-side);
+  backdrop-filter: var(--cngp-blur-side);
+  box-shadow: inset -1px 0 0 var(--cngp-line-strong);
 }
 .cx-sidebar.is-drawer {
   width: 100%;
   height: 100%;
   border-right: 0;
+  /* 玻璃是外面那层抽屉画的（上面那条规则）。里面这一层不再叠一层半透明的底和一层背景模糊：
+     两层叠起来比设计的更黑，背景模糊也要多算一遍 */
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 .cx-side-brand {
   display: flex;
@@ -126,30 +162,41 @@
   background: rgba(255, 255, 255, 0.08) !important;
 }
 
-/* 会话条目：项高 36，圆角 12 */
+/*
+ * 会话条目：照「伙伴」参考图的样子，一行是「大圆头像 + 名字 + 上一条的摘要 + 右侧时间或未读点」。
+ * 机器人和真人用同一种行，行高一致（68）。选中的那一行是一块更亮的圆角玻璃。
+ */
 .cx-sidebar .ant-conversations-item {
-  height: 36px;
-  min-height: 36px;
-  gap: 8px;
-  padding: 0 10px;
-  border-radius: 12px;
+  height: 68px;
+  min-height: 68px;
+  gap: 12px;
+  padding: 6px 10px;
+  border-radius: 16px;
   color: var(--cngp-t2);
-  transition: background 0.15s ease-out, color 0.15s ease-out;
+  transition: background 0.15s ease-out, box-shadow 0.15s ease-out;
 }
 .cx-sidebar .ant-conversations-item:not(.ant-conversations-item-disabled):hover {
-  background: rgba(255, 255, 255, 0.05);
+  background: rgba(255, 255, 255, 0.06);
 }
 .cx-sidebar .ant-conversations-item-active {
-  background: rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.1);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 0 0 1px rgba(255, 255, 255, 0.04);
+}
+.cx-sidebar .ant-conversations-icon {
+  flex: none;
+  display: inline-flex;
+  line-height: 0;
 }
 .cx-sidebar .ant-conversations-label {
+  flex: 1;
+  min-width: 0;
+  display: block;
+  overflow: hidden;
+  white-space: normal;
   color: inherit;
 }
-.cx-sidebar .ant-conversations-item-active .ant-conversations-label,
-.cx-sidebar .ant-conversations-item:hover .ant-conversations-label {
-  color: var(--cngp-t1);
-}
-.cx-sidebar .ant-conversations-menu-icon {
+/* 「…」平时不出（选中的那一行也不出，时间好靠右对齐），悬停才出来。选择器要多一层才压得过组件库自带的 */
+.cx-sidebar .ant-conversations-item .ant-conversations-menu-icon {
   font-size: 16px;
   color: var(--cngp-t3);
   padding: 4px;
@@ -157,7 +204,8 @@
   opacity: 0;
   transition: opacity 0.15s ease-out;
 }
-.cx-sidebar .ant-conversations-item:hover .ant-conversations-menu-icon {
+.cx-sidebar .ant-conversations-item:hover .ant-conversations-menu-icon,
+.cx-sidebar .ant-conversations-item:focus-within .ant-conversations-menu-icon {
   opacity: 1;
 }
 .cx-sidebar .ant-conversations-menu-icon:hover {
@@ -166,25 +214,64 @@
 }
 .cx-conv-label {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
   min-width: 0;
+}
+.cx-conv-line {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  min-height: 20px;
 }
 .cx-conv-name {
   font-size: 14px;
-}
-.cx-conv-extra {
-  display: inline-flex;
-  align-items: center;
-  margin-left: auto;
-}
-.cx-bot-avatar.ant-avatar {
-  position: relative;
-  background: var(--cngp-accent-soft);
+  font-weight: 600;
   color: var(--cngp-t1);
-  font-size: 0.8em;
+}
+.cx-conv-time {
   flex: none;
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--cngp-t3);
+}
+.cx-conv-excerpt {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--cngp-t3);
+}
+.cx-conv-excerpt.is-unread {
+  color: var(--cngp-t2);
+}
+.cx-conv-dot.ant-badge {
+  flex: none;
+  margin-right: 2px;
+  width: 8px;
+}
+
+/* 机器人的头像：一枚插画形象裁成圆。组件给了 size 就由它定大小；没给就跟着外框走（形象选择里用，见 overlays.css） */
+.cx-bot-avatar {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+}
+.cx-bot-avatar > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+  user-select: none;
+}
+/* 已删除的机器人：变灰 */
+.cx-bot-avatar.is-muted > img {
+  filter: grayscale(1) brightness(0.7);
 }
 /* 机器人正在思考或输出：头像外圈一圈呼吸的光环 */
 .cx-bot-avatar.is-live::after {
@@ -200,6 +287,29 @@
   color: #0b1020;
   font-weight: 600;
   flex: none;
+  /* 和机器人的形象同一种质感：左上一点高光，边缘略压暗，放大以后不是一个色斑 */
+  background-image:
+    radial-gradient(circle at 32% 20%, rgba(255, 255, 255, 0.34), rgba(255, 255, 255, 0) 62%),
+    radial-gradient(circle at 50% 45%, rgba(0, 0, 0, 0) 66%, rgba(0, 0, 0, 0.16) 100%);
+}
+/* 群聊的头像：一枚圆里拼着成员的小头像 */
+.cx-room-avatar {
+  position: relative;
+  flex: none;
+  display: block;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.09);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+.cx-room-tile {
+  position: absolute;
+  display: block;
+  border-radius: 50%;
+}
+/* 拼在一起的小头像之间用一圈深色分开 */
+.cx-room-tile.has-ring {
+  box-shadow: 0 0 0 2px rgba(14, 15, 21, 0.92);
 }
 
 /* 小标签：中性的那一种 */
@@ -217,7 +327,8 @@
   /* 「已删除」是要读的信息，用第三档；第四档只留给禁用态 */
   color: var(--cngp-t3);
 }
-/* 机器人的标签一律是描边：1px 强调色的边、强调色的字、透明底，高 18px，不抢眼 */
+/* 机器人的标签一律是描边：1px 强调色的边、强调色提亮一档的字、透明底，高 18px，不抢眼。
+   字不直接用强调色：侧栏现在是盖在壁纸上的玻璃，比原来的实色面亮，强调色的字压在上面只有 3.8:1 */
 .cx-bot-tag.ant-tag {
   margin: 0 0 0 6px;
   padding: 0 6px;
@@ -227,7 +338,7 @@
   line-height: 16px;
   border: 1px solid var(--cngp-accent-line);
   background: transparent;
-  color: var(--cngp-accent);
+  color: var(--cngp-accent-text);
   vertical-align: 1px;
   transition: background 0.15s ease-out;
 }
@@ -244,7 +355,7 @@
 }
 /* 侧栏一行里头像、名字、标签之间已经有间距，标签不用再自己带左边距 */
 .cx-conv-label .cx-bot-tag.ant-tag,
-.cx-roster-name .cx-bot-tag.ant-tag,
+.cx-bot-card-name .cx-bot-tag.ant-tag,
 .cx-mention-item .cx-bot-tag.ant-tag,
 .cx-opt-name .cx-bot-tag.ant-tag {
   margin-left: 0;
@@ -385,6 +496,7 @@
 }
 
 /* ================= 对话区 ================= */
+/* 对话区：盖在壁纸上的一层。对话进行中遮得实；欢迎页和思考时放宽，让壁纸最亮的那团透出来 */
 .cx-work {
   flex: 1;
   min-width: 0;
@@ -392,17 +504,27 @@
   display: flex;
   position: relative;
   overflow: hidden;
+  background: var(--cngp-veil);
+  transition: background-color 0.26s ease-out;
+}
+.cx-work:is([data-halo='idle'], [data-halo='thinking'], [data-halo='thinking-cover']) {
+  background: var(--cngp-veil-glow);
 }
 .cx-work.has-drawer {
   padding-right: 340px;
 }
+/* 机器人设置的面板比插件面板宽 20（放得下六枚一行的形象），对话区多让出来这些，输入框才不会被面板压住一条边 */
+.cx-work.has-drawer.is-bot-panel {
+  padding-right: 360px;
+}
+/* 对话区自己不带底色：外面那层（.cx-work）隔着遮罩露出壁纸，光晕画在它上面 */
 .cx-chat {
   flex: 1;
   min-width: 0;
   min-height: 0;
   position: relative;
   overflow: hidden;
-  background: var(--cngp-n1);
+  background: transparent;
 }
 
 /*
@@ -410,6 +532,10 @@
  *   空会话（idle）一团；有人思考时（thinking）亮一些并轻轻呼吸；对话进行中（chat）收暗到只剩一点。
  * 只是一块渐变背景加透明度过渡，不用 filter: blur，所以哪里都能画、低端机也不掉帧。
  * 最高档（密文）下思考时光晕用 thinking-cover：亮，但不放到最亮，密文要看得清。
+ *
+ * 光晕底下还有壁纸（.cx-work 隔着遮罩露出来的那团星云，位置和光晕重合），两样加在一起才是看到的那团光。
+ * 欢迎页和思考时遮罩放宽到 76%，光晕和壁纸各占一半左右；消息流末尾那一行小字（通知引导）就压在这团光的最亮处，
+ * 再亮一点它就不到 4.5:1 了（scripts/contrast.mjs 量过）——调这里之前先跑一遍那个脚本。
  */
 .cx-halo {
   position: absolute;
@@ -417,8 +543,8 @@
   z-index: 0;
   pointer-events: none;
   background:
-    radial-gradient(46% 32% at 50% calc(100% - 56px), rgba(var(--cngp-halo-core), 0.46) 0%, rgba(var(--cngp-halo-core), 0.16) 48%, transparent 100%),
-    radial-gradient(84% 52% at 50% calc(100% - 40px), rgba(var(--cngp-halo-edge), 0.2) 0%, transparent 72%);
+    radial-gradient(46% 32% at 50% calc(100% - 56px), rgba(var(--cngp-halo-core), 0.3) 0%, rgba(var(--cngp-halo-core), 0.11) 48%, transparent 100%),
+    radial-gradient(84% 52% at 50% calc(100% - 40px), rgba(var(--cngp-halo-edge), 0.13) 0%, transparent 72%);
   opacity: 0.2;
   transition: opacity 0.26s ease-out, transform 0.26s ease-out;
   will-change: opacity, transform;
@@ -426,19 +552,19 @@
   -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 64px), transparent 100%);
   mask-image: linear-gradient(to bottom, #000 calc(100% - 64px), transparent 100%);
 }
-.cx-chat[data-halo='idle'] .cx-halo {
+.cx-work[data-halo='idle'] .cx-halo {
   opacity: 1;
 }
-.cx-chat[data-halo='chat'] .cx-halo {
+.cx-work[data-halo='chat'] .cx-halo {
   opacity: 0.2;
 }
-.cx-chat[data-halo='thinking'] .cx-halo,
-.cx-chat[data-halo='thinking-cover'] .cx-halo {
+.cx-work[data-halo='thinking'] .cx-halo,
+.cx-work[data-halo='thinking-cover'] .cx-halo {
   opacity: 1;
   transform: scale(1.06);
   animation: cngp-halo 2.4s ease-in-out infinite;
 }
-.cx-chat[data-halo='thinking-cover'] .cx-halo {
+.cx-work[data-halo='thinking-cover'] .cx-halo {
   opacity: 0.72;
 }
 
@@ -449,7 +575,7 @@
   left: 0;
   right: 0;
   z-index: 3;
-  height: 56px;
+  height: 64px;
   display: flex;
   align-items: center;
   background: var(--cngp-glass-bar);
@@ -506,7 +632,7 @@
   background: rgba(255, 255, 255, 0.08) !important;
 }
 
-/* 和机器人的对话：顶栏左边是它的小头像和名字，点一下展开右侧的资料与设置 */
+/* 和机器人的对话：顶栏左边是它的大头像和名字（照「伙伴」参考图），点一下展开右侧的机器人设置 */
 .cx-bot-head {
   display: inline-flex;
   align-items: center;
@@ -562,7 +688,7 @@
   box-sizing: border-box;
   max-width: 792px;
   margin: 0 auto;
-  padding: 68px 16px calc(var(--cx-composer-h, 96px) + 12px);
+  padding: 76px 16px calc(var(--cx-composer-h, 96px) + 12px);
 }
 .cx-list-wrap .ant-bubble-start:not(.ant-bubble-divider) {
   padding-inline-end: 14%;
@@ -1148,9 +1274,10 @@
   font-size: 16px;
   color: var(--cngp-t3);
 }
-.cx-pill-emoji {
-  font-size: 14px;
-  line-height: 1;
+/* 胶囊里机器人的小头像 */
+.cx-pill .cx-bot-avatar {
+  width: 20px;
+  height: 20px;
 }
 .cx-pill-flag.anticon {
   font-size: 16px;
@@ -1534,7 +1661,7 @@
     margin: -4px auto -4px 0;
   }
   .cx-list-wrap .ant-bubble-list-scroll-content {
-    padding: 60px 12px calc(var(--cx-composer-h, 92px) + 10px);
+    padding: 68px 12px calc(var(--cx-composer-h, 92px) + 10px);
   }
   .cx-list-wrap .ant-bubble-start:not(.ant-bubble-divider) {
     padding-inline-end: 8%;
@@ -1555,7 +1682,7 @@
     padding: 0 8px 0 10px;
   }
   .cx-pill-icon.anticon,
-  .cx-pill-emoji {
+  .cx-pill .cx-bot-avatar {
     display: none;
   }
   .cx-welcome {

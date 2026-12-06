@@ -6,7 +6,7 @@
  */
 
 import { useEffect, useRef } from 'react';
-import { Avatar, Button, Dropdown, Tag, type MenuProps } from 'antd';
+import { Button, Dropdown, Tag, type MenuProps } from 'antd';
 import {
   BellOutlined, DeleteOutlined, EditOutlined, InboxOutlined, LayoutOutlined, MenuOutlined, MoreOutlined,
   PushpinFilled, PushpinOutlined, RobotOutlined, SearchOutlined, TeamOutlined, VideoCameraOutlined,
@@ -22,6 +22,7 @@ import { MessageList } from './MessageList';
 import { NotifRow } from './MessageParts';
 import { BotProfilePanel } from '../panels/BotProfilePanel';
 import { SoupDrawer } from '../panels/SoupDrawer';
+import { BotAvatar } from '../ui/BotAvatar';
 import { BotTag } from '../ui/BotTag';
 
 const cls = (...parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join(' ');
@@ -98,7 +99,7 @@ function ChatHeader({ isMobile }: { isMobile: boolean }) {
             aria-expanded={botPanelOpen}
             data-shot="bot-avatar"
           >
-            <Avatar size={28} className={live ? 'cx-bot-avatar is-live' : 'cx-bot-avatar'}>{bot.emoji}</Avatar>
+            <BotAvatar avatar={bot.avatar} size={40} live={live} />
             <span className="cx-head-name cngp-ellipsis">{bot.name}</span>
             {conv.peerBotDeleted ? <Tag variant="outlined" className="cx-bot-tag is-private">已删除</Tag> : <BotTag bot={bot} withTip={false} />}
             <i className="cx-caret" aria-hidden />
@@ -165,7 +166,7 @@ function BotWelcome({ bot }: { bot: Bot }) {
       <Welcome
         className="cx-welcome-main"
         variant="borderless"
-        icon={<Avatar size={72} className="cx-bot-avatar">{bot.emoji}</Avatar>}
+        icon={<BotAvatar avatar={bot.avatar} size={96} />}
         title={<span className="cx-welcome-name">{bot.name}<BotTag bot={bot} withTip={false} /></span>}
         description={bot.bio || '还没有介绍。'}
       />
@@ -207,8 +208,8 @@ export function ChatStage({ isMobile }: { isMobile: boolean }) {
   const halo = !hasMessages ? 'idle' : thinkingHere ? (effort === 'max' ? 'thinking-cover' : 'thinking') : 'chat';
 
   return (
-    <div className={cls('cx-work', docked && 'has-drawer')}>
-      <div className="cx-chat" data-halo={halo} data-effort={effort}>
+    <div className={cls('cx-work', docked && 'has-drawer', docked && botPanelOpen && botChat && 'is-bot-panel')} data-halo={halo} data-effort={effort}>
+      <div className="cx-chat">
         <div className="cx-halo" aria-hidden />
         {conv ? <ChatHeader isMobile={isMobile} /> : <div className="cx-head" />}
         <div className="cx-stage-body">

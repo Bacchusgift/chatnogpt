@@ -77,7 +77,7 @@ function analyze(dir) {
     const chars = [...perSource.values()].reduce((a, b) => a + b, 0) || 1;
     const gzipSize = gz(code);
     total += gzipSize;
-    raw += code.length;
+    raw += Buffer.byteLength(code); // 按字节算（代码里有中文，按字符数算会少报 2%）
     brotli += zlib.brotliCompressSync(code).length;
     for (const [index, count] of perSource) {
       const m = /node_modules\/((?:@[^/]+\/)?[^/]+)/.exec(map.sources[index] ?? '');

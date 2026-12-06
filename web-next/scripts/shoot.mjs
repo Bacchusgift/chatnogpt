@@ -110,7 +110,7 @@ const SHOTS = [
   { file: '18-create-room-search', s: 'create-room-search', size: DESKTOP, act: ['typecss:[data-shot="invite"] input:小'], wait: 700 },
   { file: '19-members', s: 'members', size: DESKTOP, act: ['typecss:.cx-member-search input:大'], wait: 700 },
   // 鼠标停在自己创建的那一行上：露出「资料与设置」的齿轮
-  { file: '20-bots', s: 'bots', size: DESKTOP, act: ['hoverel:[data-shot="bot-b_tang"] .cx-roster-main:0'], wait: 600 },
+  { file: '20-bots', s: 'bots', size: DESKTOP, act: ['hoverel:[data-shot="bot-b_tang"] .cx-bot-card-main:0'], wait: 600 },
   { file: '21-bot-new', s: 'bot-new', size: DESKTOP, wait: 700 },
   { file: '22-bot-edit', s: 'bot-edit', size: DESKTOP, wait: 700 },
   { file: '23-rename', s: 'rename', size: DESKTOP, wait: 600 },

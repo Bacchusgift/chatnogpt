@@ -243,9 +243,9 @@ export function startChatWith(peerId: string, opts: { botPanel?: boolean } = {})
 
 /** 机器人的开场白（真实实现里这句由模型生成，这里用固定文案代替）。 */
 export function greetingFor(bot: Bot) {
-  if (bot.persona.includes('深夜')) return '……你好，我是' + bot.name + ' ' + bot.emoji + '。睡不着的话，可以跟我说说。';
+  if (bot.persona.includes('深夜')) return '……你好，我是' + bot.name + '。睡不着的话，可以跟我说说。';
   const ability = bot.bio.replace(/^[^：:]*[：:]/, '').trim();
-  return '你好，我是' + bot.name + ' ' + bot.emoji + '。' + (ability ? '我可以' + ability + '。' : '想聊什么都行。');
+  return '你好，我是' + bot.name + '。' + (ability ? '我可以' + ability + '。' : '想聊什么都行。');
 }
 
 // ---------- 发送与收信 ----------
