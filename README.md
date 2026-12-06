@@ -214,7 +214,9 @@ chatnogpt/
 ├── llm.example.json   机器人模型配置模板；复制为 llm.json 后机器人功能开启
 ├── main_test.go       单元测试 + 双用户 WebSocket 端到端测试
 ├── bot_test.go        机器人测试（假的 OpenAI 接口，文件 / 数据库后端都跑）
-├── web/               主站前端（index.html / style.css / app.js）
+├── web_ui.go          主站新旧界面的切换（-ui / -ui-preview）、新界面的缓存头与预压缩
+├── web/               主站前端（index.html / style.css / app.js）；next/ 是新界面的构建产物
+├── web-next/          新界面（React）的源码；npm run build:web 生成 web/next/
 ├── sites/             五套皮肤前端（结构与 web/ 相同）
 ├── sites.example.json 域名映射模板；复制为 sites.json 放在二进制旁
 ├── tools/wsprobe/     WebSocket 调试客户端
@@ -244,6 +246,17 @@ go build -o chatnogpt.exe .
 | `-sites` | `sites.json`     | 域名映射文件；传空字符串禁用                |
 | `-llm`   | `llm.json`       | 机器人的模型配置；文件不存在时机器人功能关闭 |
 | `-open`  | `true`           | 启动后自动打开浏览器                        |
+| `-ui`   | `legacy`         | 主站用哪套界面：`legacy`（现在的）或 `next`（新界面，迁移中） |
+| `-ui-preview` | `false`   | 打开后可用 `?ui=next` / `?ui=legacy` 写 Cookie 临时切换界面，用于对比 |
+
+### 新界面（迁移中）
+
+新界面的源码在 `web-next/`，构建产物在 `web/next/`，已经内嵌在程序里，但默认不启用：不传参数时和以前完全一样。
+
+- 整站换到新界面：加 `-ui=next`。
+- 新旧对比：加 `-ui-preview`，然后打开 `http://127.0.0.1:8080/?ui=next`（或 `?ui=legacy`）切换，选择记在 Cookie 里（30 天）。
+
+现在的新界面还是设计稿原型，里面是假数据，没有接后端；迁移方案和每一步的验收见 [web-next/MIGRATION.md](web-next/MIGRATION.md)。
 
 ## 使用方法
 

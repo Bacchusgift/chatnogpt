@@ -43,6 +43,8 @@ go run . -addr 127.0.0.1:8080 -data data -open=false
 
 然后打开 `http://127.0.0.1:8080/`。如果 `8080` 已占用，改用其他本地端口。浏览器刷新不会重新编译内嵌的 `web/` 和 `sites/`：修改前端后停止进程，重新运行 `go run .`，再刷新页面。
 
+`web/next/`（新界面的构建产物）也内嵌在程序里，默认不启用（启动参数见 README 的「新界面」）。它只能由 `web-next/` 里的 `npm run build:web` 生成，不要手改；改了 `web-next/` 的源码要先重新构建，并把 `web/next/` 一起提交，详见 [web-next/README.md](web-next/README.md)。
+
 ### 测试两人聊天
 
 1. 普通浏览器窗口注册账号 A，隐私窗口或另一浏览器配置文件注册账号 B。两个窗口必须使用不同的登录存储；同一浏览器中的普通标签页会共享登录态。
@@ -61,6 +63,7 @@ go test ./...
 go vet ./...
 ```
 
+`go test ./...` 里有一条会核对 `web/next/` 和 `web-next/` 的源码是否一致（防止改了源码忘记重新构建），不需要 Node。
 修改 `web/app.js` 或其他前端 JavaScript 时另运行 `node --check web/app.js`（需要本机安装 Node.js）；其他脚本按文件逐个执行语法检查。涉及布局或交互的 PR，还需在浏览器中手动检查普通/隐私窗口、长消息、窄屏和思考伪装的悬停及触屏状态。当前 Go 测试覆盖后端逻辑与 WebSocket，不覆盖浏览器视觉效果。
 
 ## Gitee PR 流程

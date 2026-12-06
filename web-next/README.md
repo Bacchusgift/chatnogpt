@@ -82,7 +82,29 @@ node scripts/inspect.mjs [场景名] [--mobile] [--click=按钮]   # 打印页�
 
 截图脚本用本机已装的 Chrome 或 Edge，不用另外下载浏览器，会等自带字体就绪再拍。`ONLY=01,15` 只拍某几张，`VIEW=mobile` 只拍手机，`BASE=http://127.0.0.1:4173` 从构建产物拍。
 
+## 正式产物（web/next/）
+
+上面的 `npm run build` 出的是设计稿的预览产物（`dist/`）。交给 Go 内嵌的正式产物是另一条命令：
+
+```bash
+npm run build:web        # 产物落到 ../web/next/，要提交进仓库
+```
+
+和 `npm run build` 的区别：
+
+- base 是 `/next/`。过渡期两套界面并存：新界面的资源都挂在 `/next/` 下，旧界面的文件（`web/` 根下）一个不动。
+- 图标和 manifest 共用 `web/` 根下的那一份，不重复产出。`public/icons` 和 `public/manifest.json` 要和 `web/` 里的一样，不一样构建会报错。
+- `public/sw.js` 是新界面的 Service Worker。版本号和前缀由构建写进去：版本号 = `package.json` 的版本号 + 产物内容的哈希，每次重新构建都会变，旧缓存随之清掉。
+- HTML、JS、CSS、SVG 预压缩成 `.gz` 和 `.br`，Go 按浏览器的 `Accept-Encoding` 直接发；字体本来就是压缩过的，不做。
+- 写出 `web/next/_build-manifest.json`，记着源码和产物各自的哈希。
+
+**改了参与构建的文件就要重新跑 `npm run build:web`，并把 `web/next/` 整个目录一起提交。** 参与构建的是 `src/`、`public/`、`index.html`、`package.json`、`package-lock.json`、`tsconfig.json`、`vite.config.ts` 和 `scripts/build-web.mjs`。`go test` 会照着清单重新算一遍哈希，不一致就失败，不需要 Node。`web/next/` 里的东西只能由这条命令生成，不要手改：预压缩的副本必须和原文件一致。
+
+Go 那边怎么选界面：默认还是旧界面；`-ui=next` 整站换成新界面；`-ui-preview` 打开以后可以用 `?ui=next` / `?ui=legacy` 临时切换（写 Cookie）。五套皮肤不受影响。
+
+字体是 OFL-1.1，Inter 和思源黑体（Noto Sans SC）的许可声明在 [licenses/](licenses/)，随程序分发时要带上。
+
 ## 说明
 
 - `node_modules/`、`dist/`、`.tmp/` 都不入库。
-- 这个目录只在分支 `feature/ui-redesign` 上；现有的 `web/`、`sites/` 和后端代码没有动。
+- 设计稿本身不连后端，`web/` 和 `sites/` 没有动；后端只多了切换界面的两个启动参数（见上面「正式产物」）。

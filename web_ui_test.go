@@ -432,20 +432,21 @@ func TestUISwitchPrecompressed(t *testing.T) {
 	registerMimeTypes()
 	base := newUITestServer(t, uiNext, false)
 
+	// 不认识的一律按不压缩发；要 br 就发 br（更小）；明说不要的（q=0）不给
 	cases := []struct{ acceptEncoding, enc string }{
-		{"", ""},                          // 没说就按不压缩发
-		{"identity", ""},                  //
-		{"compress, identity", ""},        // 都不认识
-		{"deflate", ""},                   //
-		{"gzip", "gzip"},                  //
-		{"br", "br"},                      //
-		{"gzip, deflate, br, zstd", "br"}, // 都要：发更小的那个
-		{"br;q=0, gzip;q=1", "gzip"},      // 明说不要 br
-		{"BR", "br"},                      // 不分大小写
-		{" gzip;q=0.5 ", "gzip"},          //
-		{"*", "br"},                       // 通配
-		{"*;q=0", ""},                     // 通配也不要
-		{"br, *;q=0", "br"},               // 点名要 br
+		{"", ""},
+		{"identity", ""},
+		{"compress, identity", ""},
+		{"deflate", ""},
+		{"gzip", "gzip"},
+		{"br", "br"},
+		{"gzip, deflate, br, zstd", "br"},
+		{"br;q=0, gzip;q=1", "gzip"},
+		{"BR", "br"},
+		{" gzip;q=0.5 ", "gzip"},
+		{"*", "br"},
+		{"*;q=0", ""},
+		{"br, *;q=0", "br"},
 	}
 	suffix := map[string]string{"": "", "br": ".br", "gzip": ".gz"}
 	files := []struct{ path, name, contentType string }{
