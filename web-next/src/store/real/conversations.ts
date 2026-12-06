@@ -10,6 +10,7 @@ import { loadModels } from './directory';
 import { avatarOf, type ApiConvDetail, type ApiConvSummary } from './format';
 import { bindOpenFresh, closeSocket, loadOlder, markRead, openInMessages, pruneStale } from './messages';
 import { refreshBots } from './bots';
+import { emitConvOpened } from '../../compat/cngp';
 import type { Bot, Conv, Gate, Project } from '../types';
 
 const POLL_MS = 5000;
@@ -125,7 +126,11 @@ async function hydrateRooms(convs: Conv[]) {
   }
 }
 
+/** 每段会话的详情，接口给的原样（id、kind、creator_id、members…）。插件通过 CNGP.context().conv 看的就是这一份 */
+const raws = new Map<string, ApiConvDetail>();
+
 export function applyDetail(c: ApiConvDetail) {
+  raws.set(c.id, c);
   const memberIds = c.members.map(m => m.id);
   details.set(c.id, { memberIds, ownerId: c.creator_id });
   notePeople(
@@ -203,9 +208,12 @@ export function isBotChat(conv?: Conv | null) {
   return !!conv && conv.kind === 'dm' && !!conv.peerId && app.get().bots.some(b => b.id === conv.peerId);
 }
 
-/** 插件面板是「插件」那一步的事：这一轮真实数据里没有带面板的会话。 */
-export function hasPanel() {
-  return false;
+/** 某段会话的详情（接口给的原样）；还没取过是 null */
+export const convDetailOf = (id: string | null | undefined): ApiConvDetail | null => (id ? raws.get(id) ?? null : null);
+
+/** 这段会话有没有插件登记的面板：有，右侧就能挂抽屉、「…」菜单里多一项展开 / 收起。 */
+export function hasPanel(conv?: Conv | null): boolean {
+  return !!conv && app.get().pluginPanel?.convId === conv.id;
 }
 
 /**
@@ -261,6 +269,8 @@ export async function openConversation(id: string, opts: { botPanel?: boolean } 
   // 下一轮列表刷新又把未读带回来。列表还没来得及带来的未读（消息刚到不到一轮）也靠这一次记上。
   // 手机上侧栏抽屉还盖着的时候不算看过，这时不记（抽屉关上时见 messages.ts 的 revealActive）
   if (loaded && app.get().activeId === id && viewing(id)) markRead(id, true);
+  // 告诉插件「这段会话打开了」（和旧版的 cngp:conv-opened 一样：详情和消息都读出来以后才发）。它据此决定挂不挂面板
+  if (app.get().activeId === id) emitConvOpened(id, raws.get(id) ?? detail);
 }
 
 bindOpenFresh(async (convId, peerId) => {

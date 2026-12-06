@@ -622,6 +622,16 @@ export async function sendQuoteReply(convId: string, msgId: string, text: string
   }
 }
 
+/**
+ * 替插件发一条消息（CNGP.send）。走手动发送的同一条通道，所以它发的照旧直接显示、最高档下照旧换密文。
+ * 不动输入框里的草稿和待发送的图片（那是人正在写的）。发不出去时提示一句。
+ */
+export function sendForPlugin(convId: string, text: string, replyTo: string): void {
+  void dispatch(convId, { content: text, image_id: '', client_msg_id: newClientId(), reply_to: replyTo || '' }).catch(e => {
+    toast.error(errMsg(e, '没有发出去'));
+  });
+}
+
 /** 在输入框里打字的时候叫一声：告诉同会话的其他人「我在输入」。一秒多最多一次。 */
 export function sendTyping(text: string) {
   if (!text.trim() || !sock?.open) return;

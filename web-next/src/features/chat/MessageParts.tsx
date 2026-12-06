@@ -15,30 +15,17 @@ import type { Msg } from '../../store/types';
 import {
   app, editMessage, recallMessage, sendQuoteReply, setVote, startReply, toggleReaction,
 } from '../../store/app';
-import { COVER_LINES } from '../../lib/coverLines';
 import { typingRateFor } from '../../lib/typing';
 import { imageSize, useImageUrl } from '../../api/images';
+import { coverTextFor, ownCoverText } from '../../lib/coverLines';
+import { actionContextOf, applyPluginActions, PluginActionSlot } from '../../compat/actions';
+import { context } from '../../compat/cngp';
+
+// 密文怎么取（按消息 id 定一段技术文稿）在 lib/coverLines 里：消息流和插件门面（compat/cngp.ts）共用。
+// 这两个函数以前定义在这个文件里，别处还有从这里拿的，所以原样再转出去
+export { coverTextFor, ownCoverText };
 
 const cls = (...parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join(' ');
-
-// ---------- 文本工具 ----------
-
-function coverKeyHash(s: string) {
-  let h = 5381;
-  for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0;
-  return h;
-}
-
-/** 按消息 id 确定性地取一段技术文稿：同一条消息在任何一次刷新下密文都一样。 */
-export const coverTextFor = (key: string) => COVER_LINES[coverKeyHash(String(key)) % COVER_LINES.length];
-
-/** 自己发的消息：密文按原文字符数截取，气泡的位置和大小保持不变。 */
-export function ownCoverText(content: string) {
-  const length = Array.from(content).length;
-  if (!length) return '';
-  const source = Array.from(coverTextFor(content) + coverTextFor(content + '-more'));
-  return Array.from({ length }, (_, i) => source[i % source.length]).join('');
-}
 
 // ---------- 打字机 ----------
 
@@ -322,6 +309,8 @@ export function MessageActions({ msg, convId, verdictMode, quoted }: { msg: Msg;
   const votes = app.use(s => s.votes);
   const meId = app.use(s => s.me.id);
   const covered = app.use(s => s.effort === 'max');
+  // 插件登记的按钮变了（注册了一个、或者它自己说状态变了）就重画这一排
+  app.use(s => s.actionsVersion);
   const mine = msg.senderId === meId;
 
   const copy = () => {
@@ -397,15 +386,20 @@ export function MessageActions({ msg, convId, verdictMode, quoted }: { msg: Msg;
       ...quoteItem,
       { key: 'react', icon: <SmileOutlined />, label: '表情回应', subItems: reactItems },
     );
+    // 别人的消息：插件通过 CNGP.actions 登记的按钮并进来（海龟汤主持人的「是 / 不是 / 是也不是 / 无关」）
+    items = applyPluginActions(items, actionContextOf(context().conv, msg));
   }
 
   return (
-    <Actions
-      items={items}
-      variant="borderless"
-      rootClassName="cx-actions"
-      dropdownProps={{ placement: 'top', trigger: ['click'] }}
-    />
+    <>
+      <Actions
+        items={items}
+        variant="borderless"
+        rootClassName="cx-actions"
+        dropdownProps={{ placement: 'top', trigger: ['click'] }}
+      />
+      {mine ? null : <PluginActionSlot content={msg.text} />}
+    </>
   );
 }
 

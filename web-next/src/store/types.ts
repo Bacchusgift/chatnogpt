@@ -134,6 +134,12 @@ export interface PluginMeta {
   enabled: boolean;
   detail: { type: 'step' | 'note'; text: string }[];
   modes?: { id: string; label: string }[];
+  /** 前端脚本的地址（只有启用着才给）。真实数据用 */
+  script?: string;
+  /** 浏览器扩展 / 资源的下载地址 */
+  download?: string;
+  /** 在新界面里暂时不能用、正在重做：开关点不了，卡片上标「升级中」 */
+  upgrading?: boolean;
 }
 
 /**
@@ -255,6 +261,10 @@ export interface AppState {
   botPanelOpen: boolean;
 
   // ---- 以下只有真实数据用得到；设计稿里是空值 ----
+  /** 插件给眼前这段会话登记的面板（右侧抽屉的标题）。version 每登记一次加一，壳子看到它变了就重画 */
+  pluginPanel: { convId: string; title: string; version: number } | null;
+  /** 插件登记的操作条按钮变了（多了一个、或者它自己说状态变了）：加一，操作条重画 */
+  actionsVersion: number;
   /** 登录了吗 */
   authed: boolean;
   /** 认识的人：id → 显示信息（真人和机器人）。头像、名字都从这里查 */

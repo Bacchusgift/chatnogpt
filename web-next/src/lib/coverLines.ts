@@ -23,3 +23,20 @@ export function setCoverLines(lines: unknown) {
   const clean = lines.filter((x): x is string => typeof x === 'string' && x.trim().length > 0);
   if (clean.length) COVER_LINES.splice(0, COVER_LINES.length, ...clean);
 }
+
+function coverKeyHash(s: string) {
+  let h = 5381;
+  for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0;
+  return h;
+}
+
+/** 按消息 id 确定性地取一段技术文稿：同一条消息在任何一次刷新下密文都一样。 */
+export const coverTextFor = (key: string) => COVER_LINES[coverKeyHash(String(key)) % COVER_LINES.length];
+
+/** 自己发的消息：密文按原文字符数截取，气泡的位置和大小保持不变。 */
+export function ownCoverText(content: string) {
+  const length = Array.from(content).length;
+  if (!length) return '';
+  const source = Array.from(coverTextFor(content) + coverTextFor(content + '-more'));
+  return Array.from({ length }, (_, i) => source[i % source.length]).join('');
+}

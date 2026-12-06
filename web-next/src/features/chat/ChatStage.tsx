@@ -18,7 +18,7 @@ import type { Bot } from '../../store/types';
 import { busyIn } from './processing';
 import { convName } from './display';
 import {
-  app, hasPanel, isBotChat, setArchived, setPrefill, toggleBotPanel, toggleDrawer, togglePin,
+  app, hasPanel, isBotChat, setArchived, setPrefill, toggleBotPanel, toggleDrawer, togglePin, MODE,
 } from '../../store/app';
 import { Composer } from './Composer';
 import { MessageList } from './MessageList';
@@ -26,6 +26,7 @@ import { NotifRow } from './MessageParts';
 import { BotProfilePanel } from '../panels/BotProfilePanel';
 import { BotAvatar } from '../ui/BotAvatar';
 import { BotTag } from '../ui/BotTag';
+import { PluginDrawer } from '../../compat/host';
 
 // 插件面板（设计稿里以海龟汤为例）连同它的假数据单独打成一个包：只有遇到带面板的会话才下载
 const SoupDrawer = lazy(() => import('../panels/SoupDrawer').then(m => ({ default: m.SoupDrawer })));
@@ -247,9 +248,14 @@ export function ChatStage({ isMobile }: { isMobile: boolean }) {
         </div>
       </div>
       {conv && hasPanel(conv) ? (
-        <Suspense fallback={null}>
-          <SoupDrawer isMobile={isMobile} />
-        </Suspense>
+        // 正式界面：壳子由基座出，里面是插件自己画的那一块（compat/host.tsx）。设计稿里是拿海龟汤画的理想形态
+        MODE === 'demo' ? (
+          <Suspense fallback={null}>
+            <SoupDrawer isMobile={isMobile} />
+          </Suspense>
+        ) : (
+          <PluginDrawer isMobile={isMobile} />
+        )
       ) : null}
       {botChat ? <BotProfilePanel isMobile={isMobile} /> : null}
     </div>

@@ -244,7 +244,8 @@ export const PLUGINS: PluginMeta[] = [
     ],
   },
   {
-    name: 'novel-reader', title: '小说阅读', icon: '📖', enabled: true,
+    // 新界面里先停：标「升级中」，开关点不了（和正式界面一致）
+    name: 'novel-reader', title: '小说阅读', icon: '📖', enabled: true, upgrading: true,
     desc: '自定义阅读模型：番茄小说链接续读、TXT 上传阅读、章节透视',
     detail: [
       { type: 'step', text: '在侧栏「插件」里启用后，模型菜单里可以添加阅读模型。' },

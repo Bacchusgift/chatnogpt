@@ -51,6 +51,8 @@ const initialState: AppState = {
   revealOpacity: 100,
   drawerOpen: false,
   botPanelOpen: false,
+  pluginPanel: null,
+  actionsVersion: 0,
   // 正式数据才用得到的那几格：设计稿里是空的
   authed: true,
   people: {},

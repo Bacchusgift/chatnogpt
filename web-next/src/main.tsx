@@ -14,6 +14,8 @@ import './theme/app.css';
 import './theme/overlays.css';
 import './theme/auth.css';
 import './theme/desktop.css';
+// 插件自己画的那一块（面板、选本窗口）靠的旧样式，只在插件面板和选本窗口里生效（见 compat/plugin-surface.css）
+import './compat/plugin-surface.css';
 import { App } from './App';
 import { app, MODE } from './store/app';
 import { boot } from './store/real/session';

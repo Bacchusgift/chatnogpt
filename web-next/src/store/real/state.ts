@@ -43,6 +43,9 @@ const freshState = (): AppState => ({
   revealOpacity: prefs.revealOpacity(),
   drawerOpen: false,
   botPanelOpen: false,
+  // 插件面板（右侧抽屉）和操作条上插件登记的按钮，见 compat/cngp.ts
+  pluginPanel: null,
+  actionsVersion: 0,
   authed: false,
   people: {},
   history: {},

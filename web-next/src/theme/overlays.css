@@ -845,6 +845,21 @@
   line-height: 1.65;
   color: var(--cngp-t2);
 }
+/* 在新界面里暂时不能用的插件（升级中）：卡片压暗一点，多一行说明 */
+.cx-plugin-card.is-upgrading.ant-card {
+  opacity: 0.72;
+}
+.cx-plugin-upgrading {
+  margin: 0 0 10px;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--cngp-t3);
+}
+.cx-plugin-note a {
+  color: var(--cngp-t2);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 .cx-plugin-modes {
   display: flex;
   flex-wrap: wrap;

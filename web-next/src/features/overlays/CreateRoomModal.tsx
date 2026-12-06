@@ -40,9 +40,10 @@ export function CreateRoomModal() {
     () => candidatesOf(people, models, bots, meId).map(c => ({ id: c.id, name: c.name, sub: c.sub, isBot: c.isBot })),
     [people, models, bots, meId],
   );
-  // 对话模式：设计稿里是已启用插件贡献的那几种。正式界面这一轮还没有接插件的脚本，所以只有「普通对话」，这一项先不显示
+  // 对话模式：「普通对话」加上启用着的插件贡献的那几种（目录里带 room_modes 的）。一种都没有时这一项不显示。
+  // 标着「升级中」的插件（小说阅读）在新界面里不加载，它的模式也不给
   const modes = useMemo(
-    () => (MODE === 'demo' ? [{ id: '', label: '普通对话' }, ...plugins.filter(p => p.enabled).flatMap(p => p.modes ?? [])] : []),
+    () => [{ id: '', label: '普通对话' }, ...plugins.filter(p => p.enabled && !p.upgrading).flatMap(p => p.modes ?? [])],
     [plugins],
   );
   const nameOf = (value: string) => candidates.find(c => c.id === value)?.name ?? value;

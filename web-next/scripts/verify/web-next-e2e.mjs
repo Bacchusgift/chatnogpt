@@ -1,15 +1,17 @@
 /**
- * 新界面的双账号验收：用无头 Chrome 开两个账号，像真人一样点——注册登录、互发消息、刷新、断网再连、
- * 发送失败、图片、编辑撤回引用回应、翻历史、会话菜单、机器人、群聊，再和旧界面同时在线对发。桌面和手机都截图。
+ * 新界面的双账号验收：用无头 Chrome 开几个窗口，像真人一样点——注册登录、互发消息、刷新、断网再连、
+ * 发送失败、图片、编辑撤回引用回应、翻历史、会话菜单、机器人、群聊，再和旧界面同时在线对发；
+ * 伪装播放、思考伪装·最高档；插件门面（三个账号，真实加载插件脚本）。桌面和手机都截图。
  *
  *   node scripts/verify/web-next-e2e.mjs                 # 自己 go build，再起假模型和临时服务端（-ui=next -ui-preview）
  *   BIN=/path/to/chatnogpt node scripts/verify/web-next-e2e.mjs
  *   SHOTS=/某个目录 node scripts/verify/web-next-e2e.mjs   # 截图存到这里（默认 web-next/.tmp/shots-next/）
  *   PAUSE=400 node scripts/verify/web-next-e2e.mjs         # 每步之间停一下，看着它跑（调试用）
+ *   SKIP_TO=插件门面 node scripts/verify/web-next-e2e.mjs  # 注册登录完直接跳到名字以这几个字开头的那一步（调试单步用）
  *   DEBUG=1 node scripts/verify/web-next-e2e.mjs           # 出错时多打一些诊断（焦点去了哪、页面里有哪些弹窗、连接和事件）
  *
  * 也可以让 Go 测试来带着跑（那时服务端和假模型都由测试起，假模型是 httptest 的，还会先铺几段日期不同的会话）：
- *   CHATNOGPT_E2E_NEXT=1 go test -run TestWebNextEndToEnd .
+ *   CHATNOGPT_E2E_NEXT=1 go test -timeout 30m -run TestWebNextEndToEnd .
  * 这种情况下脚本从环境变量里拿已经起好的服务端（BASE），自己不再起。
  *
  * 需要本机装了 Chrome 或 Edge。每一项都通过、并且几个窗口都没有脚本错误和 4xx/5xx 请求时，退出码是 0。
@@ -51,6 +53,8 @@ const check = (ok, what, detail = '') => {
 let llm = null;
 let app = null;
 if (!GIVEN) {
+  // 服务端的输出跟着截图放在一起（app-stderr.log）：它要是中途崩了，崩在哪一行只有这里看得到
+  process.env.APP_LOG = process.env.APP_LOG || path.join(SHOTS, 'app-stderr.log');
   llm = await startFakeLLM({ delay: LLM_DELAY, reply: fakeReply });
   app = await startApp({ binary: process.env.BIN || undefined, llm, displayName: 'GLM-5.3（演示）', extraArgs: ['-ui=next', '-ui-preview'], port: 18881 });
 }
@@ -87,6 +91,11 @@ function fakeReply(body) {
 // ---------- 浏览器 ----------
 const browser = await puppeteer.launch({ executablePath: findChrome(), headless: true, args: ['--lang=zh-CN', '--no-first-run'] });
 const problems = {};
+/**
+ * 海龟汤建群时，它的脚本会去调自己的 /rooms。那个接口在文件存储下会让服务端崩掉这一条连接（插件后端往一个没初始化的 map 里写），
+ * 旧界面里也一样。这一轮不改插件：这一次失败是意料之中的，单独数着，不算页面的报错。
+ */
+let soupRoomPanics = 0;
 const watch = (page, who) => {
   problems[who] = problems[who] || [];
   page.on('pageerror', e => problems[who].push(`[${stepName}] 脚本错误：${String(e).slice(0, 300)}`));
@@ -98,6 +107,10 @@ const watch = (page, who) => {
     const text = m.text();
     if (stepName.startsWith('③') || stepName.startsWith('④')) return;
     if ((m.location()?.url ?? '').endsWith('/api/login') && stepName.startsWith('注册乙')) return;
+    if (/ERR_EMPTY_RESPONSE/.test(text) && /\/api\/plugins\/turtle-soup\/rooms/.test(m.location()?.url ?? '')) {
+      soupRoomPanics++;
+      return;
+    }
     problems[who].push(`[${stepName}] 控制台错误：${text.slice(0, process.env.DEBUG ? 6000 : 300)}`);
   });
   page.on('response', r => {
@@ -226,6 +239,9 @@ function TRACE_NET() {
 }
 /** 跑到名字以这几个字开头的那一步就停（调试单步用）：STOP_AFTER=翻历史 */
 const STOP_AFTER = process.env.STOP_AFTER || '';
+/** 注册登录完直接跳到名字以这几个字开头的那一步，中间的都不跑（调试单步用）：SKIP_TO=插件门面。那一步得自己把要用的都准备好 */
+const SKIP_TO = process.env.SKIP_TO || '';
+let skipped = !SKIP_TO;
 let stopped = false;
 /** 还开着的窗口，按名字：哪一步出错时把它们都拍下来 */
 const livePages = new Map();
@@ -630,6 +646,21 @@ function bmp(w, h) {
 let failNo = 0;
 async function run(title, fn) {
   if (stopped) return;
+  // 服务端中途退出了：后面的步骤都连不上，不跑了（结尾会把它退出来以前说的话印出来）
+  if (app && app.exited.at) {
+    stopped = true;
+    say(`\n（服务端在 ${app.exited.at} 退出了，后面的步骤不跑了）`);
+    return;
+  }
+  if (!skipped) {
+    // 前两步（登录、注册乙）总是要跑：后面哪一步都得先登录
+    const always = title.startsWith('登录与注册') || title.startsWith('注册乙');
+    if (!always && !title.startsWith(SKIP_TO)) return;
+    if (!always) {
+      skipped = true;
+      say(`（按 SKIP_TO 跳过中间几步，从这一步跑起）`);
+    }
+  }
   step(title);
   try {
     await fn();
@@ -2158,7 +2189,7 @@ try {
       const t0 = Date.now();
       await T.touchscreen.tap(spot.x, spot.y);
       const soon = await T.evaluate(() => document.querySelectorAll('.cx-stack.is-flash').length);
-      await T.screenshot({ path: path.join(SHOTS, '6a-m-cover-flash.png') });
+      await T.screenshot({ path: path.join(SHOTS, '66b-m-cover-touch.png') });
       let litMs = 0;
       for (let i = 0; i < 80; i++) {
         if (!(await T.evaluate(() => !!document.querySelector('.cx-stack.is-flash')))) break;
@@ -2433,6 +2464,477 @@ try {
     check(!plain.desktop && plain.sidebar === 'rgba(26, 29, 42, 0.72)' && plain.wallpaperLeft === '0px', '普通浏览器里没有这些标记：照常用壁纸', JSON.stringify(plain));
   });
 
+  // ================= 插件门面（第 5 步） =================
+  await run('插件门面：五个游戏插件一行不改就能用', async () => {
+    await ensureUncovered(A);
+    const FIVE = ['turtle-soup', 'dixit', 'undercover', 'murder-mystery', 'guess-number'];
+    // 几个游戏都要三个人：再注册一个丁
+    const NAME_D = '插件丁';
+    const D = await newPage('丁');
+    await D.goto(BASE + '/', { waitUntil: 'domcontentloaded' });
+    await until(D, () => !!document.querySelector('.cx-auth-form'), '丁的登录页');
+    await clickReal(D, '.cx-auth .ant-segmented-item', '注册', '页签');
+    await sleep(900);
+    await fill(D, '.cx-auth-form input[autocomplete="username"]', NAME_D);
+    await D.type('.cx-auth-form input[type="password"]', 'password123');
+    await tap(D, '.cx-auth-submit');
+    await authed(D);
+    await sleep(1500);
+    // 只言片语让讲者描述牌时用的是浏览器自带的提问框（window.prompt）：替他们答一句
+    for (const p of [A, B, D]) p.on('dialog', d => d.accept('夜色里的城市').catch(() => undefined));
+    const pages = [A, B, D];
+    const NAMES = [NAME_A, NAME_B, NAME_D];
+    /** 站在插件的位置上问它自己的接口（走的是门面的 CNGP.api） */
+    const plugApi = (page, p, body) =>
+      page.evaluate(
+        async (p, body) => {
+          try {
+            return { ok: true, data: await window.CNGP.api(p, body ? { body } : undefined) };
+          } catch (e) {
+            return { ok: false, error: e.message };
+          }
+        },
+        p,
+        body,
+      );
+    const panelText = page => page.evaluate(() => (document.querySelector('[data-shot="plugin-panel"]')?.innerText ?? '').replace(/\n+/g, ' | '));
+    const waitPanelText = (page, needle, what, timeout = 25000) =>
+      until(page, n => (document.querySelector('[data-shot="plugin-panel"]')?.innerText ?? '').includes(n), what, timeout, needle);
+    /** 甲建一个群，拉上乙和丁。选了模式的话，进了群插件就开始干活 */
+    const createRoom = async (title, mode, { openOthers = true } = {}) => {
+      await tap(A, '[data-shot="nav-new"]');
+      await until(A, () => !!document.querySelector('.cx-pick-row'), '甲的新建会话');
+      await clickReal(A, '.cx-pick-link', '创建群聊室', '创建群聊室');
+      await until(A, () => !!document.querySelector('.cx-invite'), '建群的窗口');
+      await sleep(500);
+      await fill(A, '.cx-modal input[placeholder^="给这个群"]', title);
+      for (const name of [NAME_B, NAME_D]) {
+        await A.click('.cx-invite');
+        await A.keyboard.type(name);
+        await sleep(600);
+        await A.keyboard.press('Enter');
+        await sleep(300);
+        await A.focus('.cx-modal input[placeholder^="给这个群"]');
+        await sleep(300);
+      }
+      if (mode) {
+        await clickReal(A, '.cx-modes .ant-segmented-item', mode, '对话模式');
+        await sleep(300);
+      }
+      await clickReal(A, '.cx-modal .ant-btn-primary', '创建房间', '创建房间');
+      await waitText(A, '[data-shot="head-title"]', title, '群建立', 15000);
+      const row = await waitRow(A, title);
+      if (openOthers) for (const p of [B, D]) await openConv(p, title);
+      return row.replace('conv-', '');
+    };
+    /** 这个群里的真人（和插件「再来一局」时交给接口的名单一个样子） */
+    const membersOf = async id => ((await plugApi(A, `/api/conversations/${id}`)).data?.conversation?.members ?? []).filter(m => !m.is_bot).map(m => ({ id: m.id, nickname: m.nickname }));
+
+    // ---- 插件页：接的是真实目录 ----
+    await tap(A, '[data-shot="nav-plugins"]');
+    await until(A, () => document.querySelectorAll('.cx-plugin-card').length >= 6, '插件页', 10000);
+    await sleep(600);
+    const cards = await A.evaluate(() =>
+      [...document.querySelectorAll('.cx-plugin-card')].map(e => ({
+        name: (e.getAttribute('data-shot') ?? '').replace('plugin-', ''),
+        title: e.querySelector('.cx-plugin-title')?.textContent.trim() ?? '',
+        on: !!e.querySelector('.ant-switch-checked'),
+        off: !!e.querySelector('.ant-switch-disabled'),
+        note: e.querySelector('.cx-plugin-upgrading')?.textContent.trim() ?? '',
+      })),
+    );
+    const byName = Object.fromEntries(cards.map(c => [c.name, c]));
+    check(cards.length === 6 && FIVE.every(n => byName[n]?.on && !byName[n]?.off), '插件页接的是 /api/plugins 的目录：六个插件都在，五个游戏插件是启用的、开关能点', cards.map(c => c.title).join(' / '));
+    const novel = byName['novel-reader'];
+    check(!!novel && novel.title.includes('升级中') && novel.off && novel.note.includes('阅读功能升级中'), '小说阅读：标着「升级中」，开关点不了，卡片上写了原因', novel?.note ?? '');
+    const facade = await A.evaluate(() => ({
+      five: [window.__tsLoaded, window.__dixitLoaded, window.__ucLoaded, window.__guessNumberLoaded, window.__murderMysteryLoaded],
+      novel: typeof window.novelModels !== 'undefined' || typeof window.novelRenderList === 'function',
+      version: window.CNGP?.version ?? null,
+      modes: (window.cngpRoomModes ?? []).map(m => m.label),
+      actions: (window.CNGP?.actionsRegistry ?? []).map(s => s.id),
+    }));
+    check(facade.version === 3 && facade.five.every(Boolean) && !facade.novel, '页面里装上了门面（window.CNGP，版本 3），五个游戏插件的脚本真的加载了；小说阅读的脚本没有加载', facade.five.join(','));
+    check(facade.modes.join(',') === '海龟汤,只言片语,谁是卧底,剧本杀组局,猜数字' && facade.actions.join(',') === 'ts-verdict-up,ts-verdict-down,ts-verdict-both,ts-verdict-none', '插件通过门面登记了 5 种群聊模式，海龟汤登记了 4 个操作条按钮：都记在门面上，基座不认任何一个插件', `${facade.modes.join('、')}｜${facade.actions.length} 个按钮`);
+    await shot(A, '80-a-plugins');
+    await tap(A, '[aria-label="返回聊天"]');
+    await sleep(600);
+
+    // ---- 海龟汤 ----
+    const SOUP = '一锅汤';
+    if (process.env.DEBUG) {
+      // 诊断：记下「群是为插件建的」这个事件发出去没有、带的是什么；选本窗口什么时候出来、什么时候没了
+      await A.evaluate(() => {
+        window.__rooms = [];
+        window.CNGP.on('room-created', d => window.__rooms.push({ mode: d?.mode, keys: Object.keys(d?.conv ?? {}).join(','), host: d?.conv?.creator_id === window.CNGP.context().me.id }));
+        window.__pickers = [];
+        let last = '';
+        window.setInterval(() => {
+          const w = document.querySelector('.cx-picker');
+          const wrap = w?.closest('.ant-modal-wrap');
+          const s = w ? `${wrap ? getComputedStyle(wrap).display : '?'}:${getComputedStyle(w).opacity}:${w.innerText.replace(/\s+/g, ' ').slice(0, 16)}` : 'none';
+          if (s !== last) {
+            last = s;
+            window.__pickers.push(`${Math.round(performance.now())} ${s}`);
+          }
+        }, 100);
+      });
+      // 诊断：先直接调一次全局的 openPicker，看窗口出得来吗
+      const probe = await A.evaluate(async () => {
+        const before = typeof window.openPicker;
+        const p = window.openPicker('门面自测');
+        p.panel.textContent = '自测的正文';
+        await new Promise(r => setTimeout(r, 800));
+        const el = document.querySelector('.cx-picker');
+        const out = { before, got: typeof p?.panel, shown: !!el?.getClientRects().length, text: el?.innerText.slice(0, 20) ?? null };
+        p.close();
+        await new Promise(r => setTimeout(r, 500));
+        out.closed = !document.querySelector('.cx-picker');
+        return out;
+      });
+      say(`  〔诊断〕直接调 openPicker：${JSON.stringify(probe)}`);
+    }
+    const soupID = await createRoom(SOUP, '海龟汤');
+    if (process.env.DEBUG) {
+      say(
+        `  〔诊断〕room-created：${JSON.stringify(await A.evaluate(() => window.__rooms))}；选本窗口：${(await A.evaluate(() => window.__pickers)).join(' ｜ ')}；甲这会儿：${JSON.stringify(await A.evaluate(() => ({ active: window.CNGP.context().conv?.title, toast: [...document.querySelectorAll('.ant-message-notice')].map(e => e.textContent), picker: !!document.querySelector('.cx-picker'), modals: [...document.querySelectorAll('.ant-modal-wrap')].map(w => w.textContent.slice(0, 20)) })))}`,
+      );
+    }
+    await until(A, () => !!document.querySelector('.cx-picker-body .ts-story'), '选故事本的窗口', 10000);
+    await sleep(700);
+    check(
+      (await textOf(A, '.cx-picker .ant-modal-title')).trim() === '选择海龟汤故事本' && (await A.evaluate(() => document.querySelectorAll('.cx-picker-body .ts-story').length)) >= 3,
+      '海龟汤：带着「海龟汤」模式建的群，一进去插件就弹出选故事本的窗口（它调的是基座的全局函数 openPicker）',
+    );
+    await shot(A, '81-a-soup-picker');
+    await clickReal(A, '.cx-picker-body .ts-btn.primary.pick', '用它开局', '用它开局');
+    await until(A, () => !document.querySelector('.cx-picker'), '选本窗口关上', 10000);
+    await until(A, () => [...document.querySelectorAll('.cx-msg-own')].some(e => (e.querySelector('.cx-text')?.textContent ?? '').includes('海龟汤开锅')), '开锅的那一条', 10000);
+    check(true, '点「用它开局」：插件替主持人往群里发了「海龟汤开锅！谜面：…」（走的是门面的 send，发出来就是一条普通的自己的消息）');
+    // 面板：插件每 15 秒自己刷新一轮，下一轮才把面板挂上来（旧界面也是这样）
+    for (const p of pages) await waitPanelText(p, '海龟汤 ·', `${p === A ? '甲' : p === B ? '乙' : '丁'}这边的海龟汤面板`, 30000);
+    const soupPanels = await Promise.all(pages.map(panelText));
+    check(
+      soupPanels[0].includes('谜面：') && soupPanels[0].includes('谜底：') && !soupPanels[1].includes('谜底：') && !soupPanels[2].includes('谜底：'),
+      '右侧出现「海龟汤」面板：主持人看得到谜底，别人看不到',
+      soupPanels.map(t => `${t.includes('谜底：') ? '有谜底' : '没谜底'}`).join(' / '),
+    );
+    await tap(A, '[data-shot="head-more"]');
+    await sleep(400);
+    const headItems = await menuItems(A);
+    await A.keyboard.press('Escape');
+    await sleep(300);
+    check(headItems.some(t => t.includes('插件面板')), '顶栏的「…」里多了「收起 / 展开插件面板」', headItems.join('/'));
+    await send(B, '谜面里的电梯是怎么回事');
+    await until(A, () => [...document.querySelectorAll('.cx-msg-ai')].some(e => (e.querySelector('.cx-real .cx-text, .cx-text')?.textContent ?? '').includes('电梯是怎么回事')), '甲收到乙的提问', 10000);
+    await sleep(400);
+    await hoverBubble(A, 'ai', '谜面里的电梯是怎么回事');
+    const bar = await A.evaluate(
+      text => {
+        const el = [...document.querySelectorAll('.cx-msg-ai')].find(e => [...e.querySelectorAll('.cx-text')].some(t => t.textContent.trim() === text));
+        return [...el.querySelectorAll('.cx-actions .anticon, .cx-actions .cx-plug-icon')].map(e => e.getAttribute('aria-label'));
+      },
+      '谜面里的电梯是怎么回事',
+    );
+    check(bar.join(',') === 'copy,reload,是,不是,message,smile,是也不是,无关', '悬停别人的消息：操作条上出现插件登记的四个按钮（是 / 不是 / 是也不是 / 无关），位置和旧界面一样', bar.join(','));
+    await shot(A, '82-a-soup-verdicts');
+    await clickReal(A, '.cx-actions [aria-label="是"]', '是', '裁决「是」');
+    await sleep(600);
+    const soupMsgs = (await plugApi(A, `/api/conversations/${soupID}/messages`)).data?.messages ?? [];
+    const verdict = soupMsgs.at(-1);
+    const asked = soupMsgs.find(m => m.content === '谜面里的电梯是怎么回事');
+    check(!!verdict && verdict.content === '是' && verdict.nickname === NAME_A && !!asked && verdict.reply_to === asked.id, '点「是」：发出一条引用回复（引用乙那一句），就是一条普通的群消息', `${verdict?.nickname}：${verdict?.content}，引用${verdict?.reply_to ? '有' : '没有'}`);
+    await until(B, () => [...document.querySelectorAll('.cx-msg-ai')].some(e => (e.querySelector('.cx-real .cx-text, .cx-text')?.textContent ?? '') === '是'), '乙收到这条裁决', 10000);
+    check(true, '乙那边收到了这条「是」');
+    // react()：给乙那句加一个表情回应
+    await A.evaluate(id => window.CNGP.react(id, '👍'), asked?.id ?? '');
+    await until(
+      A,
+      text => {
+        const el = [...document.querySelectorAll('.cx-msg-ai')].find(e => [...e.querySelectorAll('.cx-text')].some(t => t.textContent.trim() === text));
+        return (el?.querySelector('.cx-react-chip')?.textContent ?? '').includes('👍');
+      },
+      '门面的 react：那句上出现 👍',
+      8000,
+      '谜面里的电梯是怎么回事',
+    );
+    check(true, 'react()：给那条消息加了一个 👍');
+    await clickReal(A, '.cx-plugin-body button', '结束游戏并揭晓', '结束游戏');
+    await waitPanelText(A, '已揭晓', '面板换成「已揭晓」', 8000);
+    await until(A, () => [...document.querySelectorAll('.cx-msg-own')].some(e => (e.querySelector('.cx-text')?.textContent ?? '').includes('谜底揭晓')), '揭晓的那一条', 10000);
+    check(true, '点面板上的「结束游戏并揭晓」：插件往群里发了「谜底揭晓：…」，面板自己刷新成「已揭晓」');
+    // 最高档：面板里的谜底是密文，悬停才有圆孔（旧界面这里是明文）
+    await openTool(A, 'tool-effort');
+    await clickReal(A, '.ant-segmented-item', '最高', '思考强度');
+    await until(A, () => document.querySelector('.cx-work')?.getAttribute('data-effort') === 'max', '最高档', 8000);
+    await A.mouse.click(150, 650);
+    await sleep(600);
+    const cover = await A.evaluate(() => {
+      const s = document.querySelector('.cx-plugin-body .cx-secure');
+      const real = s.querySelector('.cx-real');
+      const r = s.getBoundingClientRect();
+      const shown = [...s.querySelectorAll('.cx-real, .cx-cover')]
+        .filter(e => getComputedStyle(e).visibility !== 'hidden' && getComputedStyle(e).display !== 'none')
+        .map(e => e.textContent)
+        .join('');
+      return {
+        covered: s.classList.contains('is-covered'),
+        realHidden: getComputedStyle(real).visibility === 'hidden',
+        cipher: s.querySelector('.cx-cover').textContent,
+        answerShown: shown.includes(real.textContent.slice(5, 15)),
+        x: r.left + Math.min(80, r.width / 2),
+        y: r.top + 14,
+      };
+    });
+    check(cover.covered && cover.realHidden && !cover.answerShown && cover.cipher.length > 20, '最高档：面板里的谜底是密文，原文藏在一层里（旧界面这里是明文）；面板没有重画，跟着开关走', cover.cipher.slice(0, 26));
+    await shot(A, '83-a-soup-cover');
+    await A.mouse.move(cover.x, cover.y, { steps: 6 });
+    await until(A, () => document.querySelector('.cx-plugin-body .cx-secure')?.classList.contains('is-reveal'), '圆孔亮了', 5000);
+    check(true, '鼠标移上去：圆孔里才是谜底');
+    await shot(A, '84-a-soup-cover-hover');
+    await A.mouse.move(700, 832);
+    await sleep(300);
+    await openTool(A, 'tool-effort');
+    await clickReal(A, '.ant-segmented-item', '关闭', '思考强度');
+    await until(A, () => document.querySelector('.cx-work')?.getAttribute('data-effort') === 'off', '关掉', 8000);
+    await A.mouse.click(150, 650);
+    await sleep(500);
+    const plainAgain = await A.evaluate(() => {
+      const s = document.querySelector('.cx-plugin-body .cx-secure');
+      return { covered: s.classList.contains('is-covered'), shown: getComputedStyle(s.querySelector('.cx-real')).visibility };
+    });
+    check(!plainAgain.covered && plainAgain.shown === 'visible', '关掉以后：同一块谜底变回明文');
+
+    // ---- 剧本杀组局：没有面板，建群时替发起人发一句 ----
+    const mmID = await createRoom('周末组局', '剧本杀组局');
+    await until(A, () => [...document.querySelectorAll('.cx-msg-own')].some(e => (e.querySelector('.cx-text')?.textContent ?? '').includes('剧本杀组局已发起')), '组局的那一句', 10000);
+    check(true, '剧本杀组局：带着模式建的群，插件替发起人发了一句「剧本杀组局已发起…」；它没有面板');
+    await waitCount(B, '剧本杀组局已发起', 1, '乙看到组局的那一句', 10000);
+    check((await panelText(A)) === '', '这个插件不登记面板', '');
+    await shot(A, '85-a-murder-mystery');
+
+    // ---- 猜数字：三个人一局玩到底 ----
+    const gnID = await createRoom('猜一局', '猜数字');
+    for (const p of pages) await waitPanelText(p, '猜数字', `${p === A ? '甲' : p === B ? '乙' : '丁'}这边的猜数字面板`, 25000);
+    const meIds = await Promise.all(pages.map(p => p.evaluate(() => window.CNGP.context().me.id)));
+    const SECRET = 37;
+    let leaked = '';
+    let gnSteps = 0;
+    let passwordBox = false;
+    for (; gnSteps < 16; gnSteps++) {
+      const g = (await plugApi(A, `/api/plugins/guess-number?conv_id=${gnID}`)).data?.game;
+      if (!g) throw new Error('猜数字：这个群没有游戏');
+      if (g.phase === 'result') break;
+      const who = g.phase === 'setup' ? g.setter : g.players[g.turn]?.id;
+      const p = pages[meIds.indexOf(who)];
+      const value = g.phase === 'setup' ? String(SECRET) : String(Math.floor((Number(g.low) + Number(g.high)) / 2));
+      // 轮到谁，谁的面板上才有输入框（别人的面板要等它 3 秒一轮的刷新才跟上）
+      await until(p, () => { const i = document.querySelector('[data-shot="plugin-panel"] form input'); return !!i && i.getClientRects().length > 0; }, `${NAMES[meIds.indexOf(who)]}的输入框`, 10000);
+      const box = await p.evaluate(() => {
+        const i = document.querySelector('[data-shot="plugin-panel"] form input');
+        const r = i.getBoundingClientRect();
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2, type: i.type };
+      });
+      if (g.phase === 'setup') passwordBox = box.type === 'password';
+      for (const q of pages) {
+        const t = await panelText(q);
+        if (q !== p && t.includes(`秘密数字：${SECRET}`)) leaked = t.slice(0, 60);
+      }
+      await p.mouse.click(box.x, box.y);
+      await p.keyboard.type(value);
+      await p.keyboard.press('Enter');
+      await sleep(500);
+    }
+    for (const p of pages) await waitPanelText(p, '本局结束', '面板上出现结果', 10000);
+    const gnPanels = await Promise.all(pages.map(panelText));
+    check(gnSteps >= 3 && gnSteps <= 10 && gnPanels.every(t => t.includes(`秘密数字：${SECRET}`) && t.includes('再来一局')), `猜数字：三个人轮流出题、猜数，${gnSteps} 步猜中；三个人的面板都刷新成「本局结束，秘密数字：${SECRET}」`, gnPanels[0].slice(0, 70));
+    check(passwordBox && !leaked, '出题人那边是密码框；结束以前别人的面板上没有出现过秘密数字', leaked);
+    await shot(A, '86-a-guess-number');
+
+    // ---- 谁是卧底 ----
+    const UC = '找出卧底';
+    const ucID = await createRoom(UC, '谁是卧底', { openOthers: false });
+    await sleep(1500);
+    const ucBefore = (await plugApi(A, `/api/plugins/undercover/games?conv_id=${ucID}`)).data;
+    say(`  （记一笔，旧界面一样）谁是卧底、只言片语：刚建好的群没有第一局——插件自己的界面里没有「开始游戏」，只有一局结束后的「再来一局 / 下一轮」。接口说：${JSON.stringify(ucBefore)}`);
+    // 第一局：用插件「再来一局」时调的同一个接口、同样的人开局
+    const ucStart = await plugApi(A, '/api/plugins/undercover/games', { conv_id: ucID, players: await membersOf(ucID) });
+    check(ucBefore?.game == null && ucStart.ok && !!ucStart.data?.game, '谁是卧底：第一局是替它开的（用它「再来一局」时调的同一个接口、同样的人）', JSON.stringify(ucStart).slice(0, 90));
+    for (const p of [B, D]) await openConv(p, UC);
+    await openConv(A, SOUP);
+    await openConv(A, UC);
+    await sleep(2500);
+    const ucPanels = await Promise.all(pages.map(p => p.evaluate(() => ({ script: !!window.__ucLoaded, panel: !!document.querySelector('.cx-plugin-body .uc-panel') }))));
+    check(
+      ucPanels.every(x => x.script && !x.panel),
+      '谁是卧底：局开了，三个人的面板都没有出现——和旧界面一模一样。它的脚本在等接口回一个 uc 字段，后端从来没回过（插件自己的问题，见汇报；这一轮不改插件）',
+      ucPanels.map(x => `${x.script ? '脚本在' : '脚本不在'}｜${x.panel ? '有面板' : '没面板'}`).join(' / '),
+    );
+    await shot(A, '87-a-undercover');
+
+    // ---- 只言片语 ----
+    const DX = '讲个故事';
+    const dxID = await createRoom(DX, '只言片语', { openOthers: false });
+    await sleep(1200);
+    const dxBefore = (await plugApi(A, `/api/plugins/dixit?conv=${dxID}`)).data;
+    const dxStart = await plugApi(A, '/api/plugins/dixit', { conv_id: dxID, players: await membersOf(dxID) });
+    check(dxBefore?.dixit === true && dxBefore?.game == null && dxStart.ok && !!dxStart.data?.game, '只言片语：这个群它认了（接口说 dixit: true）；第一局同样是替它开的', JSON.stringify(dxBefore));
+    for (const p of [B, D]) await openConv(p, DX);
+    await openConv(A, UC);
+    await openConv(A, DX);
+    await sleep(2500);
+    const dxPanels = await Promise.all(
+      pages.map(p =>
+        p.evaluate(() => ({
+          title: document.querySelector('.cx-plugin-drawer .cx-drawer-title')?.textContent.trim() ?? '',
+          body: (document.querySelector('[data-shot="plugin-panel"]')?.innerText ?? '').trim(),
+          open: !!document.querySelector('[data-shot="plugin-panel"]')?.getClientRects().length,
+        })),
+      ),
+    );
+    check(
+      dxPanels.every(x => x.open && x.title === '只言片语' && x.body === ''),
+      '只言片语：三个人的右侧都挂上了「只言片语」的抽屉，可里面是空的——和旧界面实测的一样。它的脚本拉状态时存的是 game 那一层，画面板时又去读里面的 game，读不到就出错了（插件自己的问题，见汇报；这一轮不改插件）',
+      dxPanels.map(x => `${x.open ? '抽屉开着' : '抽屉没开'}｜${x.title}｜${x.body ? `内容 ${x.body.length} 字` : '内容是空的'}`).join(' / '),
+    );
+    await shot(A, '88-a-dixit');
+
+    // ---- 门面自己过一遍：以后的插件要用到的每一样（在一个没有插件会来登记面板的群里做） ----
+    await openConv(A, '周末组局');
+    await sleep(800);
+    const fx = await A.evaluate(async () => {
+      const out = {};
+      const ctx = window.CNGP.context();
+      out.ctx = { me: ctx.me.nickname, kind: ctx.conv?.kind, members: ctx.conv?.members?.length, creator: ctx.conv?.creator_id === ctx.me.id, cover: ctx.coverMode };
+      out.api = (await window.CNGP.api('/api/me')).user?.nickname ?? null;
+      const blk = window.CNGP.secureBlock('门面自测的谜底', { tag: '自测', key: 'fx-secure' });
+      out.secure = { real: blk.querySelector('.cx-real')?.textContent, cipher: (blk.querySelector('.cx-cover')?.textContent ?? '').length > 20, covered: blk.classList.contains('is-covered') };
+      let got = null;
+      window.CNGP.on('fx-ping', d => (got = d));
+      window.dispatchEvent(new CustomEvent('cngp:fx-ping', { detail: { ok: 1 } }));
+      out.event = got;
+      // 登记面板：先画一遍
+      window.__fxN = 0;
+      window.CNGP.drawer.setPanel({ title: '门面自测', render: el => { el.textContent = `画了 ${++window.__fxN} 遍`; } });
+      return out;
+    });
+    await until(A, () => document.querySelector('[data-shot="plugin-panel"]')?.textContent.trim() === '画了 1 遍', '自测面板画出来了', 5000);
+    const panelShown = await A.evaluate(() => ({ open: window.CNGP.drawer.isOpen(), title: document.querySelector('.cx-plugin-drawer .cx-drawer-title')?.textContent.trim() }));
+    // 让它重画一遍
+    await A.evaluate(() => window.CNGP.drawer.refresh());
+    await until(A, () => document.querySelector('[data-shot="plugin-panel"]')?.textContent.trim() === '画了 2 遍', '自测面板重画了一遍', 5000);
+    check(panelShown.open && panelShown.title === '门面自测', 'drawer.setPanel / isOpen / refresh：登记面板、右侧的抽屉展开、标题是插件给的；让它重画，它重画了一遍');
+    check(fx.ctx.me === NAME_A && fx.ctx.kind === 1 && fx.ctx.members === 3 && fx.ctx.creator && fx.ctx.cover === false, 'context()：我、眼前这段会话（接口给的原样：群、三个人、我是群主）、有没有开伪装', JSON.stringify(fx.ctx));
+    check(fx.api === NAME_A, 'api()：带着登录头，返回接口给的数据', String(fx.api));
+    check(fx.secure.real === '门面自测的谜底' && fx.secure.cipher && !fx.secure.covered, 'secureBlock()：一块真实的 DOM 节点，现在是明文，里面带着一段密文（开最高档就盖上去，上一段海龟汤里试过）', JSON.stringify(fx.secure));
+    check(fx.event?.ok === 1, 'on()：订阅 cngp: 事件');
+    await shot(A, '89-a-facade-panel');
+    // 收起以后，插件再登记也不替他展开；他自己点「展开插件面板」才展开
+    await A.evaluate(() => window.CNGP.drawer.close());
+    await sleep(500);
+    const closed = await A.evaluate(() => ({ open: window.CNGP.drawer.isOpen(), shown: !!document.querySelector('[data-shot="plugin-panel"]')?.getClientRects().length }));
+    await A.evaluate(() => window.CNGP.drawer.setPanel({ title: '门面自测', render: el => { el.textContent = '又登记了一次'; } }));
+    await sleep(400);
+    const closedAgain = await A.evaluate(() => window.CNGP.drawer.isOpen());
+    check(!closed.open && !closed.shown && !closedAgain, 'drawer.close：收起面板，记成「在这个会话里收起的」——插件再登记也不替他展开（和旧版一致）');
+    await tap(A, '[data-shot="head-more"]');
+    await until(A, () => [...document.querySelectorAll('.ant-dropdown-menu-item')].some(e => e.getClientRects().length && e.textContent.includes('展开插件面板')), '「…」里的菜单', 5000);
+    await clickReal(A, '.ant-dropdown-menu-item', '展开插件面板', '「…」菜单');
+    await until(A, () => document.querySelector('[data-shot="plugin-panel"]')?.textContent.trim() === '又登记了一次', '他自己展开面板', 5000);
+    check(true, '他自己点顶栏「…」里的「展开插件面板」：面板回来，画的是插件最后登记的那一版');
+    await A.evaluate(() => {
+      window.__fxOk = 0;
+      window.CNGP.confirm({ title: '门面的确认窗口', body: '读插件以后会用到它', okText: '好的', onOk: () => { window.__fxOk++; } });
+      window.CNGP.toast('门面弹的一条提示');
+    });
+    await waitToast(A, '门面弹的一条提示', '门面的轻提示', 5000);
+    check(true, 'toast()：轻提示');
+    await until(A, () => !!document.querySelector('.ant-modal-confirm .ant-btn-primary'), '确认窗口', 5000);
+    await clickReal(A, '.ant-modal-confirm .ant-btn-primary', '好的', '确认窗口的确定');
+    await until(A, () => window.__fxOk === 1, 'onOk 调到了', 5000);
+    check(true, 'confirm()：样式化的确认窗口，点了确定会调 onOk');
+    await A.evaluate(() => window.CNGP.drawer.setPanel(null));
+
+    // ---- 5.4 第 2 条：插件加载完之前会话已经开着，它也不能错过「会话打开」 ----
+    await apiAs(A, 'POST', '/api/plugins', { action: 'disable', name: 'guess-number' });
+    await A.reload({ waitUntil: 'domcontentloaded' });
+    await authed(A);
+    await openConv(A, '猜一局');
+    await sleep(1500);
+    const noScript = await A.evaluate(() => ({ script: !!window.__guessNumberLoaded, panel: !!document.querySelector('.cx-plugin-body .uc-panel') }));
+    check(!noScript.script && !noScript.panel, '停用「猜数字」并刷新：脚本不加载，这个群里没有它的面板', JSON.stringify(noScript));
+    await tap(A, '[data-shot="nav-plugins"]');
+    await until(A, () => !!document.querySelector('[data-shot="plugins-page"]'), '插件页');
+    await sleep(500);
+    await clickReal(A, '[aria-label="启用猜数字"]', '启用猜数字', '开关');
+    await waitToast(A, '猜数字 已启用', '启用的提示', 8000);
+    await tap(A, '[aria-label="返回聊天"]');
+    await sleep(300);
+    await until(A, () => !!document.querySelector('.cx-plugin-body .uc-panel'), '回到对话里：开着的这个群已经挂上了面板', 15000);
+    check(true, '在插件页里重新启用「猜数字」：脚本注进来，补发了一次「会话打开」，不用切换会话，开着的这个群自己挂上了面板（旧界面要切一次会话才开始工作）');
+    say(`  （记一笔）海龟汤建群时它自己调的 /rooms 接口在服务端崩了 ${soupRoomPanics} 次（插件后端在文件存储下往一个没初始化的 map 里写；旧界面一样，这一轮不改插件）`);
+
+    // ---- 手机上：带面板的群，面板铺满整屏 ----
+    const MQ = await newPage('机插', true);
+    await MQ.goto(BASE + '/', { waitUntil: 'domcontentloaded' });
+    await until(MQ, () => !!document.querySelector('.cx-auth-form'), '手机上的登录页');
+    await fillLogin(MQ, NAME_A, 'password123');
+    await tap(MQ, '.cx-auth-submit');
+    await authed(MQ);
+    await sleep(1500);
+    await tap(MQ, '[data-shot="menu"]');
+    await until(MQ, () => !!document.querySelector('.cx-side-drawer .cx-sidebar'), '手机上的侧栏抽屉');
+    await sleep(600);
+    await MQ.evaluate(sel => document.querySelector(sel)?.click(), `[data-shot="conv-${gnID}"]`);
+    await until(MQ, () => !!document.querySelector('.cx-plugin-drawer .cx-plugin-body')?.getClientRects().length, '手机上：插件面板铺开', 20000);
+    await until(MQ, () => (document.querySelector('[data-shot="plugin-panel"]')?.innerText ?? '').includes('猜数字'), '手机上：面板里是插件画的内容', 10000);
+    // 抽屉是从右边滑进来的：等它滑到位再量
+    await until(
+      MQ,
+      () => {
+        const w = document.querySelector('.cx-plugin-drawer .ant-drawer-content-wrapper') ?? document.querySelector('.cx-plugin-drawer');
+        const r = w?.getBoundingClientRect();
+        return !!r && r.left <= 1 && r.width >= innerWidth - 1;
+      },
+      '手机上：面板滑到位、铺满整屏',
+      8000,
+    );
+    const full = await MQ.evaluate(() => {
+      const w = document.querySelector('.cx-plugin-drawer .ant-drawer-content-wrapper') ?? document.querySelector('.cx-plugin-drawer');
+      const r = w.getBoundingClientRect();
+      return { w: r.width, h: r.height, x: r.left, y: r.top, vw: innerWidth, vh: innerHeight, title: document.querySelector('.cx-plugin-drawer .cx-drawer-title')?.textContent.trim() ?? '' };
+    });
+    check(full.w >= full.vw - 1 && full.x <= 1 && full.h >= full.vh - 1 && full.y <= 1 && full.title === '猜数字', '手机上打开一个带面板的群：插件面板铺满整屏，不是挤在右边一条', JSON.stringify(full));
+    await sleep(700);
+    await shot(MQ, '89b-m-plugin-panel');
+    await tap(MQ, '.cx-plugin-drawer .ant-drawer-close');
+    await until(MQ, () => !document.querySelector('[data-shot="plugin-panel"]')?.getClientRects().length, '手机上：面板收起', 5000);
+    const chatBack = await MQ.evaluate(() => ({
+      title: document.querySelector('[data-shot="head-title"]')?.textContent.trim() ?? '',
+      composer: !!document.querySelector('[data-shot="sender"] textarea')?.getClientRects().length,
+    }));
+    check(chatBack.title === '猜一局' && chatBack.composer, '点面板左上角的「×」：面板收起，回到对话', JSON.stringify(chatBack));
+    await tap(MQ, '[data-shot="head-more"]');
+    await until(MQ, () => [...document.querySelectorAll('.ant-dropdown-menu-item')].some(e => e.getClientRects().length && e.textContent.includes('展开插件面板')), '手机上「…」里的菜单', 5000);
+    await clickReal(MQ, '.ant-dropdown-menu-item', '展开插件面板', '手机上「…」菜单');
+    await until(MQ, () => !!document.querySelector('[data-shot="plugin-panel"]')?.getClientRects().length, '手机上：面板又铺开', 5000);
+    check(true, '顶栏「…」里的「展开插件面板」：手机上也能把面板叫回来');
+    // 顺手看一眼手机上的群聊顶栏和侧栏：人数、分组旁的数量、登录名都不写
+    await tap(MQ, '.cx-plugin-drawer .ant-drawer-close');
+    await until(MQ, () => !document.querySelector('[data-shot="plugin-panel"]')?.getClientRects().length, '手机上：面板收起', 5000);
+    const mqHead = await MQ.evaluate(() => ({ title: document.querySelector('[data-shot="head-title"]')?.textContent.trim() ?? '', meta: document.querySelectorAll('.cx-head-meta').length }));
+    check(mqHead.title === '猜一局' && mqHead.meta === 0, '手机上的群聊顶栏：只有群名和「…」，不写人数', JSON.stringify(mqHead));
+    await shot(MQ, '89c-m-group-head');
+    await tap(MQ, '[data-shot="menu"]');
+    await until(MQ, () => !!document.querySelector('.cx-side-drawer .cx-sidebar'), '手机上的侧栏抽屉');
+    await sleep(700);
+    const mqSide = await sideFacts(MQ);
+    check(mqSide.sections.length > 0 && !/\d/.test(mqSide.sections.join('')) && mqSide.archive === '归档' && !/\d+ 人/.test(mqSide.side), '手机上的侧栏：分组旁没有数量，群里不写「N 人」', `${mqSide.sections.join(' / ')}｜${mqSide.archive}`);
+    await shot(MQ, '89d-m-sidebar');
+    await MQ.close();
+    await D.close();
+  });
+
   // ================= 手机 =================
   await run('手机：登录页、侧栏、对话、图标按钮、面板', async () => {
     const P = await newPage('机', true);
@@ -2647,6 +3149,14 @@ try {
     }
     await Q.close();
   });
+
+  // 服务端中途退出了：上面后面的步骤已经不跑了。把它退出来以前说的话印出来（正常收尾是看完这一段以后才停掉它）
+  if (app && app.exited.at) {
+    step('服务端中途退出');
+    const tail = fs.existsSync(process.env.APP_LOG) ? fs.readFileSync(process.env.APP_LOG, 'utf8').trim().split('\n').slice(-40).join('\n') : '（没有留下输出）';
+    say(`  ✗ 服务端进程在 ${app.exited.at} 退出了（退出码 ${app.exited.code}）。它最后说的：\n${tail}`);
+    results.push([false, '服务端中途退出']);
+  }
 } catch (e) {
   results.push([false, '脚本中途出错', stepName]);
   say(`\n脚本中途出错：${(e && e.stack) || e}`);

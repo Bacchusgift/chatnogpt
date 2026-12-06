@@ -6,7 +6,8 @@
 import { api, errMsg } from '../../api/http';
 import { toast } from '../../lib/toast';
 import { app, OK, FAIL } from './state';
-import { applyDetail, openConversation, refreshConvs } from './conversations';
+import { applyDetail, convDetailOf, openConversation, refreshConvs } from './conversations';
+import { emit } from '../../compat/cngp';
 import type { ApiConvDetail } from './format';
 import type { Gate } from '../types';
 
@@ -22,6 +23,9 @@ export async function createRoom(input: { title: string; invite: string[]; mode:
     if (d.missing?.length) toast.warning('未找到成员：' + d.missing.join('、'));
     void refreshConvs();
     await openConversation(d.conversation.id);
+    // 选了插件贡献的对话模式：进了群以后告诉插件「这个群是为它建的」（旧版的 cngp:room-created）。
+    // 它据此开局、挂面板。conv 是接口给的详情原样（带 creator_id，插件靠它认出谁是群主）
+    if (input.mode) emit('room-created', { conv: convDetailOf(d.conversation.id) ?? { id: d.conversation.id }, mode: input.mode });
     return d.conversation.id;
   } catch (e) {
     toast.error(errMsg(e));

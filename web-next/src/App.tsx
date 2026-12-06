@@ -9,6 +9,7 @@ import { PluginsPanel } from './features/pages/PluginsPanel';
 import { AuthPage } from './features/auth/AuthPage';
 import { app, MODE } from './store/app';
 import { bindToast } from './lib/toast';
+import { CompatHost } from './compat/host';
 
 /** 状态层、网络层里弹的轻提示（见 lib/toast）接到 antd 的 message 上。 */
 function ToastBridge() {
@@ -87,6 +88,8 @@ export function App() {
       </main>
 
       <Modals />
+      {/* 插件门面：把 CNGP 装到 window 上，插件的面板、选本窗口、确认窗口的壳子（只在正式界面） */}
+      {MODE === 'real' ? <CompatHost /> : null}
       <Torch />
       <ToastBridge />
     </div>

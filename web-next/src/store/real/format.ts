@@ -99,6 +99,9 @@ export interface ApiPlugin {
   enabled: boolean;
   detail?: { type: string; text: string }[];
   room_modes?: { id: string; label: string }[];
+  /** 前端脚本的地址：只有启用着才给 */
+  script?: string;
+  download?: string;
 }
 
 // ---------- 变成界面的形状 ----------

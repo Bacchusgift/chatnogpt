@@ -118,12 +118,18 @@ export async function startApp({ binary, llm, displayName, extraArgs = [], port 
   }
   port = await pickPort(port || 18850);
   args[1] = `127.0.0.1:${port}`;
-  const proc = spawn(binary, args, { stdio: 'ignore' });
+  // 服务端的输出默认不要。APP_LOG=文件 时把它追加写进去：服务端要是中途崩了，崩在哪一行只有这里看得到
+  const logFd = process.env.APP_LOG ? fs.openSync(path.resolve(process.env.APP_LOG), 'a') : null;
+  const proc = spawn(binary, args, { stdio: logFd === null ? 'ignore' : ['ignore', logFd, logFd] });
+  /** 服务端进程退出了没有；退出了是几点几分、退出码多少 */
+  const exited = { at: null, code: null, signal: null };
+  proc.on('exit', (code, signal) => Object.assign(exited, { at: new Date().toTimeString().slice(0, 8), code, signal }));
   const stop = () => {
     try { proc.kill(); } catch {}
+    try { if (logFd !== null) fs.closeSync(logFd); } catch {}
     try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
   };
   process.on('exit', stop);
   await waitPort(port);
-  return { base: `http://127.0.0.1:${port}`, port, dir, stop };
+  return { base: `http://127.0.0.1:${port}`, port, dir, stop, exited };
 }
