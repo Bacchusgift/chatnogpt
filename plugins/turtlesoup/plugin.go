@@ -198,8 +198,10 @@ func jsonPathOf(dir string) string {
 	return dir + "/plugins/turtle-soup.json"
 }
 
+// loadFile 读插件自己的 JSON。三张表都先初始化：文件还不存在（全新的数据目录）时
+// 直接返回，调用方随后会往 Rooms 里登记房间，map 为 nil 时会 panic，net/http 把这条连接断开。
 func (p *Plugin) loadFile() (*fileData, error) {
-	out := &fileData{Stories: map[string]*Story{}, Games: map[string]*Game{}}
+	out := &fileData{Stories: map[string]*Story{}, Games: map[string]*Game{}, Rooms: map[string]int64{}}
 	b, err := os.ReadFile(p.jsonPath())
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {

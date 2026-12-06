@@ -3,6 +3,8 @@ package turtlesoup
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -229,6 +231,87 @@ func TestHTTPFlow(t *testing.T) {
 	}
 	if nullResp.Game != nil {
 		t.Fatalf("empty room should return null game: %+v", nullResp.Game)
+	}
+}
+
+// 文件模式、全新的数据目录（插件 JSON 还没落盘）：建群时登记房间不能崩，
+// 登记结果要落盘，重新加载实例后还在
+func TestFileRegisterRoomOnFreshDir(t *testing.T) {
+	p, dir := newTestPlugin(t)
+	if _, err := os.Stat(filepath.Join(dir, "plugins", "turtle-soup.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("fresh dir should have no plugin json yet, err = %v", err)
+	}
+	mux := http.NewServeMux()
+	gate := func(next http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			next(w, r.WithContext(WithUser(r.Context(), "hostU")))
+		}
+	}
+	p.Mount(mux, gate)
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	for _, method := range []string{http.MethodPost, http.MethodPut} {
+		req, _ := http.NewRequest(method, srv.URL+Prefix+"/rooms", strings.NewReader(`{"conv_id":"convR"}`))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("%s rooms: request failed (handler crashed?): %v", method, err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != 200 {
+			t.Fatalf("%s rooms status = %d body=%s", method, resp.StatusCode, body)
+		}
+	}
+	if !p.IsSoupRoom("convR") {
+		t.Fatal("room not registered after POST /rooms")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "plugins", "turtle-soup.json")); err != nil {
+		t.Fatalf("plugin json missing after registering: %v", err)
+	}
+	// 重新加载实例（模拟重启）：登记还在，未登记的房间仍然不是海龟汤房间
+	p2 := New(Config{Dir: dir})
+	if !p2.IsSoupRoom("convR") {
+		t.Fatal("room registration lost after reload")
+	}
+	if p2.IsSoupRoom("convOther") {
+		t.Fatal("unregistered room reported as soup room")
+	}
+	// 落盘时另外两张表还在，之后上传故事本 / 开局不受影响
+	if _, err := p2.createStory("userA", "登记房间之后上传的谜面，长度足够。", "登记房间之后的谜底"); err != nil {
+		t.Fatalf("createStory after room registration: %v", err)
+	}
+	if _, err := p2.createGame("convR", seedStories()[0].ID, "hostU"); err != nil {
+		t.Fatalf("createGame after room registration: %v", err)
+	}
+	if !p2.IsSoupRoom("convR") {
+		t.Fatal("room registration lost after writing stories / games")
+	}
+}
+
+// 空的 conv_id 不能登记
+func TestRegisterRoomRejectsEmptyConv(t *testing.T) {
+	p, _ := newTestPlugin(t)
+	mux := http.NewServeMux()
+	gate := func(next http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			next(w, r.WithContext(WithUser(r.Context(), "hostU")))
+		}
+	}
+	p.Mount(mux, gate)
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	resp, err := http.Post(srv.URL+Prefix+"/rooms", "application/json", strings.NewReader(`{"conv_id":"  "}`))
+	if err != nil {
+		t.Fatalf("POST rooms: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("blank conv_id status = %d, want 400", resp.StatusCode)
+	}
+	if p.IsSoupRoom("") {
+		t.Fatal("blank conv_id must not be registered")
 	}
 }
 
