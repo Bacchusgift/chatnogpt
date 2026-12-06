@@ -25,7 +25,7 @@ const (
 	Name       = "undercover"
 	Title      = "谁是卧底"
 	Desc       = "经典派对游戏：暗词描述与投票放逐，找出卧底"
-	FrontendJS = "/plugins/undercover/undercover.js?v=2.5.0.3"
+	FrontendJS = "/plugins/undercover/undercover.js?v=2.5.0.7"
 )
 
 // WithUser / userIDFrom 为 pluginbase 统一身份契约的薄封装（与门禁注入一致）。
@@ -47,8 +47,8 @@ const (
 type UPlayer struct {
 	ID       string `json:"id"`
 	Nickname string `json:"nickname"`
-	Word     string `json:"word"` // 私密：仅本人可见（View 按身份裁剪）
-	IsUnder  bool   `json:"is_under"`
+	Word     string `json:"word"`     // 私密：仅本人的词下发给本人（View 按身份裁剪）
+	IsUnder  bool   `json:"is_under"` // 只存服务端，视图里不下发
 	Alive    bool   `json:"alive"`
 }
 
@@ -63,14 +63,26 @@ type UState struct {
 	Winner    string            `json:"winner,omitempty"` // "civ" | "under" | ""
 }
 
+// Member 群成员，由基座注入的 Members 回调返回
+type Member struct {
+	ID       string `json:"id"`
+	Nickname string `json:"nickname"`
+	IsBot    bool   `json:"is_bot,omitempty"`
+}
+
 type Config struct {
 	DB  *sql.DB
 	Dir string
+	// Members 由基座注入：userID 是 convID 这个群的成员时，返回群里的成员；会话不存在、
+	// 不是群聊、或者调用者不是成员时返回错误。所有带会话的接口都先过它；没有配置时这些接口一律拒绝。
+	Members func(convID, userID string) ([]Member, error)
 }
 
 type Plugin struct {
 	cfg Config
 	mu  sync.Mutex
+	// tx 串行化「读状态 → 改 → 写回」：两个人同时操作时两次更新都保留。文件和数据库两种存储都走它。
+	tx sync.Mutex
 }
 
 func New(cfg Config) *Plugin { return &Plugin{cfg: cfg} }
@@ -85,10 +97,12 @@ func (p *Plugin) Meta() pluginbase.Meta {
 		Script:    FrontendJS,
 		RoomModes: []pluginbase.RoomMode{{ID: Name, Label: "谁是卧底"}},
 		Detail: []pluginbase.DetailItem{
-			{Type: "step", Text: "建房时对话模式选「谁是卧底」：多数人拿平民词，1 人拿相近的卧底词；"},
+			{Type: "step", Text: "建房时对话模式选「谁是卧底」，群里至少要有 3 名真人成员（机器人不参与）；"},
+			{Type: "step", Text: "任一成员在右侧的「谁是卧底」面板点「开始游戏」：多数人拿平民词，1 人拿相近的卧底词；"},
 			{Type: "step", Text: "按轮在聊天里用一句话描述自己的词——既能让队友明白，也别暴露给卧底；"},
 			{Type: "step", Text: "全员描述完进入投票，得票最高者出局（平票无人出局）；"},
 			{Type: "step", Text: "找出卧底则平民胜；卧底存活到最后则卧底胜利；"},
+			{Type: "step", Text: "一局还没结束时，在局的人可以点「结束本局」回到开局面板，按群里现在的成员重新开局；"},
 			{Type: "note", Text: "你的词语只有你自己可见，发言时注意不要直接说出词本身。"},
 		},
 	}
@@ -282,10 +296,58 @@ var (
 	errNotPlayer    = errors.New("你不是本局玩家")
 	errAlready      = errors.New("你已经操作过了")
 	errNotAlive     = errors.New("玩家已出局")
+	errNotMember    = errors.New("无权访问该群聊")
 )
+
+// roomMembers 调用者必须是这个群的成员，返回群里的成员。基座没有注入 Members 时同样拒绝。
+func (p *Plugin) roomMembers(convID, userID string) ([]Member, error) {
+	if p.cfg.Members == nil {
+		return nil, errNotMember
+	}
+	members, err := p.cfg.Members(convID, userID)
+	if err != nil {
+		return nil, errNotMember
+	}
+	return members, nil
+}
+
+// memberList 群成员给前端的形状
+func memberList(members []Member) []map[string]any {
+	out := make([]map[string]any, 0, len(members))
+	for _, m := range members {
+		out = append(out, map[string]any{"id": m.ID, "nickname": m.Nickname, "is_bot": m.IsBot})
+	}
+	return out
+}
+
+// fillRoster 开局名单只能由这个群现在的真人成员组成：群外的人、机器人、重复的人都拒掉。
+// 昵称以群成员为准，不用请求里给的。
+func fillRoster(players []UPlayer, members []Member) error {
+	byID := make(map[string]Member, len(members))
+	for _, m := range members {
+		byID[m.ID] = m
+	}
+	seen := make(map[string]bool, len(players))
+	for i := range players {
+		m, ok := byID[players[i].ID]
+		switch {
+		case !ok:
+			return errors.New("玩家名单里有不是这个群成员的人")
+		case m.IsBot:
+			return errors.New("机器人不参与：玩家名单里有机器人")
+		case seen[players[i].ID]:
+			return errors.New("玩家名单里有重复的人")
+		}
+		seen[players[i].ID] = true
+		players[i].Nickname = m.Nickname
+	}
+	return nil
+}
 
 // StartGame 开局：随机分配词语（1 名卧底）
 func (p *Plugin) StartGame(convID string, players []UPlayer) (*UState, error) {
+	p.tx.Lock()
+	defer p.tx.Unlock()
 	if len(players) < 3 {
 		return nil, errors.New("至少需要 3 名玩家")
 	}
@@ -312,6 +374,8 @@ func (p *Plugin) StartGame(convID string, players []UPlayer) (*UState, error) {
 
 // MarkDescribed 标记自己本轮已描述
 func (p *Plugin) MarkDescribed(convID, userID string) (*UState, error) {
+	p.tx.Lock()
+	defer p.tx.Unlock()
 	st, err := p.loadState(convID)
 	if err != nil {
 		return nil, err
@@ -319,8 +383,11 @@ func (p *Plugin) MarkDescribed(convID, userID string) (*UState, error) {
 	if st.Phase != phaseDescribe {
 		return nil, errPhase
 	}
+	// 只有本局的存活玩家能标记；旁观的人点了不能算进度
+	isPlayer := false
 	for i := range st.Players {
 		if st.Players[i].ID == userID {
+			isPlayer = true
 			if !st.Players[i].Alive {
 				return nil, errNotAlive
 			}
@@ -330,6 +397,9 @@ func (p *Plugin) MarkDescribed(convID, userID string) (*UState, error) {
 			st.Described[userID] = true
 			break
 		}
+	}
+	if !isPlayer {
+		return nil, errNotPlayer
 	}
 	// 全部描述完 → 进入投票
 	alive := 0
@@ -351,6 +421,8 @@ func (p *Plugin) MarkDescribed(convID, userID string) (*UState, error) {
 
 // Vote 投票放逐；全员投完自动结算
 func (p *Plugin) Vote(convID, userID, target string) (*UState, error) {
+	p.tx.Lock()
+	defer p.tx.Unlock()
 	st, err := p.loadState(convID)
 	if err != nil {
 		return nil, err
@@ -386,6 +458,42 @@ func (p *Plugin) Vote(convID, userID, target string) (*UState, error) {
 		p.resolve(st)
 	}
 	return st, p.saveState(st)
+}
+
+// EndGame 中途结束本局：在局的人（含已出局的）都能结束。对局删掉，房间回到「还没有对局」，
+// 可以按群里现在的成员重新开局（有人退群、对局卡住时靠它解开）。
+func (p *Plugin) EndGame(convID, userID string) error {
+	p.tx.Lock()
+	defer p.tx.Unlock()
+	st, err := p.loadState(convID)
+	if err != nil {
+		return err
+	}
+	for i := range st.Players {
+		if st.Players[i].ID == userID {
+			return p.deleteState(convID)
+		}
+	}
+	return errNotPlayer
+}
+
+// deleteState 删掉一个房间的对局（房间登记保留）
+func (p *Plugin) deleteState(convID string) error {
+	if p.cfg.DB != nil {
+		_, err := p.cfg.DB.Exec(`DELETE FROM uc_games WHERE conv_id=?`, convID)
+		return err
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	fd, err := p.loadFile()
+	if err != nil {
+		return err
+	}
+	if _, ok := fd.Games[convID]; !ok {
+		return nil
+	}
+	delete(fd.Games, convID)
+	return p.saveFile(fd)
 }
 
 // resolve 得票最高者出局（平票无人出局），并判定胜负
@@ -482,12 +590,12 @@ func (p *Plugin) View(convID, userID string) (map[string]any, error) {
 	myWord := ""
 	for i := range st.Players {
 		pl := st.Players[i]
+		// 谁是卧底只留在服务端：视图里不带 is_under，本人也只能从「自己的词和别人不一样」去猜
 		entry := map[string]any{
 			"id": pl.ID, "nickname": pl.Nickname, "alive": pl.Alive,
-			"described": st.Described[pl.ID], "is_under": false,
+			"described": st.Described[pl.ID],
 		}
 		if pl.ID == userID {
-			entry["is_under"] = pl.IsUnder
 			entry["my_word"] = pl.Word
 			myWord = pl.Word
 		}
@@ -512,55 +620,92 @@ func (p *Plugin) View(convID, userID string) (map[string]any, error) {
 			"conv_id": st.ConvID, "phase": st.Phase, "round": st.Round,
 			"players": players, "me": myWord, "alive": aliveCount,
 			"described": described, "voted": voted,
-			"last_event": st.LastEvent, "winner": st.Winner,
+			"voted_count": len(st.Votes), // 本轮已投的票数（投票进度）
+			"last_event":  st.LastEvent, "winner": st.Winner,
 		},
 	}, nil
 }
 
 // ---- HTTP ----
 
+// 面板刷新走根路径：uc 说明这个房间是不是「谁是卧底」房间（建房时登记过），
+// 登记了但还没开局时 game 为 null。members 是群现在的成员：面板按它列开局玩家，
+// 因为基座手里的会话信息在群成员变化后可能还是旧的。
 func (p *Plugin) handleRoot(w http.ResponseWriter, r *http.Request) {
 	user := userIDFrom(r.Context())
 	switch r.Method {
 	case http.MethodGet:
-		if !p.IsUCRoom(r.URL.Query().Get("conv")) {
+		conv := r.URL.Query().Get("conv")
+		members, err := p.roomMembers(conv, user)
+		if err != nil {
+			writeErr(w, http.StatusForbidden, err)
+			return
+		}
+		if !p.IsUCRoom(conv) {
 			writeJSONOK(w, map[string]any{"uc": false})
 			return
 		}
-		v, err := p.View(r.URL.Query().Get("conv"), user)
+		v, err := p.View(conv, user)
 		if err != nil {
-			writeJSONOK(w, map[string]any{"uc": true, "game": nil})
+			writeJSONOK(w, map[string]any{"uc": true, "game": nil, "members": memberList(members)})
 			return
 		}
 		v["uc"] = true
+		v["members"] = memberList(members)
 		writeJSONOK(w, v)
 	case http.MethodPost:
-		var req struct {
-			ConvID  string    `json:"conv_id"`
-			Players []UPlayer `json:"players"`
-		}
-		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		if req.ConvID == "" || len(req.Players) < 3 {
-			http.Error(w, "需要 conv_id 与至少 3 名玩家", http.StatusBadRequest)
-			return
-		}
-		for i := range req.Players {
-			req.Players[i].Word = ""
-			req.Players[i].IsUnder = false
-			req.Players[i].Alive = true
-		}
-		if _, err := p.StartGame(req.ConvID, req.Players); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		v, _ := p.View(req.ConvID, user)
-		writeJSONOK(w, v)
+		p.handleStart(w, r, user)
 	default:
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		writeErr(w, http.StatusMethodNotAllowed, errMethod)
 	}
+}
+
+// handleStart 开局（POST / 与 POST /games 是同一个处理，返回形状不变）。
+// 开局的人得是这个群的成员；名单只能由群里现在的真人成员组成，昵称以群成员为准。
+// 词语、身份、存活由服务端分配，不信任请求里的值。
+func (p *Plugin) handleStart(w http.ResponseWriter, r *http.Request, user string) {
+	var req struct {
+		ConvID  string    `json:"conv_id"`
+		Players []UPlayer `json:"players"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, errBadReq)
+		return
+	}
+	req.ConvID = strings.TrimSpace(req.ConvID)
+	if req.ConvID == "" || len(req.Players) < 3 {
+		writeErr(w, http.StatusBadRequest, errors.New("需要 conv_id 与至少 3 名玩家"))
+		return
+	}
+	members, err := p.roomMembers(req.ConvID, user)
+	if err != nil {
+		writeErr(w, http.StatusForbidden, err)
+		return
+	}
+	if err := fillRoster(req.Players, members); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	for i := range req.Players {
+		req.Players[i].Word = ""
+		req.Players[i].IsUnder = false
+		req.Players[i].Alive = true
+	}
+	if _, err := p.StartGame(req.ConvID, req.Players); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	v, _ := p.View(req.ConvID, user)
+	writeJSONOK(w, v)
+}
+
+// allow 带会话的接口都先过这里：调用者是这个群的成员才放行，否则已经写好 403。
+func (p *Plugin) allow(w http.ResponseWriter, convID, userID string) bool {
+	if _, err := p.roomMembers(convID, userID); err != nil {
+		writeErr(w, http.StatusForbidden, err)
+		return false
+	}
+	return true
 }
 
 func (p *Plugin) handleSub(w http.ResponseWriter, r *http.Request) {
@@ -572,51 +717,35 @@ func (p *Plugin) handleSub(w http.ResponseWriter, r *http.Request) {
 			ConvID string `json:"conv_id"`
 		}
 		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+			writeErr(w, http.StatusBadRequest, errBadReq)
 			return
 		}
 		req.ConvID = strings.TrimSpace(req.ConvID)
 		if req.ConvID == "" {
-			http.Error(w, "conv_id 不能为空", http.StatusBadRequest)
+			writeErr(w, http.StatusBadRequest, errors.New("conv_id 不能为空"))
+			return
+		}
+		if !p.allow(w, req.ConvID, user) {
 			return
 		}
 		if err := p.RegisterRoom(req.ConvID); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			writeErr(w, http.StatusInternalServerError, err)
 			return
 		}
 		writeJSONOK(w, map[string]any{"ok": true})
 		return
 	}
 	if len(parts) == 1 && parts[0] == "games" && r.Method == http.MethodPost {
-		var req struct {
-			ConvID  string    `json:"conv_id"`
-			Players []UPlayer `json:"players"`
-		}
-		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		if req.ConvID == "" || len(req.Players) < 3 {
-			http.Error(w, "需要 conv_id 与至少 3 名玩家", http.StatusBadRequest)
-			return
-		}
-		for i := range req.Players {
-			req.Players[i].Word = ""
-			req.Players[i].IsUnder = false
-			req.Players[i].Alive = true
-		}
-		if _, err := p.StartGame(req.ConvID, req.Players); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		v, _ := p.View(req.ConvID, user)
-		writeJSONOK(w, v)
+		p.handleStart(w, r, user)
 		return
 	}
 	if len(parts) == 1 && parts[0] == "games" && r.Method == http.MethodGet {
 		convQ := r.URL.Query().Get("conv_id")
 		if convQ == "" {
 			convQ = r.URL.Query().Get("conv")
+		}
+		if !p.allow(w, convQ, user) {
+			return
 		}
 		v, err := p.View(convQ, user)
 		if err != nil {
@@ -631,6 +760,9 @@ func (p *Plugin) handleSub(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	convID := parts[1]
+	if !p.allow(w, convID, user) {
+		return
+	}
 	if len(parts) == 2 && r.Method == http.MethodGet {
 		v, err := p.View(convID, user)
 		if err != nil {
@@ -646,33 +778,30 @@ func (p *Plugin) handleSub(w http.ResponseWriter, r *http.Request) {
 			Target string `json:"target"`
 		}
 		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+			writeErr(w, http.StatusBadRequest, errBadReq)
 			return
 		}
-		var st *UState
 		var err error
 		switch action {
 		case "described":
-			st, err = p.MarkDescribed(convID, user)
+			_, err = p.MarkDescribed(convID, user)
 		case "vote":
-			st, err = p.Vote(convID, user, req.Target)
+			_, err = p.Vote(convID, user, req.Target)
+		case "end":
+			err = p.EndGame(convID, user)
 		default:
 			http.NotFound(w, r)
 			return
 		}
 		if err != nil {
-			status := http.StatusBadRequest
-			if errors.Is(err, errGameNotFound) {
-				status = http.StatusNotFound
-			}
-			if errors.Is(err, errNotPlayer) || errors.Is(err, errNotAlive) ||
-				errors.Is(err, errAlready) || errors.Is(err, errPhase) {
-				status = http.StatusForbidden
-			}
-			http.Error(w, err.Error(), status)
+			writeErr(w, ucErrStatus(err), err)
 			return
 		}
-		_ = st
+		if action == "end" {
+			// 对局已经不在了：返回 game=null，面板回到开局面板
+			writeJSONOK(w, map[string]any{"game": nil})
+			return
+		}
 		v, _ := p.View(convID, user)
 		writeJSONOK(w, v)
 		return
@@ -681,6 +810,32 @@ func (p *Plugin) handleSub(w http.ResponseWriter, r *http.Request) {
 }
 
 // ---- 工具 ----
+
+var (
+	errBadReq = errors.New("请求无效")
+	errMethod = errors.New("method not allowed")
+)
+
+// ucErrStatus 状态机拒绝一个操作时回的状态码：没有对局 404，不是群成员 / 不是玩家 / 已出局 /
+// 重复操作 / 阶段不对 403，其余（比如投自己）400。
+func ucErrStatus(err error) int {
+	switch {
+	case errors.Is(err, errGameNotFound):
+		return http.StatusNotFound
+	case errors.Is(err, errNotMember), errors.Is(err, errNotPlayer), errors.Is(err, errNotAlive),
+		errors.Is(err, errAlready), errors.Is(err, errPhase):
+		return http.StatusForbidden
+	}
+	return http.StatusBadRequest
+}
+
+// writeErr 按基座的约定回错误：JSON 的 {"error": 原因}。基座的 api() 只认这个形状，
+// 写成纯文本时页面只会提示「请求失败（状态码）」，看不到原因。
+func writeErr(w http.ResponseWriter, status int, err error) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+}
 
 func nowUnix() int64 { return time.Now().Unix() }
 
