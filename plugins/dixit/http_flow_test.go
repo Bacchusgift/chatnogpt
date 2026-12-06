@@ -2,6 +2,7 @@ package dixit
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +15,44 @@ import (
 // HTTP 全链路：把插件挂到一个测试服务上，三个人从建房、开局、讲者出牌、成员出牌、
 // 投票，玩到结算和下一轮。请求头 X-User 就是调用者（模拟基座门禁注入的身份）；
 // disabled 模拟用户停用了这个插件。
+
+// 测试用的成员目录：模拟基座注入的 Members 回调（会话不存在、不是群聊、调用者不是成员都返回错误）
+type dxRoom struct {
+	kind    int
+	members []Member
+}
+
+func dxFakeMembers(convs map[string]dxRoom) func(convID, userID string) ([]Member, error) {
+	return func(convID, userID string) ([]Member, error) {
+		room, ok := convs[convID]
+		if !ok || room.kind != 1 {
+			return nil, errors.New("not a group")
+		}
+		for _, m := range room.members {
+			if m.ID == userID {
+				return room.members, nil
+			}
+		}
+		return nil, errors.New("not a member")
+	}
+}
+
+var dxRooms = map[string]dxRoom{
+	// cv1：七个真人成员（u4–u7 用来试人数上限）、一个在群里观战的人（s1）、一个机器人
+	"cv1": {kind: 1, members: []Member{
+		{ID: "u1", Nickname: "甲"}, {ID: "u2", Nickname: "乙"}, {ID: "u3", Nickname: "丙"},
+		{ID: "u4", Nickname: "丁"}, {ID: "u5", Nickname: "戊"}, {ID: "u6", Nickname: "己"}, {ID: "u7", Nickname: "庚"},
+		{ID: "s1", Nickname: "路人"}, {ID: "bot", Nickname: "小助手", IsBot: true},
+	}},
+	"cv9": {kind: 1, members: []Member{{ID: "u1", Nickname: "甲"}, {ID: "u2", Nickname: "乙"}}},
+	// priv：u1 的一段私聊
+	"priv": {kind: 0, members: []Member{{ID: "u1", Nickname: "甲"}}},
+}
+
+// dxTestPlugin 一个带成员目录的插件（文件存储，目录 dir）
+func dxTestPlugin(dir string) *Plugin {
+	return New(Config{Dir: dir, Members: dxFakeMembers(dxRooms)})
+}
 
 type dxResp struct {
 	status int
@@ -143,7 +182,7 @@ func dxMinePos(t *testing.T, g map[string]any) int {
 var dxIDs = []string{"u1", "u2", "u3"}
 
 func TestHTTPRoundFlow(t *testing.T) {
-	p := New(Config{Dir: t.TempDir()})
+	p := dxTestPlugin(t.TempDir())
 	ts := newDixitTestServer(t, p, false)
 	const root = Prefix
 	view := func(who string) map[string]any {
@@ -185,7 +224,9 @@ func TestHTTPRoundFlow(t *testing.T) {
 		http.StatusBadRequest, "需要 conv_id 与至少 3 名玩家")
 	dxWantErr(t, dxDo(t, ts, http.MethodPost, root+"/games", "u1", dxStartBody("cv1", "u1", "u2", "u3", "u4", "u5", "u6", "u7")),
 		http.StatusBadRequest, "需要 3–6 名玩家")
-	dxWantErr(t, dxDo(t, ts, http.MethodPost, root, "nobody", dxStartBody("cv1", dxIDs...)), http.StatusForbidden, "你不是本局玩家")
+	dxWantErr(t, dxDo(t, ts, http.MethodPost, root, "nobody", dxStartBody("cv1", dxIDs...)), http.StatusForbidden, "无权访问该群聊")
+	// 开局的人是群成员但不在名单里：他当不了讲者
+	dxWantErr(t, dxDo(t, ts, http.MethodPost, root, "s1", dxStartBody("cv1", dxIDs...)), http.StatusForbidden, "你不是本局玩家")
 	if r := dxDo(t, ts, http.MethodGet, root+"?conv=cv1", "u1", ""); r.body["game"] != nil {
 		t.Fatalf("被拒的开局留下了对局: %s", r.raw)
 	}
@@ -233,6 +274,8 @@ func TestHTTPRoundFlow(t *testing.T) {
 	dxWantErr(t, dxDo(t, ts, http.MethodPost, root+"/games/cv1/story", "u1", dxBody(map[string]int{"card": 999})),
 		http.StatusNotFound, "没有这张牌")
 	dxWantErr(t, dxDo(t, ts, http.MethodPost, root+"/games/cv1/story", "nobody", dxBody(map[string]int{"card": storyCard})),
+		http.StatusForbidden, "无权访问该群聊")
+	dxWantErr(t, dxDo(t, ts, http.MethodPost, root+"/games/cv1/story", "s1", dxBody(map[string]int{"card": storyCard})),
 		http.StatusForbidden, "还没轮到你出牌")
 	g = dxGame(t, dxDo(t, ts, http.MethodPost, root+"/games/cv1/story", "u1", dxBody(map[string]int{"card": storyCard})))
 	if g["phase"] != phasePick || g["pick_progress"] != "1/3" || len(dxHand(t, g)) != HandSize-1 {
@@ -336,7 +379,7 @@ func TestHTTPRoundFlow(t *testing.T) {
 	}
 
 	// 重新加载实例（模拟重启）：房间登记和对局都还在
-	p2 := New(Config{Dir: p.cfg.Dir})
+	p2 := dxTestPlugin(p.cfg.Dir)
 	if !p2.IsDixitRoom("cv1") {
 		t.Fatal("重新加载后房间登记丢了")
 	}
@@ -382,7 +425,7 @@ func TestHTTPGateAndBadRequests(t *testing.T) {
 	}
 
 	// 启用：请求本身有问题
-	p := New(Config{Dir: dir})
+	p := dxTestPlugin(dir)
 	ts := newDixitTestServer(t, p, false)
 	dxWantErr(t, dxDo(t, ts, http.MethodDelete, root, "u1", ""), http.StatusMethodNotAllowed, "method not allowed")
 	dxWantErr(t, dxDo(t, ts, http.MethodPut, root, "u1", ""), http.StatusMethodNotAllowed, "method not allowed")
@@ -402,13 +445,106 @@ func TestHTTPGateAndBadRequests(t *testing.T) {
 	if r := dxDo(t, ts, http.MethodPost, root+"/games/cv1/bogus", "u1", "{}"); r.status != http.StatusNotFound {
 		t.Fatalf("不认识的操作 = %d, want 404", r.status)
 	}
-	// 没有对局的房间：视图是 game=null，操作是 404
-	if r := dxDo(t, ts, http.MethodGet, root+"/games?conv_id=nope", "u1", ""); r.status != 200 || r.body["game"] != nil {
+	// 群成员看一个还没有对局的房间：视图是 game=null，操作是 404
+	if r := dxDo(t, ts, http.MethodGet, root+"/games?conv_id=cv9", "u1", ""); r.status != 200 || r.body["game"] != nil {
 		t.Fatalf("没有对局 = %d %s，应为 game=null", r.status, r.raw)
 	}
-	dxWantErr(t, dxDo(t, ts, http.MethodPost, root+"/games/nope/story", "u1", `{"card":1}`), http.StatusNotFound, "本房间还没有开始只言片语")
-	dxWantErr(t, dxDo(t, ts, http.MethodPost, root+"/games/nope/next", "u1", "{}"), http.StatusNotFound, "本房间还没有开始只言片语")
+	dxWantErr(t, dxDo(t, ts, http.MethodPost, root+"/games/cv9/story", "u1", `{"card":1}`), http.StatusNotFound, "本房间还没有开始只言片语")
+	dxWantErr(t, dxDo(t, ts, http.MethodPost, root+"/games/cv9/next", "u1", "{}"), http.StatusNotFound, "本房间还没有开始只言片语")
 	if p.IsDixitRoom("cv1") || p.IsDixitRoom("") {
 		t.Fatal("被拒的请求不该登记房间")
 	}
+}
+
+type dxCall struct{ m, p, body string }
+
+// 成员校验：不是这个群成员的人调用任何带会话的接口都是 403（别的群的成员、私聊、会话不存在都一样）；
+// 开局名单只能由群里现在的真人成员组成，开局的人自己得在名单里
+func TestHTTPMembership(t *testing.T) {
+	p := dxTestPlugin(t.TempDir())
+	ts := newDixitTestServer(t, p, false)
+	const root = Prefix
+	// 针对 conv 的全部接口
+	allCallsOn := func(conv string) []dxCall {
+		return []dxCall{
+			{http.MethodGet, root + "?conv=" + conv, ""},
+			{http.MethodGet, root + "/games?conv_id=" + conv, ""},
+			{http.MethodGet, root + "/games?conv=" + conv, ""},
+			{http.MethodGet, root + "/games/" + conv, ""},
+			{http.MethodPost, root + "/rooms", `{"conv_id":"` + conv + `"}`},
+			{http.MethodPut, root + "/rooms", `{"conv_id":"` + conv + `"}`},
+			{http.MethodPost, root, dxStartBody(conv, dxIDs...)},
+			{http.MethodPost, root + "/games", dxStartBody(conv, dxIDs...)},
+			{http.MethodPost, root + "/games/" + conv + "/story", `{"card":1}`},
+			{http.MethodPost, root + "/games/" + conv + "/clue", `{"clue":"x"}`},
+			{http.MethodPost, root + "/games/" + conv + "/pick", `{"card":1}`},
+			{http.MethodPost, root + "/games/" + conv + "/vote", `{"pos":1}`},
+			{http.MethodPost, root + "/games/" + conv + "/next", `{}`},
+		}
+	}
+	rejected := func(who, conv, what string) {
+		t.Helper()
+		for _, c := range allCallsOn(conv) {
+			r := dxDo(t, ts, c.m, c.p, who, c.body)
+			if r.status != http.StatusForbidden {
+				t.Fatalf("%s：%s %s = %d %s，应为 403", what, c.m, c.p, r.status, r.raw)
+			}
+			if got, _ := r.body["error"].(string); got != "无权访问该群聊" {
+				t.Fatalf("%s：%s %s 的原因 = %q, want 无权访问该群聊", what, c.m, c.p, got)
+			}
+		}
+	}
+	rejected("x1", "cv1", "不在任何群里的人")
+	rejected("u3", "cv9", "别的群的成员")        // u3 在 cv1，不在 cv9
+	rejected("u1", "priv", "私聊的成员对私聊调用接口") // 私聊不是群聊
+	rejected("u1", "nope", "会话不存在")
+	for _, conv := range []string{"cv1", "cv9", "priv", "nope"} {
+		if p.IsDixitRoom(conv) {
+			t.Fatalf("被拒的请求把 %s 登记成了房间", conv)
+		}
+	}
+
+	// 群成员照常可用；面板刷新的返回里带着群现在的成员（面板按它列开局玩家）
+	if r := dxDo(t, ts, http.MethodPost, root+"/rooms", "u1", `{"conv_id":"cv1"}`); r.status != 200 {
+		t.Fatalf("成员登记房间 = %d %s", r.status, r.raw)
+	}
+	if r := dxDo(t, ts, http.MethodGet, root+"?conv=cv1", "s1", ""); r.status != 200 || r.body["dixit"] != true || r.body["game"] != nil {
+		t.Fatalf("群成员看开局面板 = %d %s", r.status, r.raw)
+	}
+	if r := dxDo(t, ts, http.MethodGet, root+"?conv=cv1", "s1", ""); r.body["members"] == nil || len(r.body["members"].([]any)) != len(dxRooms["cv1"].members) ||
+		!strings.Contains(r.raw, `"is_bot":true`) || !strings.Contains(r.raw, `"id":"bot"`) {
+		t.Fatalf("面板刷新没有带全群成员: %s", r.raw)
+	}
+
+	// 开局名单里有群外的人、机器人、重复的人：拒掉，也不留下对局
+	for _, bad := range []struct {
+		ids  []string
+		want string
+	}{
+		{[]string{"u1", "u2", "x1"}, "玩家名单里有不是这个群成员的人"},
+		{[]string{"u1", "u2", "bot"}, "机器人不参与：玩家名单里有机器人"},
+		{[]string{"u1", "u2", "u1"}, "玩家名单里有重复的人"},
+		{[]string{"u1", "u2", ""}, "玩家名单里有不是这个群成员的人"},
+	} {
+		dxWantErr(t, dxDo(t, ts, http.MethodPost, root+"/games", "u1", dxStartBody("cv1", bad.ids...)), http.StatusBadRequest, bad.want)
+	}
+	// 名单合规，但开局的人不在名单里：他当不了讲者
+	dxWantErr(t, dxDo(t, ts, http.MethodPost, root+"/games", "s1", dxStartBody("cv1", dxIDs...)), http.StatusForbidden, "你不是本局玩家")
+	if r := dxDo(t, ts, http.MethodGet, root+"?conv=cv1", "u1", ""); r.body["game"] != nil {
+		t.Fatalf("被拒的开局留下了对局: %s", r.raw)
+	}
+
+	// 昵称以群成员为准，不用请求里给的
+	g := dxGame(t, dxDo(t, ts, http.MethodPost, root+"/games", "u1",
+		`{"conv_id":"cv1","players":[{"id":"u1","nickname":"冒名顶替"},{"id":"u2","nickname":""},{"id":"u3"}]}`))
+	for i, want := range []string{"甲", "乙", "丙"} {
+		if got := g["players"].([]any)[i].(map[string]any)["nickname"]; got != want {
+			t.Fatalf("玩家 %d 的昵称 = %v, want %s", i, got, want)
+		}
+	}
+
+	// 基座没有注入 Members：带会话的接口一律拒绝
+	bare := newDixitTestServer(t, New(Config{Dir: t.TempDir()}), false)
+	dxWantErr(t, dxDo(t, bare, http.MethodGet, root+"?conv=cv1", "u1", ""), http.StatusForbidden, "无权访问该群聊")
+	dxWantErr(t, dxDo(t, bare, http.MethodPost, root+"/rooms", "u1", `{"conv_id":"cv1"}`), http.StatusForbidden, "无权访问该群聊")
 }

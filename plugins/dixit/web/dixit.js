@@ -93,20 +93,23 @@
   // gs.view 一律是接口返回里的 game（phase / round / players / me / table …）；
   // 这个房间登记了、但还没有对局时是 null，面板显示「还没有对局」和「开始游戏」。
   // pickCard / draft：讲者选中的手牌和写到一半的描述，重画面板时不丢。
-  const gs = { conv: null, view: null, key: null, panel: false, seq: 0, timer: null, pickCard: null, draft: '' };
+  // gs.members 是接口最近一次返回的群成员：基座手里的会话信息在群成员变化后可能还是旧的，
+  // 列开局玩家和发开局名单都以接口的为准，没有才退回会话信息。
+  const gs = { conv: null, view: null, members: null, key: null, panel: false, seq: 0, timer: null, pickCard: null, draft: '' };
 
   const ctx = () => CNGP.context();
   const curConv = () => { const c = ctx().conv; return c ? c.id : null; };
   const isGroup = () => { const c = ctx().conv; return !!(c && c.kind === 1); };
+  const members = () => ((gs.members && gs.members.length) ? gs.members : (ctx().conv && ctx().conv.members) || []);
   // 机器人不会出牌也不会投票：不把它算作玩家
-  const humans = () => ((ctx().conv && ctx().conv.members) || []).filter(m => !m.is_bot);
-  const bots = () => ((ctx().conv && ctx().conv.members) || []).filter(m => m.is_bot);
+  const humans = () => members().filter(m => !m.is_bot);
+  const bots = () => members().filter(m => m.is_bot);
 
   // ---- 基座 hook ----
   CNGP.on('conv-opened', detail => {
     clearInterval(gs.timer); gs.timer = null;
     gs.conv = (detail && detail.id) || curConv();
-    gs.view = null; gs.key = null; gs.panel = false; gs.pickCard = null; gs.draft = '';
+    gs.view = null; gs.members = null; gs.key = null; gs.panel = false; gs.pickCard = null; gs.draft = '';
     if (!isGroup() || curConv() !== gs.conv) return;
     dxRefresh();
     gs.timer = setInterval(() => {
@@ -135,6 +138,7 @@
     // 期间换了会话，或者有更新的状态（操作的结果、更新的轮询）先到了：这份旧的丢掉
     if (seq !== gs.seq || gs.conv !== id || curConv() !== id) return;
     if (!d.dixit) return;
+    if (Array.isArray(d.members)) gs.members = d.members;
     apply(d.game || null, true);
   }
 
@@ -142,7 +146,7 @@
   function apply(view, skipIfSame) {
     const key = view
       ? 'game:' + JSON.stringify(view)
-      : 'lobby:' + JSON.stringify(((ctx().conv && ctx().conv.members) || []).map(m => [m.id, m.nickname, !!m.is_bot]));
+      : 'lobby:' + JSON.stringify(members().map(m => [m.id, m.nickname, !!m.is_bot]));
     if (skipIfSame && key === gs.key) return;
     gs.key = key;
     gs.view = view;

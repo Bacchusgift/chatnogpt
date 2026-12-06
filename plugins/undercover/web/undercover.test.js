@@ -261,6 +261,36 @@ test('结束以后出「再来一局」，点下去重新开局', async () => {
   assert.ok(app.calls.some(c => c.path === API + '/games' && c.opts && c.opts.body));
 });
 
+test('群成员以接口返回的为准：基座手里的会话信息是旧的，开局面板和开局名单也跟着接口走', async () => {
+  const serverMembers = [{ id: 'me', nickname: '甲' }, { id: 'b', nickname: '乙' }, { id: 'new', nickname: '新来的' }];
+  // 基座手里的会话信息还是两个人（有一个人刚进群），接口说已经有三个：按钮可以点，名单里有新来的
+  let app = boot({
+    members: MEMBERS.slice(0, 2),
+    respond: (path, opts) => (isPost(opts) ? { game: game() } : { uc: true, game: null, members: serverMembers }),
+  });
+  app.open();
+  await flush();
+  let dom = app.draw();
+  assert.equal(withClass(dom, 'primary')[0].disabled, false);
+  assert.match(textOf(dom), /新来的/);
+  withClass(dom, 'primary')[0].click();
+  await flush();
+  const start = app.calls.find(c => c.path === API + '/games' && isPost(c.opts));
+  assert.equal(json(start.opts.body.players), json(serverMembers), '开局名单是接口返回的成员');
+
+  // 反过来：会话信息里还有一个已经退群的人，接口说只剩两个：按钮不可点
+  app = boot({
+    members: MEMBERS.slice(0, 2).concat([{ id: 'gone', nickname: '已经退群' }]),
+    respond: (path, opts) => (isPost(opts) ? { game: game() } : { uc: true, game: null, members: serverMembers.slice(0, 2) }),
+  });
+  app.open();
+  await flush();
+  dom = app.draw();
+  assert.equal(withClass(dom, 'primary')[0].disabled, true);
+  assert.doesNotMatch(textOf(dom), /已经退群/);
+  assert.match(textOf(dom), /还差 1 人/);
+});
+
 test('晚到的旧轮询结果不会把操作结果盖回去', async () => {
   let hang = false;
   const pending = [];

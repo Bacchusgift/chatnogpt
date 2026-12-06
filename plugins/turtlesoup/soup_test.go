@@ -13,10 +13,108 @@ import (
 	"testing"
 )
 
+// newTestPlugin 文件模式的插件。hostU 是测试里用到的两个群（convH、convR）的成员（模拟基座注入的成员查询）。
 func newTestPlugin(t *testing.T) (*Plugin, string) {
 	t.Helper()
 	dir := t.TempDir()
-	return New(Config{Dir: dir}), dir
+	return New(Config{Dir: dir, Members: func(convID, userID string) error {
+		if (convID == "convH" || convID == "convR") && userID == "hostU" {
+			return nil
+		}
+		return errors.New("不是这个群的成员")
+	}}), dir
+}
+
+// newTestServer 把插件挂到测试服务上：请求头 X-User 就是调用者（模拟基座门禁注入的身份）
+func newTestServer(t *testing.T, p *Plugin) *httptest.Server {
+	t.Helper()
+	mux := http.NewServeMux()
+	gate := func(next http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			next(w, r.WithContext(WithUser(r.Context(), r.Header.Get("X-User"))))
+		}
+	}
+	p.Mount(mux, gate)
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// soupDo 发一个请求，返回状态码和正文
+func soupDo(t *testing.T, srv *httptest.Server, method, path, user, body string) (int, string) {
+	t.Helper()
+	req, err := http.NewRequest(method, srv.URL+path, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("X-User", user)
+	req.Header.Set("Content-Type", "application/json")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("%s %s: 请求没拿到响应（处理里 panic 会把连接断掉）: %v", method, path, err)
+	}
+	defer res.Body.Close()
+	b, _ := io.ReadAll(res.Body)
+	return res.StatusCode, string(b)
+}
+
+// 成员校验：不是这个群成员的人登记不了房间，也看不了、开不了、结束不了这个房间的对局；
+// 故事本库不带会话，照常可用
+func TestHTTPRoomMembership(t *testing.T) {
+	p, _ := newTestPlugin(t)
+	srv := newTestServer(t, p)
+	story := seedStories()[0].ID
+
+	// 故事本库不带会话：谁都能读
+	if s, body := soupDo(t, srv, http.MethodGet, Prefix+"/stories", "guest", ""); s != 200 || !strings.Contains(body, `"system":true`) {
+		t.Fatalf("群外的人读故事本列表 = %d %s", s, body)
+	}
+	// 针对一个房间的全部接口
+	callsOn := func(conv string) []struct{ m, p, body string } {
+		return []struct{ m, p, body string }{
+			{http.MethodPost, Prefix + "/rooms", `{"conv_id":"` + conv + `"}`},
+			{http.MethodPut, Prefix + "/rooms", `{"conv_id":"` + conv + `"}`},
+			{http.MethodGet, Prefix + "/games?conv_id=" + conv, ""},
+			{http.MethodPost, Prefix + "/games", `{"conv_id":"` + conv + `","story_id":"` + story + `"}`},
+			{http.MethodPost, Prefix + "/games/" + conv + "/end", "{}"},
+		}
+	}
+	rejected := func(who, conv, what string) {
+		t.Helper()
+		for _, c := range callsOn(conv) {
+			if s, body := soupDo(t, srv, c.m, c.p, who, c.body); s != http.StatusForbidden || !strings.Contains(body, "无权访问该群聊") {
+				t.Fatalf("%s：%s %s = %d %s，应为 403", what, c.m, c.p, s, body)
+			}
+		}
+	}
+	rejected("guest", "convH", "不在群里的人")
+	rejected("hostU", "nope", "会话不存在")
+	if p.IsSoupRoom("convH") {
+		t.Fatal("被拒的请求把 convH 登记成了海龟汤房间")
+	}
+
+	// 群成员照常可用
+	if s, body := soupDo(t, srv, http.MethodPost, Prefix+"/rooms", "hostU", `{"conv_id":"convH"}`); s != 200 {
+		t.Fatalf("成员登记房间 = %d %s", s, body)
+	}
+	if s, body := soupDo(t, srv, http.MethodGet, Prefix+"/games?conv_id=convH", "hostU", ""); s != 200 || !strings.Contains(body, `"soup":true`) || !strings.Contains(body, `"game":null`) {
+		t.Fatalf("成员看房间 = %d %s", s, body)
+	}
+	if s, body := soupDo(t, srv, http.MethodPost, Prefix+"/games", "hostU", `{"conv_id":"convH","story_id":"`+story+`"}`); s != 200 {
+		t.Fatalf("成员开局 = %d %s", s, body)
+	}
+	if s, body := soupDo(t, srv, http.MethodPost, Prefix+"/games/convH/end", "hostU", "{}"); s != 200 {
+		t.Fatalf("成员结束 = %d %s", s, body)
+	}
+
+	// 基座没有注入 Members：带会话的接口一律拒绝
+	bare := newTestServer(t, New(Config{Dir: t.TempDir()}))
+	if s, _ := soupDo(t, bare, http.MethodGet, Prefix+"/games?conv_id=convH", "hostU", ""); s != http.StatusForbidden {
+		t.Fatalf("没有注入 Members 时的查看 = %d, want 403", s)
+	}
+	if s, _ := soupDo(t, bare, http.MethodPost, Prefix+"/rooms", "hostU", `{"conv_id":"convH"}`); s != http.StatusForbidden {
+		t.Fatalf("没有注入 Members 时的登记 = %d, want 403", s)
+	}
 }
 
 // 文件模式：内置故事播种 + 谜面列表永不含谜底
@@ -217,8 +315,8 @@ func TestHTTPFlow(t *testing.T) {
 		t.Fatalf("POST end status = %d", r4.StatusCode)
 	}
 
-	// 未开局房间返回 game:null
-	r5, err := http.Get(srv.URL + Prefix + "/games?conv_id=none")
+	// 成员看一个还没有对局的房间：返回 game:null（不是成员的房间是 403，见 TestHTTPRoomMembership）
+	r5, err := http.Get(srv.URL + Prefix + "/games?conv_id=convR")
 	if err != nil {
 		t.Fatalf("GET games: %v", err)
 	}

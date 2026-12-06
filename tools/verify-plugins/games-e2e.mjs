@@ -112,7 +112,8 @@ const BASE = app.base;
 const browser = await puppeteer.launch({ executablePath: findChrome(), headless: true, args: ['--lang=zh-CN', '--no-first-run'] });
 
 const WHO = ['jia', 'yi', 'bing'];
-const NICK = { jia: '游戏甲', yi: '游戏乙', bing: '游戏丙' };
+const NICK = { jia: '游戏甲', yi: '游戏乙', bing: '游戏丙', outsider: '路人丁' };
+const IDS = {};
 const label = who => ({ jia: '甲', yi: '乙', bing: '丙' })[who];
 const P = {};
 // 每个窗口里出的问题：脚本错误、控制台错误、没拿到响应的请求、4xx/5xx；以及收到的每一个响应
@@ -304,6 +305,54 @@ const wordNode = page => page.evaluate(() => {
 });
 const statusOf = (who, method, prefix) => (responses[who] || []).filter(r => r.method === method && r.path.startsWith(prefix)).map(r => r.status);
 
+// ---------- 直接调接口（在 Node 里发请求，不经过页面，不算进窗口的报错）----------
+const tokenOf = page => page.evaluate(() => state.token);
+async function apiAs(token, method, path, body) {
+  const r = await fetch(BASE + path, {
+    method,
+    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await r.text();
+  let json = null;
+  try { json = JSON.parse(text); } catch {}
+  return { status: r.status, json, text };
+}
+// 某个账号针对一个房间能调的全部接口都调一遍，返回没有按预期被拒的（应是 403「无权访问该群聊」）
+async function deniedEverywhere(token, api, conv, calls) {
+  const bad = [];
+  let total = 0;
+  for (const [method, path, body] of calls(api, conv)) {
+    total++;
+    const r = await apiAs(token, method, path, body);
+    if (r.status !== 403 || !(r.text || '').includes('无权访问该群聊')) {
+      bad.push(`${method} ${path.replace(api, '')} → ${r.status} ${(r.text || '').trim().slice(0, 60)}`);
+    }
+  }
+  return { bad, total };
+}
+// 一个不在任何群里的账号（路人丁），用接口注册
+let OUTSIDER = null;
+async function outsider() {
+  if (!OUTSIDER) {
+    const r = await apiAs(null, 'POST', '/api/register', { name: NICK.outsider, password: PASSWORD });
+    if (r.status !== 200) throw new Error(`注册路人失败：${r.status} ${r.text}`);
+    OUTSIDER = { id: r.json.user.id, token: r.json.token };
+  }
+  return OUTSIDER;
+}
+// 谁是卧底、只言片语针对一个房间的全部接口（actions 是这个插件特有的操作）
+const gamePluginCalls = actions => (api, conv) => [
+  ['GET', `${api}?conv=${conv}`], ['GET', `${api}/games?conv_id=${conv}`],
+  ['GET', `${api}/games?conv=${conv}`], ['GET', `${api}/games/${conv}`],
+  ['POST', `${api}/rooms`, { conv_id: conv }], ['PUT', `${api}/rooms`, { conv_id: conv }],
+  ['POST', api, { conv_id: conv, players: [{ id: 'x' }, { id: 'y' }, { id: 'z' }] }],
+  ['POST', `${api}/games`, { conv_id: conv, players: [{ id: 'x' }, { id: 'y' }, { id: 'z' }] }],
+  ...actions.map(([action, body]) => ['POST', `${api}/games/${conv}/${action}`, body]),
+];
+const UC_CALLS = gamePluginCalls([['described', {}], ['vote', { target: 'x' }]]);
+const DX_CALLS = gamePluginCalls([['story', { card: 1 }], ['clue', { clue: 'x' }], ['pick', { card: 1 }], ['vote', { pos: 1 }], ['next', {}]]);
+
 try {
   step('三个账号各自注册');
   for (const who of WHO) {
@@ -311,12 +360,15 @@ try {
     await register(P[who], NICK[who]);
   }
   const nicks = [];
-  for (const who of WHO) nicks.push(await P[who].evaluate(() => state.me.nickname));
+  for (const who of WHO) {
+    nicks.push(await P[who].evaluate(() => state.me.nickname));
+    IDS[who] = await P[who].evaluate(() => state.me.id);
+  }
   check(nicks.join('|') === WHO.map(w => NICK[w]).join('|'), '甲、乙、丙各自注册成功，进入主界面，插件脚本都加载完了', nicks.join('、'));
 
   if (run('undercover')) {
     step('谁是卧底：只有两个真人时，开局面板出来但「开始游戏」不可点');
-    await createRoom(P.jia, '两个人的卧底群', [NICK.yi], '谁是卧底');
+    const room2 = await createRoom(P.jia, '两个人的卧底群', [NICK.yi], '谁是卧底');
     await waitDrawer(P.jia, /还没有对局[\s\S]*还差 1 人/, '甲');
     check((await buttonState(P.jia, '开始游戏')) === 'disabled', '群里只有 2 个真人：按钮不可点，面板写着「至少 3 名真人…还差 1 人」',
       (await drawerText(P.jia)).replace(/\n/g, ' | ').slice(0, 140));
@@ -336,6 +388,20 @@ try {
       check((await buttonState(P[who], '开始游戏')) === 'enabled', `${label(who)}的面板上有可以点的「开始游戏」`);
       await shot(P[who], `undercover-lobby-${who}`);
     }
+
+    step('谁是卧底：不是群成员的人调用接口被拒；开局名单里有群外的人被拒');
+    const UC = '/api/plugins/undercover';
+    const out = await outsider();
+    let denied = await deniedEverywhere(out.token, UC, room, UC_CALLS);
+    check(denied.bad.length === 0, `不在群里的人（${NICK.outsider}）调谁是卧底的 ${denied.total} 个接口都是 403「无权访问该群聊」`, denied.bad.join('；'));
+    denied = await deniedEverywhere(await tokenOf(P.bing), UC, room2, UC_CALLS);
+    check(denied.bad.length === 0, `丙不在两个人的那个群里：对它的 ${denied.total} 个接口同样都是 403`, denied.bad.join('；'));
+    denied = await deniedEverywhere(await tokenOf(P.jia), UC, 'no-such-room', UC_CALLS);
+    check(denied.bad.length === 0, '会话不存在：同样是 403', denied.bad.join('；'));
+    let r = await apiAs(await tokenOf(P.jia), 'POST', `${UC}/games`, { conv_id: room, players: [IDS.jia, IDS.yi, out.id].map(id => ({ id })) });
+    check(r.status === 400 && /不是这个群成员/.test((r.json || {}).error || ''), '甲开局时名单里带一个不是成员的人：400，原因写明「不是这个群成员」', `${r.status} ${(r.text || '').trim()}`);
+    r = await apiAs(await tokenOf(P.jia), 'GET', `${UC}?conv=${room}`);
+    check(r.status === 200 && r.json && r.json.uc === true && r.json.game === null, '被拒的开局没有留下对局，房间还是在开局面板');
 
     step('谁是卧底：甲点「开始游戏」');
     await clickInDrawer(P.jia, 'button', '开始游戏', '开始游戏');
@@ -409,9 +475,21 @@ try {
     await waitDrawer(P.bing, /只言片语 · 未开始[\s\S]*还没有对局/, '丙');
     check(true, '建房时选「只言片语」：甲、乙、丙的右侧都出现「只言片语 · 未开始」面板，写着「还没有对局」');
     check(statusOf('jia', 'POST', '/api/plugins/dixit/rooms').join() === '200', '建房时登记房间（POST /rooms）成功');
-    step('只言片语：丙点「开始游戏」，丙是讲者');
+    step('只言片语：开局面板（三个人都可以点「开始游戏」）');
     for (const who of WHO) check((await buttonState(P[who], '开始游戏')) === 'enabled', `${label(who)}的面板上有可以点的「开始游戏」`);
     for (const who of WHO) await shot(P[who], `dixit-lobby-${who}`);
+
+    step('只言片语：不是群成员的人调用接口被拒；开局名单里有群外的人被拒');
+    const DX = '/api/plugins/dixit';
+    const out = await outsider();
+    let denied = await deniedEverywhere(out.token, DX, room, DX_CALLS);
+    check(denied.bad.length === 0, `不在群里的人（${NICK.outsider}）调只言片语的 ${denied.total} 个接口都是 403「无权访问该群聊」`, denied.bad.join('；'));
+    let r = await apiAs(await tokenOf(P.jia), 'POST', `${DX}/games`, { conv_id: room, players: [IDS.jia, out.id, IDS.bing].map(id => ({ id })) });
+    check(r.status === 400 && /不是这个群成员/.test((r.json || {}).error || ''), '甲开局时名单里带一个不是成员的人：400，原因写明「不是这个群成员」', `${r.status} ${(r.text || '').trim()}`);
+    r = await apiAs(await tokenOf(P.jia), 'GET', `${DX}?conv=${room}`);
+    check(r.status === 200 && r.json && r.json.dixit === true && r.json.game === null, '被拒的开局没有留下对局，房间还是在开局面板');
+
+    step('只言片语：丙点「开始游戏」，丙是讲者');
     await clickInDrawer(P.bing, 'button', '开始游戏', '开始游戏');
     await waitDrawer(P.bing, /你是讲者/, '丙');
     await waitDrawer(P.jia, /等待讲者出牌/, '甲');
@@ -467,7 +545,7 @@ try {
     const result = (await drawerText(P.bing)).replace(/\n/g, ' | ');
     check(/讲者卡：第 \d 张/.test(result), '两个人都投完：结算，面板写出讲者的牌是第几张', result.slice(-200));
     const owners = await P.jia.evaluate(() => [...document.querySelectorAll('#drawerBody .dx-who')].map(x => x.textContent).join(','));
-    check(Object.values(NICK).every(n => owners.includes(n)), '结算后每张牌都标出是谁出的', owners);
+    check(WHO.map(w => NICK[w]).every(n => owners.includes(n)), '结算后每张牌都标出是谁出的', owners);
     check(!/我投给了/.test(await messagesText(P.jia)), '投票没有发到群里（票亮出来之前不该让别人看到投给了谁）');
     for (const who of WHO) {
       check((await buttonState(P[who], '下一轮')) === 'enabled', `${label(who)}的面板是结算，有可以点的「下一轮」`);
@@ -492,7 +570,7 @@ try {
   if (run('turtlesoup')) {
     step('海龟汤：建群（全新的数据目录、文件存储）');
     const before = problemCount();
-    await createRoom(P.jia, '海龟汤群', [NICK.yi], '海龟汤');
+    const tsRoom = await createRoom(P.jia, '海龟汤群', [NICK.yi], '海龟汤');
     await waitDrawer(P.jia, /海龟汤 · 未开始/, '甲');
     const statuses = statusOf('jia', 'POST', '/api/plugins/turtle-soup/rooms');
     check(statuses.length === 1 && statuses[0] === 200, '建房时登记房间（POST /rooms）拿到 200', statuses.join() || '没有这次请求');
@@ -502,6 +580,19 @@ try {
     await shot(P.jia, 'turtlesoup-room-jia');
     const soup = await P.jia.evaluate(async () => { const d = await api('/api/plugins/turtle-soup/games?conv_id=' + state.cur); return d.soup; });
     check(soup === true, '接口认得这个房间是海龟汤房间', `soup=${soup}`);
+    // 不在这个群里的人：登记不了房间，也看不了、开不了、结束不了这个房间的对局；故事本库不带会话，照常能读
+    const TS = '/api/plugins/turtle-soup';
+    const out = await outsider();
+    const library = await apiAs(out.token, 'GET', `${TS}/stories`);
+    check(library.status === 200 && Array.isArray(library.json && library.json.stories) && library.json.stories.length > 0, `不在群里的人（${NICK.outsider}）照常能读故事本列表`);
+    const storyID = library.json && library.json.stories && library.json.stories[0] ? library.json.stories[0].id : '';
+    const denied = await deniedEverywhere(out.token, TS, tsRoom, (api, conv) => [
+      ['POST', `${api}/rooms`, { conv_id: conv }], ['PUT', `${api}/rooms`, { conv_id: conv }],
+      ['GET', `${api}/games?conv_id=${conv}`],
+      ['POST', `${api}/games`, { conv_id: conv, story_id: storyID }],
+      ['POST', `${api}/games/${conv}/end`, {}],
+    ]);
+    check(denied.bad.length === 0, `不在群里的人调海龟汤针对这个房间的 ${denied.total} 个接口都是 403「无权访问该群聊」`, denied.bad.join('；'));
   }
 } catch (e) {
   results.push([false, '脚本中途出错']);

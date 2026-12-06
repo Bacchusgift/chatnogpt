@@ -10,7 +10,9 @@ import (
 
 // HTTP 全链路：注册（gate 注入身份）→ 开局 → 视图按身份裁剪
 func TestHTTPStartAndView(t *testing.T) {
-	p := New(Config{Dir: t.TempDir()})
+	// cv9 是这三个账号的群（基座注入的成员查询）
+	rooms := map[string]dxRoom{"cv9": {kind: 1, members: []Member{{ID: "owner-u1"}, {ID: "u2x"}, {ID: "u3x"}}}}
+	p := New(Config{Dir: t.TempDir(), Members: dxFakeMembers(rooms)})
 	mux := http.NewServeMux()
 	gate := func(next http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {

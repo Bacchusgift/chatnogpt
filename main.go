@@ -273,9 +273,47 @@ func (s *server) buildRoutes(mux *http.ServeMux) {
 	novelPlugin := novelreader.New(novelreader.Config{DB: pluginDB, Dir: s.store.Dir()})
 	// 插件注册：新插件实现 pluginbase.Plugin 后在此登记一次，基座其余处零感知
 	pluginbase.Register(novelPlugin)
-	pluginbase.Register(turtlesoup.New(turtlesoup.Config{DB: pluginDB, Dir: s.store.Dir()}))
-	dixitPlugin := dixit.New(dixit.Config{DB: pluginDB, Dir: s.store.Dir()})
-	ucPlugin := undercover.New(undercover.Config{DB: pluginDB, Dir: s.store.Dir()})
+	pluginbase.Register(turtlesoup.New(turtlesoup.Config{DB: pluginDB, Dir: s.store.Dir(), Members: func(convID, userID string) error {
+		// 登记房间和之后对房间的操作：调用者得是这个群的成员
+		c, err := s.store.ConvDetail(convID, userID)
+		if err != nil {
+			return err
+		}
+		if c.Kind != 1 {
+			return errors.New("需要群聊")
+		}
+		return nil
+	}}))
+	dixitPlugin := dixit.New(dixit.Config{DB: pluginDB, Dir: s.store.Dir(), Members: func(convID, userID string) ([]dixit.Member, error) {
+		// 调用者得是这个群的成员；返回群里的成员（含机器人，算不算玩家由插件决定）
+		c, err := s.store.ConvDetail(convID, userID)
+		if err != nil {
+			return nil, err
+		}
+		if c.Kind != 1 {
+			return nil, errors.New("需要群聊")
+		}
+		members := make([]dixit.Member, 0, len(c.Members))
+		for _, m := range c.Members {
+			members = append(members, dixit.Member{ID: m.ID, Nickname: m.Nickname, IsBot: m.IsBot})
+		}
+		return members, nil
+	}})
+	ucPlugin := undercover.New(undercover.Config{DB: pluginDB, Dir: s.store.Dir(), Members: func(convID, userID string) ([]undercover.Member, error) {
+		// 调用者得是这个群的成员；返回群里的成员（含机器人，算不算玩家由插件决定）
+		c, err := s.store.ConvDetail(convID, userID)
+		if err != nil {
+			return nil, err
+		}
+		if c.Kind != 1 {
+			return nil, errors.New("需要群聊")
+		}
+		members := make([]undercover.Member, 0, len(c.Members))
+		for _, m := range c.Members {
+			members = append(members, undercover.Member{ID: m.ID, Nickname: m.Nickname, IsBot: m.IsBot})
+		}
+		return members, nil
+	}})
 	pluginbase.Register(dixitPlugin)
 	pluginbase.Register(ucPlugin)
 	pluginbase.Register(murdermystery.New())

@@ -2,6 +2,7 @@ package undercover
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,45 @@ import (
 
 // 这些用例都走 HTTP：把插件挂到一个测试服务上，像页面里的脚本那样发请求。
 // 请求头 X-User 就是调用者，模拟基座门禁注入的身份；disabled 模拟用户停用了这个插件。
+
+// 测试用的成员目录：模拟基座注入的 Members 回调（会话不存在、不是群聊、调用者不是成员都返回错误）
+type ucRoom struct {
+	kind    int
+	members []Member
+}
+
+func ucFakeMembers(convs map[string]ucRoom) func(convID, userID string) ([]Member, error) {
+	return func(convID, userID string) ([]Member, error) {
+		room, ok := convs[convID]
+		if !ok || room.kind != 1 {
+			return nil, errors.New("not a group")
+		}
+		for _, m := range room.members {
+			if m.ID == userID {
+				return room.members, nil
+			}
+		}
+		return nil, errors.New("not a member")
+	}
+}
+
+var ucRooms = map[string]ucRoom{
+	// cv1：四个在局里的人、一个只在群里的人（u5）、一个在群里观战的人（s1）、一个机器人
+	"cv1": {kind: 1, members: []Member{
+		{ID: "u1", Nickname: "甲"}, {ID: "u2", Nickname: "乙"}, {ID: "u3", Nickname: "丙"},
+		{ID: "u4", Nickname: "丁"}, {ID: "u5", Nickname: "戊"}, {ID: "s1", Nickname: "路人"},
+		{ID: "bot", Nickname: "小助手", IsBot: true},
+	}},
+	"cv2": {kind: 1, members: []Member{{ID: "u1", Nickname: "甲"}, {ID: "u2", Nickname: "乙"}}},
+	"cv9": {kind: 1, members: []Member{{ID: "u1", Nickname: "甲"}, {ID: "u2", Nickname: "乙"}}},
+	// priv：u1 的一段私聊
+	"priv": {kind: 0, members: []Member{{ID: "u1", Nickname: "甲"}}},
+}
+
+// ucTestPlugin 一个带成员目录的插件（文件存储，目录 dir）
+func ucTestPlugin(dir string) *Plugin {
+	return New(Config{Dir: dir, Members: ucFakeMembers(ucRooms)})
+}
 
 type ucResp struct {
 	status int
@@ -146,7 +186,7 @@ var ucNick = map[string]string{"u1": "甲", "u2": "乙", "u3": "丙", "u4": "丁
 
 // 建房登记 → 还没对局 → 开局：面板要的返回形状，词语只发给本人，落盘后重新加载还在
 func TestHTTPStartAndViewPrivacy(t *testing.T) {
-	p := New(Config{Dir: t.TempDir()})
+	p := ucTestPlugin(t.TempDir())
 	ts := newUCTestServer(t, p, false)
 	const root = Prefix
 
@@ -245,7 +285,7 @@ func TestHTTPStartAndViewPrivacy(t *testing.T) {
 	}
 
 	// 重新加载实例（模拟重启）：房间登记和对局都还在
-	p2 := New(Config{Dir: p.cfg.Dir})
+	p2 := ucTestPlugin(p.cfg.Dir)
 	if !p2.IsUCRoom("cv1") || !p2.IsUCRoom("cv2") {
 		t.Fatal("重新加载后房间登记丢了")
 	}
@@ -261,7 +301,7 @@ func TestHTTPStartAndViewPrivacy(t *testing.T) {
 
 // 四个人从开局、描述、投票（放逐一个平民）、下一轮，到找出卧底分出胜负，再来一局
 func TestHTTPGameFlow(t *testing.T) {
-	p := New(Config{Dir: t.TempDir()})
+	p := ucTestPlugin(t.TempDir())
 	ts := newUCTestServer(t, p, false)
 	const root = Prefix
 	ids := []string{"u1", "u2", "u3", "u4"}
@@ -279,7 +319,7 @@ func TestHTTPGameFlow(t *testing.T) {
 	if r := ucDo(t, ts, http.MethodPost, root+"/rooms", "u1", `{"conv_id":"cv1"}`); r.status != 200 {
 		t.Fatalf("POST rooms = %d %s", r.status, r.raw)
 	}
-	// 点「开始游戏」的人不在名单里也行（名单是群里的真人成员）；他拿不到词
+	// 点「开始游戏」的人是群成员但不在名单里也行（名单是群里的真人成员）；他拿不到词
 	g := ucGame(t, ucDo(t, ts, http.MethodPost, root+"/games", "u5", ucStartBody("cv1", ucNick, ids...)))
 	if ucNum(t, g, "alive") != 4 || g["me"] != "" {
 		t.Fatalf("开局后 alive=%v me=%v", g["alive"], g["me"])
@@ -402,7 +442,7 @@ func TestHTTPGameFlow(t *testing.T) {
 
 // 越权路径：旁观的人、投自己、阶段不对、没有对局
 func TestHTTPRejectedActions(t *testing.T) {
-	ts := newUCTestServer(t, New(Config{Dir: t.TempDir()}), false)
+	ts := newUCTestServer(t, ucTestPlugin(t.TempDir()), false)
 	const root = Prefix
 	ids := []string{"u1", "u2", "u3"}
 	ucDo(t, ts, http.MethodPost, root+"/rooms", "u1", `{"conv_id":"cv1"}`)
@@ -418,11 +458,11 @@ func TestHTTPRejectedActions(t *testing.T) {
 		return ucDo(t, ts, http.MethodPost, root+"/games/cv1/vote", who, string(b))
 	}
 
-	// 没有对局的房间
-	if r := ucDo(t, ts, http.MethodGet, root+"/games?conv_id=nope", "u1", ""); r.status != 200 || r.body["game"] != nil {
+	// 群成员看一个还没有对局的房间
+	if r := ucDo(t, ts, http.MethodGet, root+"/games?conv_id=cv2", "u1", ""); r.status != 200 || r.body["game"] != nil {
 		t.Fatalf("没有对局 = %d %s，应为 game=null", r.status, r.raw)
 	}
-	ucWantErr(t, ucDo(t, ts, http.MethodPost, root+"/games/nope/described", "u1", "{}"), http.StatusNotFound, "本房间还没有开始谁是卧底")
+	ucWantErr(t, ucDo(t, ts, http.MethodPost, root+"/games/cv2/described", "u1", "{}"), http.StatusNotFound, "本房间还没有开始谁是卧底")
 	if r := ucDo(t, ts, http.MethodPost, root+"/games/cv1/bogus", "u1", "{}"); r.status != http.StatusNotFound {
 		t.Fatalf("不认识的操作 = %d, want 404", r.status)
 	}
@@ -496,7 +536,7 @@ func TestHTTPGateAndBadRequests(t *testing.T) {
 	}
 
 	// 启用：请求本身有问题
-	p := New(Config{Dir: dir})
+	p := ucTestPlugin(dir)
 	ts := newUCTestServer(t, p, false)
 	ucWantErr(t, ucDo(t, ts, http.MethodDelete, root, "u1", ""), http.StatusMethodNotAllowed, "method not allowed")
 	ucWantErr(t, ucDo(t, ts, http.MethodPut, root, "u1", ""), http.StatusMethodNotAllowed, "method not allowed")
@@ -516,4 +556,94 @@ func TestHTTPGateAndBadRequests(t *testing.T) {
 	if p.IsUCRoom("cv1") || p.IsUCRoom("") {
 		t.Fatal("被拒的请求不该登记房间")
 	}
+}
+
+type ucCall struct{ m, p, body string }
+
+// 成员校验：不是这个群成员的人调用任何带会话的接口都是 403（别的群的成员、私聊、会话不存在都一样）；
+// 开局名单只能由群里现在的真人成员组成
+func TestHTTPMembership(t *testing.T) {
+	p := ucTestPlugin(t.TempDir())
+	ts := newUCTestServer(t, p, false)
+	const root = Prefix
+	// 针对 conv 的全部接口
+	allCallsOn := func(conv string) []ucCall {
+		return []ucCall{
+			{http.MethodGet, root + "?conv=" + conv, ""},
+			{http.MethodGet, root + "/games?conv_id=" + conv, ""},
+			{http.MethodGet, root + "/games?conv=" + conv, ""},
+			{http.MethodGet, root + "/games/" + conv, ""},
+			{http.MethodPost, root + "/rooms", `{"conv_id":"` + conv + `"}`},
+			{http.MethodPut, root + "/rooms", `{"conv_id":"` + conv + `"}`},
+			{http.MethodPost, root, ucStartBody(conv, ucNick, "u1", "u2", "u3")},
+			{http.MethodPost, root + "/games", ucStartBody(conv, ucNick, "u1", "u2", "u3")},
+			{http.MethodPost, root + "/games/" + conv + "/described", "{}"},
+			{http.MethodPost, root + "/games/" + conv + "/vote", `{"target":"u2"}`},
+		}
+	}
+	rejected := func(who, conv, what string) {
+		t.Helper()
+		for _, c := range allCallsOn(conv) {
+			r := ucDo(t, ts, c.m, c.p, who, c.body)
+			if r.status != http.StatusForbidden {
+				t.Fatalf("%s：%s %s = %d %s，应为 403", what, c.m, c.p, r.status, r.raw)
+			}
+			if got, _ := r.body["error"].(string); got != "无权访问该群聊" {
+				t.Fatalf("%s：%s %s 的原因 = %q, want 无权访问该群聊", what, c.m, c.p, got)
+			}
+		}
+	}
+	rejected("x1", "cv1", "不在任何群里的人")      // 陌生人
+	rejected("u3", "cv2", "别的群的成员")        // u3 在 cv1，不在 cv2
+	rejected("u1", "priv", "私聊的成员对私聊调用接口") // 私聊不是群聊
+	rejected("u1", "nope", "会话不存在")
+	for _, conv := range []string{"cv1", "cv2", "priv", "nope"} {
+		if p.IsUCRoom(conv) {
+			t.Fatalf("被拒的请求把 %s 登记成了房间", conv)
+		}
+	}
+
+	// 群成员照常可用；面板刷新的返回里带着群现在的成员（面板按它列开局玩家）
+	if r := ucDo(t, ts, http.MethodPost, root+"/rooms", "u1", `{"conv_id":"cv1"}`); r.status != 200 {
+		t.Fatalf("成员登记房间 = %d %s", r.status, r.raw)
+	}
+	if r := ucDo(t, ts, http.MethodGet, root+"?conv=cv1", "s1", ""); r.status != 200 || r.body["uc"] != true || r.body["game"] != nil {
+		t.Fatalf("群成员看开局面板 = %d %s", r.status, r.raw)
+	}
+	if r := ucDo(t, ts, http.MethodGet, root+"?conv=cv1", "s1", ""); r.body["members"] == nil || len(r.body["members"].([]any)) != len(ucRooms["cv1"].members) ||
+		!strings.Contains(r.raw, `"is_bot":true`) || !strings.Contains(r.raw, `"id":"bot"`) {
+		t.Fatalf("面板刷新没有带全群成员: %s", r.raw)
+	}
+
+	// 开局名单里有群外的人、机器人、重复的人：拒掉，也不留下对局
+	for _, bad := range []struct {
+		ids  []string
+		want string
+	}{
+		{[]string{"u1", "u2", "x1"}, "玩家名单里有不是这个群成员的人"},
+		{[]string{"u1", "x1", "u3"}, "玩家名单里有不是这个群成员的人"},
+		{[]string{"u1", "u2", "bot"}, "机器人不参与：玩家名单里有机器人"},
+		{[]string{"u1", "u2", "u1"}, "玩家名单里有重复的人"},
+		{[]string{"u1", "u2", ""}, "玩家名单里有不是这个群成员的人"},
+	} {
+		ucWantErr(t, ucDo(t, ts, http.MethodPost, root+"/games", "u1", ucStartBody("cv1", ucNick, bad.ids...)),
+			http.StatusBadRequest, bad.want)
+	}
+	if r := ucDo(t, ts, http.MethodGet, root+"?conv=cv1", "u1", ""); r.body["game"] != nil {
+		t.Fatalf("被拒的开局留下了对局: %s", r.raw)
+	}
+
+	// 昵称以群成员为准，不用请求里给的
+	g := ucGame(t, ucDo(t, ts, http.MethodPost, root+"/games", "u1",
+		`{"conv_id":"cv1","players":[{"id":"u1","nickname":"冒名顶替"},{"id":"u2","nickname":""},{"id":"u3"}]}`))
+	for i, want := range []string{"甲", "乙", "丙"} {
+		if got := ucPlayerRow(t, g, []string{"u1", "u2", "u3"}[i])["nickname"]; got != want {
+			t.Fatalf("玩家 %d 的昵称 = %v, want %s", i, got, want)
+		}
+	}
+
+	// 基座没有注入 Members：带会话的接口一律拒绝
+	bare := newUCTestServer(t, New(Config{Dir: t.TempDir()}), false)
+	ucWantErr(t, ucDo(t, bare, http.MethodGet, root+"?conv=cv1", "u1", ""), http.StatusForbidden, "无权访问该群聊")
+	ucWantErr(t, ucDo(t, bare, http.MethodPost, root+"/rooms", "u1", `{"conv_id":"cv1"}`), http.StatusForbidden, "无权访问该群聊")
 }

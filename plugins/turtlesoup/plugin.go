@@ -71,6 +71,9 @@ type Config struct {
 	DB *sql.DB
 	// Dir 基座数据目录（文件模式持久化位置）。
 	Dir string
+	// Members 由基座注入：校验 userID 是不是 convID 这个群的成员（会话不存在、不是群聊、
+	// 不是成员时返回错误）。登记房间和之后所有针对这个房间的接口都先过它；没有注入时一律拒绝。
+	Members func(convID, userID string) error
 }
 
 type Plugin struct {
@@ -247,9 +250,12 @@ func (p *Plugin) saveFile(fd *fileData) error {
 	return os.Rename(tmp, p.jsonPath())
 }
 
-var errStoryNotFound = errors.New("故事本不存在")
-var errGameNotFound = errors.New("本房间还没有开始海龟汤")
-var errNotHost = errors.New("只有主持人可以执行该操作")
+var (
+	errStoryNotFound = errors.New("故事本不存在")
+	errGameNotFound  = errors.New("本房间还没有开始海龟汤")
+	errNotHost       = errors.New("只有主持人可以执行该操作")
+	errNotMember     = errors.New("无权访问该群聊")
+)
 
 // listStories 返回谜面列表（永不含谜底）。
 func (p *Plugin) listStories(ownerID string) ([]Story, error) {
@@ -400,6 +406,11 @@ func (p *Plugin) createGame(convID, storyID, userID string) (Game, error) {
 	}
 	fd.Games[convID] = &g
 	return g, p.saveFile(fd)
+}
+
+// isMember 调用者是不是这个群的成员（基座注入的 Members 回调）。没有注入时一律当成不是成员。
+func (p *Plugin) isMember(convID, userID string) bool {
+	return p.cfg.Members != nil && p.cfg.Members(convID, userID) == nil
 }
 
 // RegisterSoupRoom 标记房间为海龟汤房间（抽屉面板可用性的依据）。
@@ -608,6 +619,10 @@ func (p *Plugin) handleSub(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "conv_id 不能为空", http.StatusBadRequest)
 			return
 		}
+		if !p.isMember(req.ConvID, user) {
+			http.Error(w, errNotMember.Error(), http.StatusForbidden)
+			return
+		}
 		if err := p.RegisterSoupRoom(req.ConvID); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -621,6 +636,10 @@ func (p *Plugin) handleSub(w http.ResponseWriter, r *http.Request) {
 			convID := strings.TrimSpace(r.URL.Query().Get("conv_id"))
 			if convID == "" {
 				writeJSONOK(w, map[string]any{"game": nil})
+				return
+			}
+			if !p.isMember(convID, user) {
+				http.Error(w, errNotMember.Error(), http.StatusForbidden)
 				return
 			}
 			g, gerr := p.gameFor(convID, user)
@@ -645,6 +664,10 @@ func (p *Plugin) handleSub(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, "conv_id 与 story_id 不能为空", http.StatusBadRequest)
 				return
 			}
+			if !p.isMember(req.ConvID, user) {
+				http.Error(w, errNotMember.Error(), http.StatusForbidden)
+				return
+			}
 			g, err := p.createGame(req.ConvID, req.StoryID, user)
 			if err != nil {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -652,6 +675,10 @@ func (p *Plugin) handleSub(w http.ResponseWriter, r *http.Request) {
 			}
 			writeJSONOK(w, map[string]any{"game": g})
 		case len(parts) == 3 && parts[2] == "end" && r.Method == http.MethodPost:
+			if !p.isMember(parts[1], user) {
+				http.Error(w, errNotMember.Error(), http.StatusForbidden)
+				return
+			}
 			g, err := p.endGame(parts[1], user)
 			if errors.Is(err, errNotHost) {
 				http.Error(w, err.Error(), http.StatusForbidden)
