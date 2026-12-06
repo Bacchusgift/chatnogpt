@@ -6,6 +6,7 @@
  *   BIN=/path/to/chatnogpt node scripts/verify/web-next-e2e.mjs
  *   SHOTS=/某个目录 node scripts/verify/web-next-e2e.mjs   # 截图存到这里（默认 web-next/.tmp/shots-next/）
  *   PAUSE=400 node scripts/verify/web-next-e2e.mjs         # 每步之间停一下，看着它跑（调试用）
+ *   DEBUG=1 node scripts/verify/web-next-e2e.mjs           # 出错时多打一些诊断（焦点去了哪、页面里有哪些弹窗、连接和事件）
  *
  * 也可以让 Go 测试来带着跑（那时服务端和假模型都由测试起，假模型是 httptest 的，还会先铺几段日期不同的会话）：
  *   CHATNOGPT_E2E_NEXT=1 go test -run TestWebNextEndToEnd .
@@ -131,6 +132,51 @@ function TRACE_SCROLL() {
   };
 }
 /**
+ * 思考伪装·最高档的看守：页面里每一帧都查一遍（思考强度是「最高」的时候才查），记在 window.__guard 里。
+ *  - 消息正文只能待在盖着的伪装块里（.cx-stack.is-covered）：对话区里露着一段不在伪装块里的正文 = 漏了
+ *  - 圆孔同一时刻只能亮一个
+ *  - 每 250 毫秒再按计算样式核一遍：没亮圆孔的伪装块，原文层必须是藏着的，密文层必须画着
+ * 每个窗口一打开就装上，所以「刷新以后第一帧就是密文」也查得到。
+ */
+function COVER_GUARD() {
+  const g = (window.__guard = { frames: 0, bad: 0, why: {}, maxLit: 0 });
+  const note = why => {
+    g.bad++;
+    g.why[why] = (g.why[why] || 0) + 1;
+  };
+  let last = 0;
+  const loop = () => {
+    if (document.querySelector('.cx-work[data-effort="max"]')) {
+      g.frames++;
+      // 撤回的那一句是占位的话，不是正文
+      const loose = document.querySelector('.cx-stage-body .cx-text:not(.cx-stack .cx-text):not(.is-recalled)');
+      if (loose && loose.getClientRects().length && getComputedStyle(loose).visibility !== 'hidden') note('正文露在伪装块外面');
+      const lit = document.querySelectorAll('.cx-stack.is-reveal, .cx-stack.is-flash');
+      if (lit.length > 1) note('同时亮着多个圆孔');
+      g.maxLit = Math.max(g.maxLit, lit.length);
+      const now = performance.now();
+      if (now - last > 250) {
+        last = now;
+        for (const st of document.querySelectorAll('.cx-msg .cx-stack.is-covered')) {
+          const on = st.classList.contains('is-reveal') || st.classList.contains('is-flash');
+          const real = st.querySelector('.cx-real');
+          const cover = st.querySelector('.cx-cover');
+          if (real && getComputedStyle(real).visibility !== 'hidden' && !on) {
+            note('原文层没藏住');
+            break;
+          }
+          if (cover && getComputedStyle(cover).display === 'none') {
+            note('密文层没画出来');
+            break;
+          }
+        }
+      }
+    }
+    requestAnimationFrame(loop);
+  };
+  requestAnimationFrame(loop);
+}
+/**
  * 调试连接用（DEBUG 的时候才注入）：在页面里记下 WebSocket 的开合、收到的事件、取消息和取会话列表的请求，什么时候发生的。
  * 只存在页面里；哪一步出错时把最后几十条打印出来。
  */
@@ -188,6 +234,7 @@ async function newPage(who, mobile = false) {
   await page.setViewport(mobile ? { width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true } : { width: 1440, height: 900 });
   watch(page, who);
   await page.evaluateOnNewDocument(TRACE_SCROLL);
+  await page.evaluateOnNewDocument(COVER_GUARD);
   if (process.env.DEBUG) await page.evaluateOnNewDocument(TRACE_NET);
   livePages.set(who, page);
   page.on('close', () => livePages.delete(who));
@@ -1570,15 +1617,26 @@ try {
     if (process.env.DEBUG) say(`  〔调试〕打字记录 ${tx0.length} 条，头几条 ${JSON.stringify(tx0.slice(0, 5))}`);
     check(tx0.length >= 60 && afterMark0.length >= 2 && afterMark0.every(g => g >= 110) && med(plain0) < 60, '⑥ 句号之后停顿至少 110 毫秒，别的地方不停', `句末后 ${afterMark0.join('/')} 毫秒；平常 ${med(plain0)} 毫秒`);
 
-    // ③ 连发三条：一次只播一条，严格按先后来
+    // ③ 连发三条：一次只播一条，严格按先后来。
+    // 隔 1.5 秒发一条：机器人正忙着的那一小会儿里新来的消息，服务端会并进同一轮（它的规矩）；隔得太近，三条会并成两条
     await reset();
     const base3 = await botSays(A);
     await send(A, '连发1');
-    await sleep(900);
+    await sleep(1500);
     await send(A, '连发2');
-    await sleep(900);
+    await sleep(1500);
     await send(A, '连发3');
-    await waitBots(A, base3 + 2, '三条回复都到了', 30000);
+    const botConv3 = (await apiAs(A, 'GET', '/api/conversations')).json.conversations.find(c => c.peer_id === state.botID)?.id;
+    try {
+      await waitBots(A, base3 + 2, '三条回复都到了', 30000);
+    } catch (e) {
+      const shown = await A.evaluate(() => [...document.querySelectorAll('.cx-msg-ai')].slice(-4).map(e => (e.querySelector('.cx-real .cx-text, .cx-text')?.textContent ?? '').slice(0, 3))).catch(() => []);
+      const served = await apiAs(A, 'GET', `/api/conversations/${botConv3}/messages`)
+        .then(r => (r.json.messages ?? []).filter(m => m.sender_id === state.botID).slice(-6).map(m => m.content.slice(0, 3)).join(' '))
+        .catch(() => '（取不到）');
+      say(`  〔诊断〕界面上最后几条：${shown.join(' ')}；服务端最后几条：${served}`);
+      throw e;
+    }
     await waitIdle('三条都打完', 30000);
     const s3 = await snapshot();
     const d3 = digest(s3);
@@ -1714,7 +1772,7 @@ try {
       // 断开的这十几秒里它想完了（假模型想 12 秒）、也回了，只是这条消息没送到
       await sleep(14500);
       const gone = await probe();
-      check(gone.count === base && !gone.typing, '断开期间：那条回复没送到，界面上没有多出半句', `多了 ${gone.count - base} 条`);
+      check(gone.count === base && !gone.typing, '断开期间：那条回复没送到，界面上没有多出半句', gone.count === base ? '' : `多了 ${gone.count - base} 条，最后一条是「${(await lastBubble()).text.slice(0, 24)}」`);
       await shot(A, '53-a-play-offline-thinking');
       await cdp.send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
       // 重新连上以后的这几秒里盯着：那条回复出现的时候是不是一上来就完整的，只出现一次；出现以后思考行要收起
@@ -1879,6 +1937,253 @@ try {
     check((await countIn(A, '引用着回你一句')) === 1, '关掉以后显示真实对话');
     await A.mouse.click(700, 150);
     await sleep(500);
+  });
+
+  // ================= 思考伪装·最高档收尾（第 4 步） =================
+  await run('思考伪装·最高档收尾：规则逐条过，会露出原文的地方逐个看', async () => {
+    const rowAB = `[data-shot="conv-${state.convAB}"]`;
+    /** 看守记下的数（页面里每一帧都在查，见 COVER_GUARD） */
+    const guardState = (page = A) =>
+      page.evaluate(() => {
+        const g = window.__guard ?? {};
+        return { frames: g.frames ?? 0, bad: g.bad ?? 0, maxLit: g.maxLit ?? 0, why: Object.entries(g.why ?? {}).map(([k, v]) => `${k}×${v}`).join('，') };
+      });
+    const resetGuard = () => A.evaluate(() => { if (window.__guard) Object.assign(window.__guard, { frames: 0, bad: 0, why: {}, maxLit: 0 }); });
+    /** 最后几十条别人消息上的密文，按先后连起来。同一条消息在任何一次刷新下都该是同一段 */
+    const seals = () => A.evaluate(() => [...document.querySelectorAll('.cx-msg-ai .cx-stack.is-covered .cx-cover .cx-text')].slice(-40).map(e => e.textContent).join('\n'));
+    /** 最后一条别人（ai）或者自己（own）的消息那一块：位置、外面写的、里面是什么 */
+    const lastStack = role =>
+      A.evaluate(r => {
+        const el = [...document.querySelectorAll(r === 'own' ? '.cx-msg-own' : '.cx-msg-ai')].at(-1);
+        const st = el?.querySelector('.cx-stack');
+        if (!st) return null;
+        el.scrollIntoView({ block: 'center' });
+        const b = st.getBoundingClientRect();
+        const real = st.querySelector('.cx-real');
+        const img = real?.querySelector('img');
+        const coverText = st.querySelector('.cx-cover')?.textContent.replace(/\s+/g, ' ') ?? '';
+        return {
+          x: b.left + Math.min(b.width / 2, 100), y: b.top + b.height / 2, bx: b.left, by: b.top, w: b.width, h: b.height,
+          cover: coverText.slice(0, 90),
+          /** 外面那一层里有没有 [image]（密文有一两百个字，[image] 在最后，不能只看开头） */
+          hasMark: /\[image\]/.test(coverText),
+          real: real?.textContent.replace(/\s+/g, ' ').slice(0, 60) ?? '',
+          hasImg: !!img,
+          imgShown: img ? getComputedStyle(img).visibility !== 'hidden' : null,
+          matte: !!st.querySelector('.cx-matte'),
+        };
+      }, role);
+
+    await openConv(A, NAME_B, state.convAB);
+    await ensureUncovered(A);
+    resetGuard();
+    // 开关存本机；文稿从服务端取；光圈的可见度可调
+    await openTool(A, 'tool-effort');
+    await clickReal(A, '.ant-segmented-item', '最高', '思考强度');
+    await until(A, () => document.querySelector('.cx-work')?.getAttribute('data-effort') === 'max' && !!document.querySelector('.cx-msg-ai .cx-stack.is-covered'), '切成密文', 8000);
+    check((await A.evaluate(() => localStorage.getItem('cngp_effort'))) === 'max', '开关存在本机：cngp_effort = max');
+    check(await A.evaluate(() => performance.getEntriesByType('resource').some(e => e.name.includes('/api/cover-lines'))), '密文的文稿从服务端取（/api/cover-lines）');
+    const track = () =>
+      A.evaluate(() => { const r = document.querySelector('.cx-pop-foot-slider .ant-slider').getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; });
+    {
+      const t = await track();
+      await A.mouse.click(t.x + t.w * 0.4, t.y + t.h / 2);
+      await sleep(500);
+      const opacity = await A.evaluate(() => ({ stored: localStorage.getItem('cngp_reveal_opacity'), label: document.querySelector('.cx-pop-foot-slider .cngp-tabular')?.textContent.trim() ?? '' }));
+      check(opacity.stored === '40' && opacity.label === '40%', '圆孔光圈的可见度可调，也存在本机（cngp_reveal_opacity）', JSON.stringify(opacity));
+    }
+    // 侧栏的空处点一下，收起那一块
+    await A.mouse.click(150, 650);
+    await sleep(500);
+    // 悬停：圆孔里是原文，光圈按设定的可见度亮；这块的位置和大小不变
+    const mark = await lastStack('ai');
+    await A.mouse.move(mark.x, mark.y, { steps: 6 });
+    await until(A, () => !!document.querySelector('.cx-stack.is-reveal'), '圆孔亮了', 5000);
+    await sleep(400);
+    const litNow = await A.evaluate(() => {
+      const s = document.querySelector('.cx-stack.is-reveal');
+      const torch = document.querySelector('.cx-torch');
+      const b = s.getBoundingClientRect();
+      return {
+        torch: !!torch?.classList.contains('is-on'),
+        opacity: torch ? getComputedStyle(torch).opacity : '',
+        shown: getComputedStyle(s.querySelector('.cx-real')).visibility === 'visible',
+        x: b.left,
+        y: b.top,
+        w: b.width,
+        h: b.height,
+      };
+    });
+    check(litNow.shown && litNow.torch && Math.abs(parseFloat(litNow.opacity) - 0.4) < 0.06, '鼠标移上去：圆孔里是原文，光圈按刚才设的 40% 亮', JSON.stringify(litNow));
+    const markRect = { x: mark.bx, y: mark.by, w: mark.w, h: mark.h };
+    check(['x', 'y', 'w', 'h'].every(k => Math.abs(litNow[k] - markRect[k]) <= 1), '悬停前后这块的位置和大小不变（原文一直参与排版）', `位置挪了 ${(litNow.x - markRect.x).toFixed(1)}、${(litNow.y - markRect.y).toFixed(1)}，大小 ${markRect.w.toFixed(0)}×${markRect.h.toFixed(0)} → ${litNow.w.toFixed(0)}×${litNow.h.toFixed(0)}`);
+    await shot(A, '65-a-cover-hover-40');
+    await A.mouse.move(700, 832);
+    await sleep(400);
+    // 光圈调回 100%
+    await openTool(A, 'tool-effort');
+    {
+      const t = await track();
+      await A.mouse.click(t.x + t.w - 2, t.y + t.h / 2);
+      await sleep(400);
+    }
+    await A.mouse.click(150, 650);
+    await sleep(500);
+
+    // 图片：自己发的（带一句话）外面是 [image]，悬停才展开；别人发来的盖着，只能用圆孔看，点不开放大
+    await openConv(B, NAME_A, state.convAB);
+    const input = await A.$('.cx-sender input[type="file"]');
+    await input.uploadFile(sampleImage());
+    await until(A, () => !!document.querySelector('.cx-att .ant-file-card'), '待发送的图片');
+    await typeIn(A, '这张图附带一句话');
+    await tap(A, '[data-shot="send"]');
+    await until(A, () => !![...document.querySelectorAll('.cx-msg-own .cx-stack')].at(-1)?.querySelector('img'), '带图的那条发出去', 15000);
+    await sleep(600);
+    const own = await lastStack('own');
+    const CAPTION = '这张图附带一句话';
+    check(!!own && own.hasImg && own.imgShown === false && own.cover.includes('[image]') && !own.cover.includes(CAPTION) && Array.from(own.cover.replace(' [image]', '')).length === CAPTION.length, '自己发的图片（带一句话）：外面是一样长的密文加 [image]，图片藏在一层里', own?.cover ?? '');
+    const inputB = await B.$('.cx-sender input[type="file"]');
+    await inputB.uploadFile(sampleImage());
+    await until(B, () => !!document.querySelector('.cx-att .ant-file-card'), '乙那边待发送的图片');
+    await tap(B, '[data-shot="send"]');
+    await until(A, () => !!document.querySelector('.cx-msg-ai .cx-stack .cx-matte'), '甲这边收到带图的消息', 15000);
+    await sleep(800);
+    const peer = await lastStack('ai');
+    check(!!peer && peer.hasImg && peer.matte && peer.imgShown === false && peer.hasMark && !peer.real.trim(), '别人发来的图片：外面是密文加 [image]，原图藏在一层里', peer?.cover ?? '');
+    await A.mouse.move(700, 832);
+    await sleep(300);
+    await A.mouse.click(peer.x, peer.y);
+    await sleep(700);
+    const opened = await A.evaluate(() => { const img = document.querySelector('.ant-image-preview-img'); return !!img && img.getClientRects().length > 0; });
+    check(!opened, '别人的图片：最高档下点不开原图，只能用圆孔看');
+    await A.mouse.move(peer.x, peer.y, { steps: 6 });
+    await until(A, () => !!document.querySelector('.cx-stack.is-reveal'), '圆孔亮了', 5000);
+    await shot(A, '66-a-cover-images');
+    await A.mouse.move(700, 832);
+    await sleep(300);
+
+    // 搜索结果：最高档下是原文。旧界面这里也没盖住，等拍板，这一轮不改，只记一笔
+    await A.keyboard.down('Control');
+    await A.keyboard.press('p');
+    await A.keyboard.up('Control');
+    await until(A, () => !!document.querySelector('.cx-search'), '搜索面板');
+    await clickReal(A, '.cx-search-bar .ant-segmented-item', '当前会话', '范围');
+    await A.type('.cx-search-input input', '附带一句');
+    await until(A, () => document.querySelectorAll('.cx-search-hit').length >= 1, '搜到带图那条', 10000);
+    const hitText = await textOf(A, '.cx-search-hit');
+    await shot(A, '67-a-cover-search');
+    await A.keyboard.press('Escape');
+    await until(A, () => !document.querySelector('.cx-search'), '面板关上');
+    await sleep(300);
+    say(`  （记一笔，这一轮不改）最高档下搜索结果里是原文：${hitText.replace(/\s+/g, ' ').slice(0, 50)}`);
+
+    // 编辑自己发过的消息：编辑框里是自己那句的原文（旧界面也是这样，记一笔）
+    await hoverBubble(A, 'own', CAPTION);
+    await action(A, 'edit').catch(() => action(A, '编辑'));
+    await until(A, () => !!document.querySelector('.cx-edit textarea'), '原位编辑');
+    await sleep(300);
+    const editing = await A.evaluate(() => document.querySelector('.cx-edit textarea')?.value ?? '');
+    await shot(A, '68-a-cover-edit-own');
+    say(`  （记一笔，这一轮不改）最高档下编辑自己那条时，编辑框里是自己的原文：${editing}`);
+    await clickReal(A, '.cx-edit .ant-btn', '取消', '取消编辑');
+    await sleep(400);
+
+    // 机器人名册卡片上的摘要：也是密文
+    await tap(A, '[data-shot="nav-bots"]');
+    await until(A, () => !!document.querySelector('[data-shot="bots-page"]'), '机器人名册');
+    await sleep(700);
+    const cardLast = await A.evaluate(() => [...document.querySelectorAll('.cx-bot-card-last .cngp-ellipsis')].map(e => e.textContent));
+    check(cardLast.length > 0 && cardLast.every(t => !t.includes('再问一句') && t !== '还没有聊过'), '机器人名册卡片上的摘要也是密文', cardLast.join(' / ').slice(0, 70));
+    await shot(A, '69-a-cover-bots');
+    await tap(A, '[aria-label="返回聊天"]');
+    await sleep(600);
+    check(!(await A.title()).includes(CAPTION), '窗口标题里不带消息内容', await A.title());
+    // 浏览器自带的「在页面里查找」：找得到密文里的词，找不到被盖住的原文
+    {
+      const found = await A.evaluate(word => ({ plain: window.find(word), cipher: ['灰度发布', '先梳理请求', '接口鉴权', '版本切换', '缓存失效', '性能分析', '消息发送', '异步任务'].some(w => window.find(w)) }), CAPTION);
+      check(!found.plain && found.cipher, '浏览器自带的「页面内查找」：找得到密文，找不到被盖住的原文', JSON.stringify(found));
+    }
+
+    // ② 同一条消息刷新十次密文一致；刷新以后第一帧就是密文（看守从页面一打开就在看）
+    const first = await seals();
+    const seenBefore = await guardState();
+    let badAll = seenBefore.bad;
+    let maxLitAll = seenBefore.maxLit;
+    let framesAll = seenBefore.frames;
+    let whyAll = seenBefore.why;
+    let same = true;
+    for (let i = 0; i < 10; i++) {
+      await A.reload({ waitUntil: 'domcontentloaded' });
+      await authed(A);
+      await openConv(A, NAME_B, state.convAB);
+      await sleep(700);
+      const g = await guardState();
+      // 刷新把看守的计数清零了，所以各次刷新的数自己累加
+      badAll += g.bad;
+      maxLitAll = Math.max(maxLitAll, g.maxLit);
+      framesAll += g.frames;
+      whyAll = whyAll || g.why;
+      if ((await seals()) !== first) same = false;
+    }
+    check(first.split('\n').length >= 10 && same, '② 同一段消息刷新十次，密文每一次都一样', `${first.split('\n').length} 条`);
+    check(badAll === 0, '刷新以后历史消息直接是密文：十次刷新，从第一帧起没有露出过原文', badAll ? `露了 ${badAll} 次：${whyAll}` : '');
+
+    // ④ 触屏：按一下亮起来，大约 1.6 秒后熄灭
+    const T = await newPage('触', true);
+    await T.goto(BASE + '/', { waitUntil: 'domcontentloaded' });
+    await until(T, () => !!document.querySelector('.cx-auth-form'), '登录页');
+    await fillLogin(T, NAME_A, 'password123');
+    await tap(T, '.cx-auth-submit');
+    await authed(T);
+    await sleep(1500);
+    await openTool(T, 'tool-effort');
+    await clickReal(T, '.ant-segmented-item', '最高', '思考强度');
+    await until(T, () => document.querySelector('.cx-work')?.getAttribute('data-effort') === 'max', '手机上切成密文', 8000);
+    await T.touchscreen.tap(200, 120);
+    await sleep(500);
+    await tap(T, '[data-shot="menu"]');
+    await until(T, () => !!document.querySelector('.cx-side-drawer .cx-sidebar'), '侧栏抽屉');
+    await sleep(600);
+    await T.evaluate(sel => document.querySelector(sel)?.click(), rowAB);
+    await until(T, name => document.querySelector('[data-shot="head-title"]')?.textContent.trim() === name, '手机上打开和乙的会话', 10000, NAME_B);
+    await sleep(1200);
+    const spot = await T.evaluate(() => {
+      const st = [...document.querySelectorAll('.cx-msg-ai .cx-stack.is-covered')].find(e => { const b = e.getBoundingClientRect(); return b.top > 120 && b.bottom < innerHeight - 140 && b.height > 20; });
+      if (!st) return null;
+      const b = st.getBoundingClientRect();
+      return { x: b.left + Math.min(b.width / 2, 90), y: b.top + Math.min(b.height / 2, 14) };
+    });
+    check(!!spot, '触屏：屏幕上有一块盖着的消息');
+    if (spot) {
+      const t0 = Date.now();
+      await T.touchscreen.tap(spot.x, spot.y);
+      const soon = await T.evaluate(() => document.querySelectorAll('.cx-stack.is-flash').length);
+      await T.screenshot({ path: path.join(SHOTS, '6a-m-cover-flash.png') });
+      let litMs = 0;
+      for (let i = 0; i < 80; i++) {
+        if (!(await T.evaluate(() => !!document.querySelector('.cx-stack.is-flash')))) break;
+        litMs = Date.now() - t0;
+        await sleep(50);
+      }
+      check(soon >= 1 && litMs >= 1100 && litMs <= 2400, '④ 触屏按一下：圆孔亮起来，大约 1.6 秒后熄灭', `${soon ? '亮了' : '没亮'}，亮了 ${litMs} 毫秒`);
+    }
+    // 触屏那个窗口里的看守：从打开到按完，也没有露出过原文
+    const guardT = await guardState(T);
+    check(guardT.frames > 30 && guardT.bad === 0, '手机上全程也没有一帧露出原文', `${guardT.frames} 帧，问题 ${guardT.bad ? guardT.why : '无'}`);
+    await T.close();
+
+    // ① 全程没有一帧露出整屏原文（刷新会把看守的计数清零，所以各段自己累加）
+    await A.bringToFront();
+    const guard = await guardState();
+    badAll += guard.bad;
+    maxLitAll = Math.max(maxLitAll, guard.maxLit);
+    framesAll += guard.frames;
+    whyAll = whyAll || guard.why;
+    check(guard.frames > 60 && badAll === 0 && maxLitAll === 1, '① 全程（悬停、收图、搜索、刷新）没有一帧露出整屏原文，圆孔同一时刻只亮一个', `${framesAll} 帧，问题 ${badAll ? whyAll : '无'}，同时亮的圆孔最多 ${maxLitAll} 个`);
+    // ⑤ 关掉以后恢复
+    await ensureUncovered(A);
+    check((await countIn(A, CAPTION)) >= 1 && !(await A.evaluate(() => !!document.querySelector('.cx-stack.is-covered'))), '⑤ 关掉以后恢复真实对话（文字和图片都回来）');
+    await shot(A, '69b-a-cover-off-again');
   });
 
   // ================= 侧栏的三种状态（B2） =================
