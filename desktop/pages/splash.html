@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="zh-CN" style="--bg:{{BG}}; --fg:{{FG}}; --fg-dim:{{FG_DIM}}; --accent:{{ACCENT}}; --font:{{FONT}}">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>{{NAME}}</title>
+<style>
+  html, body { height: 100%; margin: 0; }
+  body {
+    /* 整个启动画面都可以用来拖动窗口 */
+    -webkit-app-region: drag;
+    overflow: hidden;
+    user-select: none;
+    display: grid;
+    place-items: center;
+    color: var(--fg);
+    font-family: var(--font);
+    background:
+      /* 顶角的紫色光晕、底角的蓝色光晕，再点几颗很淡的星 */
+      radial-gradient(1.5px 1.5px at 12% 32%, rgba(255, 255, 255, .50) 50%, transparent 54%),
+      radial-gradient(1px 1px at 27% 71%, rgba(255, 255, 255, .38) 50%, transparent 54%),
+      radial-gradient(1.5px 1.5px at 44% 18%, rgba(255, 255, 255, .30) 50%, transparent 54%),
+      radial-gradient(1px 1px at 63% 83%, rgba(255, 255, 255, .34) 50%, transparent 54%),
+      radial-gradient(1.5px 1.5px at 81% 27%, rgba(255, 255, 255, .44) 50%, transparent 54%),
+      radial-gradient(1px 1px at 92% 62%, rgba(255, 255, 255, .32) 50%, transparent 54%),
+      radial-gradient(1px 1px at 8% 86%, rgba(255, 255, 255, .28) 50%, transparent 54%),
+      radial-gradient(60% 50% at 14% -6%, rgba(104, 72, 168, .38), transparent 64%),
+      radial-gradient(56% 48% at 90% 106%, rgba(58, 94, 196, .30), transparent 64%),
+      var(--bg);
+  }
+  .stage { text-align: center; }
+  .brand {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    font-size: 30px;
+    font-weight: 700;
+    letter-spacing: -.4px;
+  }
+  .brand svg { width: 32px; height: 32px; display: block; }
+  .spinner {
+    width: 22px;
+    height: 22px;
+    margin: 34px auto 0;
+    border-radius: 50%;
+    border: 2px solid rgba(255, 255, 255, .10);
+    border-top-color: var(--accent);
+    animation: spin .9s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(1turn); } }
+  .hint {
+    position: relative;
+    height: 20px;
+    margin-top: 16px;
+    font-size: 13px;
+    color: var(--fg-dim);
+  }
+  /* 连了十秒还没连上，换一句更贴近实际情况的提示 */
+  .hint span { display: block; }
+  .hint .slow { position: absolute; inset: 0; opacity: 0; animation: appear .5s ease 10s forwards; }
+  .hint .first { animation: appear .5s ease 10s forwards reverse; }
+  @keyframes appear { from { opacity: 0; } to { opacity: 1; } }
+</style>
+</head>
+<body>
+  <div class="stage">
+    <div class="brand">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 4 26.39 10v12L16 28 5.61 22V10Z" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"/></svg>
+      <span>{{NAME}}</span>
+    </div>
+    <div class="spinner" role="status" aria-label="正在加载"></div>
+    <p class="hint"><span class="first">正在连接…</span><span class="slow">网络有点慢，还在连接…</span></p>
+  </div>
+</body>
+</html>
