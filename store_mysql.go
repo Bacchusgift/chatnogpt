@@ -536,7 +536,8 @@ func (s *dbStore) ListConvs(userID string) []convSummary {
 	rows, err := s.db.Query(`SELECT c.id, cm.title, c.code, c.kind, c.created_at, cm.unread_count, cm.project_id,
 		COALESCE((SELECT MAX(m.ts) FROM messages m WHERE m.conv_id=c.id), 0) AS last_ts,
 		(SELECT m.id FROM messages m WHERE m.conv_id=c.id ORDER BY m.ts DESC, m.id DESC LIMIT 1) AS last_msg_id,
-		(SELECT COUNT(*) FROM conv_members x WHERE x.conv_id=c.id) AS member_count, cm.archived_at, cm.pinned_at
+		(SELECT COUNT(*) FROM conv_members x WHERE x.conv_id=c.id) AS member_count, cm.archived_at, cm.pinned_at,
+		c.title AS orig_title
 		FROM convs c JOIN conv_members cm ON cm.conv_id=c.id AND cm.user_id=? AND cm.deleted_at=0`, userID)
 	if err != nil {
 		return []convSummary{}
@@ -544,7 +545,7 @@ func (s *dbStore) ListConvs(userID string) []convSummary {
 	defer rows.Close()
 	out := []convSummary{}
 	type row0 struct {
-		id, title, code               string
+		id, title, code, origTitle    string
 		kind                          int
 		createdAt, lastTS, archivedAt int64
 		memberCount, unreadCount      int
@@ -555,12 +556,13 @@ func (s *dbStore) ListConvs(userID string) []convSummary {
 	for rows.Next() {
 		var r row0
 		if err := rows.Scan(&r.id, &r.title, &r.code, &r.kind, &r.createdAt, &r.unreadCount, &r.projectID, &r.lastTS, &r.lastMsgID,
-			&r.memberCount, &r.archivedAt, &r.pinnedAt); err != nil {
+			&r.memberCount, &r.archivedAt, &r.pinnedAt, &r.origTitle); err != nil {
 			continue
 		}
 		out = append(out, convSummary{ID: r.id, Title: r.title, Code: r.code, Kind: r.kind,
 			MemberCount: r.memberCount, CreatedAt: r.createdAt, LastTS: r.lastTS, UnreadCount: r.unreadCount,
-			ArchivedAt: r.archivedAt, ProjectID: r.projectID, LastMsgID: r.lastMsgID.String, PinnedAt: r.pinnedAt})
+			ArchivedAt: r.archivedAt, ProjectID: r.projectID, LastMsgID: r.lastMsgID.String, PinnedAt: r.pinnedAt,
+			TitleCustom: r.title != r.origTitle})
 	}
 	for i := range out {
 		var botDeleted bool

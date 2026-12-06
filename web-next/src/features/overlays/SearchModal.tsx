@@ -3,6 +3,7 @@ import { Empty, Input, Modal, Segmented } from 'antd';
 import { SearchOutlined } from '@ant-design/icons';
 import { api, errMsg } from '../../api/http';
 import { app, flashMessage, MODE } from '../../store/app';
+import { convName } from '../chat/display';
 import { useModal } from '../ui/ModalTitle';
 
 const cls = (...parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join(' ');
@@ -44,7 +45,7 @@ async function searchServer(scope: Scope, convId: string | null, needle: string)
   const convs = app.get().convs;
   return (d.hits ?? []).map(h => ({
     convId: h.conv_id,
-    convTitle: convs.find(c => c.id === h.conv_id)?.title ?? h.title,
+    convTitle: convName(convs.find(c => c.id === h.conv_id), app.get().bots) || h.title,
     msgId: h.message.id,
     nickname: h.message.nickname,
     ...cut((h.message.content ?? '').replace(/\s+/g, ' '), needle),
@@ -82,7 +83,7 @@ export function SearchModal() {
       if (scope === 'conv' && c.id !== activeId) continue;
       for (const m of messages[c.id] ?? []) {
         if (!m.text.toLowerCase().includes(needle)) continue;
-        out.push({ convId: c.id, convTitle: c.title, msgId: m.id, nickname: m.nickname, ...cut(m.text.replace(/\s+/g, ' '), needle) });
+        out.push({ convId: c.id, convTitle: convName(c, app.get().bots), msgId: m.id, nickname: m.nickname, ...cut(m.text.replace(/\s+/g, ' '), needle) });
         if (out.length >= 60) return out;
       }
     }

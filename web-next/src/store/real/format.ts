@@ -35,6 +35,7 @@ export interface ApiConvSummary {
   peer_nickname?: string;
   project_id?: string;
   peer_bot_deleted?: boolean;
+  title_custom?: boolean;
   pinned_at?: number;
   last_msg_id?: string;
   last_sender_id?: string;

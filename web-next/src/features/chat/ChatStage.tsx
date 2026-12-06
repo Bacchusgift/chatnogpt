@@ -16,6 +16,7 @@ import { greetingWord } from '../../lib/time';
 import { who } from '../../store/who';
 import type { Bot } from '../../store/types';
 import { busyIn } from './processing';
+import { convName } from './display';
 import {
   app, hasPanel, isBotChat, setArchived, setPrefill, toggleBotPanel, toggleDrawer, togglePin,
 } from '../../store/app';
@@ -41,6 +42,7 @@ function ChatHeader({ isMobile }: { isMobile: boolean }) {
   const botPanelOpen = app.use(s => s.botPanelOpen);
   const meId = app.use(s => s.me.id);
   const bot = app.use(s => (conv?.kind === 'dm' && conv.peerId ? s.bots.find(b => b.id === conv.peerId) : undefined));
+  const title = app.use(s => convName(conv, s.bots));
   // 它正在思考、正在输出、或者正在生成回答：头像外面有一圈呼吸的光环
   const peerId = conv?.kind === 'dm' ? conv.peerId : undefined;
   const live = app.use(s =>
@@ -112,7 +114,7 @@ function ChatHeader({ isMobile }: { isMobile: boolean }) {
           </button>
         ) : (
           <div className="cx-head-title" data-shot="head-title">
-            <span className="cx-head-name cngp-ellipsis">{conv.title}</span>
+            <span className="cx-head-name cngp-ellipsis">{title}</span>
             {isRoom ? <span className="cx-head-meta">{memberCount} 人</span> : null}
           </div>
         )}

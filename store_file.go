@@ -513,6 +513,7 @@ func (s *fileStore) ListConvs(userID string) []convSummary {
 			ID: c.ID, Title: m.Title, Code: c.Code, Kind: c.Kind,
 			MemberCount: len(c.Members), CreatedAt: c.CreatedAt, UnreadCount: m.UnreadCount, ArchivedAt: m.ArchivedAt,
 			PeerID: peerID, PeerNickname: peerNick, ProjectID: m.ProjectID, PeerBotDeleted: peerBotDeleted, PinnedAt: m.PinnedAt,
+			TitleCustom: m.Title != c.Title,
 		}
 		if lastMsg != nil {
 			row.LastTS = lastMsg.TS
@@ -957,8 +958,23 @@ func (s *fileStore) HistoryMessages(convID, userID string, afterTS, beforeTS int
 	if len(msgs) > limit {
 		msgs = msgs[len(msgs)-limit:]
 	}
+	// 交出去的是副本：表情回应是读的时候才拼上去的，不能写到存着的消息上
 	out := make([]*Message, len(msgs))
-	copy(out, msgs)
+	for i, m := range msgs {
+		cp := *m
+		cp.Reactions = nil
+		out[i] = &cp
+	}
+	// 拼上表情回应（和数据库后端一样）。以前文件后端读历史时不带这个，刷新以后已点的表情就没了
+	if len(c.Reactions) > 0 {
+		byMsg := make(map[string][]MsgReaction)
+		for _, r := range c.Reactions {
+			byMsg[r.MsgID] = append(byMsg[r.MsgID], *r)
+		}
+		for _, m := range out {
+			m.Reactions = byMsg[m.ID]
+		}
+	}
 	return out, nil
 }
 

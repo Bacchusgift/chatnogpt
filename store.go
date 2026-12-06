@@ -175,6 +175,9 @@ type convSummary struct {
 	LastSenderID string `json:"last_sender_id,omitempty"`
 	LastPreview  string `json:"last_preview,omitempty"`
 	LastImageID  string `json:"last_image_id,omitempty"`
+	// TitleCustom 这个人给会话改过标题（手里的标题和会话原来那个不一样）。
+	// 私聊刚建好时两头都是服务端随机起的「×× · abcd」：新界面靠这一项决定一段私聊显示对方的名字，还是显示改过的标题。
+	TitleCustom bool `json:"title_custom,omitempty"`
 	// TypingIDs 这个会话里现在正在输入的人（机器人生成回答期间也算），不含请求者自己。
 	// 来自内存里的登记（typing.go），不属于存储，由接口层填。
 	TypingIDs []string `json:"typing_ids,omitempty"`

@@ -7,6 +7,7 @@ import {
 import { ACCENTS, type AccentId } from '../../theme/tokens';
 import { ModalTitle, useModal } from '../ui/ModalTitle';
 import { signOut } from '../../store/real/session';
+import { convName } from '../chat/display';
 
 /** 修改会话标题：只影响自己看到的标题。 */
 export function RenameModal() {
@@ -16,7 +17,7 @@ export function RenameModal() {
   const [value, setValue] = useState('');
 
   useEffect(() => {
-    if (open && conv) setValue(conv.title);
+    if (open && conv) setValue(convName(conv, app.get().bots));
   }, [open, conv]);
 
   const save = () => {
@@ -70,16 +71,17 @@ export function ConfirmHost() {
     const s = app.get();
     const conv = s.convs.find(c => c.id === convId);
     const isRoom = conv?.kind === 'room';
+    const name = convName(conv, s.bots);
     const instance = modal.confirm({
       title: kind === 'logout' ? '退出登录？' : isRoom ? '退出群聊' : '删除会话',
       content:
         kind === 'logout'
           ? '退出后，这个浏览器里的登录状态会清除；已建立的连接在断开前仍然有效。'
           : isRoom
-            ? `退出「${conv?.title}」后，将不再收到该群消息；需要重新被邀请才能进入。`
+            ? `退出「${name}」后，将不再收到该群消息；需要重新被邀请才能进入。`
             : isBotChat(conv)
-              ? `删除「${conv?.title}」只影响你自己的列表，下次打开它会重新开始一段对话。确定删除？`
-              : `删除「${conv?.title}」只影响你自己的列表，${conv?.peerId ? '对方仍保留对话。' : ''}确定删除？`,
+              ? `删除「${name}」只影响你自己的列表，下次打开它会重新开始一段对话。确定删除？`
+              : `删除「${name}」只影响你自己的列表，${conv?.peerId ? '对方仍保留对话。' : ''}确定删除？`,
       okText: kind === 'logout' ? '退出' : isRoom ? '退出' : '删除',
       okButtonProps: { danger: true },
       cancelText: '取消',
@@ -180,7 +182,7 @@ export function SettingsModal() {
               {archived.map(c => (
                 <div className="cx-archive-row" key={c.id}>
                   <span className="cx-archive-name cngp-ellipsis">
-                    {c.title}
+                    {convName(c, app.get().bots)}
                     {c.peerBotDeleted ? <Tag variant="filled" className="cx-mini-tag is-muted">已删除</Tag> : null}
                   </span>
                   <Button size="small" icon={<UndoOutlined />} onClick={() => setArchived(c.id, false)}>恢复</Button>

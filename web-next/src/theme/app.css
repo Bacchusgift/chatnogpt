@@ -1903,3 +1903,8 @@
   min-width: 268px;
   padding: 2px;
 }
+
+/* 图标按钮和它的面板之间垫的那一层（见 Composer 里的 ToolDropdown）：不占额外的位置 */
+.cx-tool-anchor {
+  display: inline-flex;
+}

@@ -735,7 +735,8 @@ func (s *server) handleConvSub(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusBadRequest, errors.New("不支持的表情"))
 			return
 		}
-		added, err := s.store.ToggleReaction(convID, parts[2-1], u.ID, req.Emoji)
+		// 消息 id 是路径里的第三段（原来写成了 parts[2-1]，把「messages」当成了消息 id，所以一直是 404）
+		added, err := s.store.ToggleReaction(convID, parts[2], u.ID, req.Emoji)
 		if err != nil {
 			writeErr(w, statusOf(err), err)
 			return

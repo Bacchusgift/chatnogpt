@@ -143,17 +143,25 @@ export async function loadOlder(convId: string): Promise<boolean> {
   }
   const my = sessionId();
   setHistory(convId, { loading: true });
+  const page = async (query: string) => {
+    const d = await api<{ messages: ApiMessage[]; has_more?: boolean }>(`/api/conversations/${encodeURIComponent(convId)}/messages?${query}&limit=${OLDER}`);
+    const list = [...(d.messages ?? [])].sort((a, b) => a.ts - b.ts);
+    for (const m of list) if (m.image_id) warmImage(m.image_id);
+    return list;
+  };
   try {
-    const d = await api<{ messages: ApiMessage[]; has_more?: boolean }>(
-      `/api/conversations/${encodeURIComponent(convId)}/messages?before_ts=${first.ts}&before_id=${encodeURIComponent(first.id)}&limit=${OLDER}`,
-    );
+    let older = await page(`before_ts=${first.ts}&before_id=${encodeURIComponent(first.id)}`);
     if (my !== sessionId()) return false;
-    const older = [...(d.messages ?? [])].sort((a, b) => a.ts - b.ts);
-    for (const m of older) if (m.image_id) warmImage(m.image_id);
-    const before = app.get().messages[convId]?.length ?? 0;
-    ingest(convId, older);
+    let added = ingest(convId, older);
+    if (!added.length && older.length >= OLDER && first.ts > 0) {
+      // 一整页都是手里已有的：这一秒里的消息太多，游标的前后和列表的先后对不上。把这一秒整个跳过去再来一次
+      older = await page(`before_ts=${first.ts - 1}`);
+      if (my !== sessionId()) return false;
+      added = ingest(convId, older);
+    }
+    // 到头了：这一页没装满
     setHistory(convId, { loading: false, done: older.length < OLDER });
-    return (app.get().messages[convId]?.length ?? 0) > before;
+    return added.length > 0;
   } catch (e) {
     if (my !== sessionId()) return false;
     setHistory(convId, { loading: false });
@@ -207,6 +215,9 @@ export function teardownMessages() {
   loadGen++;
   window.clearTimeout(typingTimer);
   window.clearTimeout(readTimer);
+  window.clearTimeout(flushTimer);
+  flushTimer = undefined;
+  inbox = [];
   typingTimer = readTimer = undefined;
   pending.forEach(p => window.clearTimeout(p.timer));
   pending.clear();
@@ -233,7 +244,7 @@ export function connect(convId: string) {
     },
     onEvent: ev => {
       if (gen !== sockGen) return;
-      handleEvent(ev, convId);
+      enqueueEvent(ev, convId);
     },
     onClose: () => {
       if (gen !== sockGen) return;
@@ -259,18 +270,13 @@ function scheduleReconnect(convId: string) {
   }, RECONNECT_MS);
 }
 
-/** 网络恢复了、或者切回这个页面：连接要是断了就马上重连，顺便把漏掉的补上。 */
+/** 网络恢复了、或者切回这个页面：连接断了就马上重连，顺便把漏掉的补上。 */
 function wake() {
   const activeId = app.get().activeId;
   if (!activeId || !prefs.token() || app.get().modal?.kind === 'logout') return;
   if (!document.hidden) markRead(activeId, true);
   if (sock?.open) void syncMissed(activeId);
-  else if (!sock) connect(activeId);
-  else {
-    // 连着但没通好（网络断了以后它会一直卡在那儿）：掐掉重来
-    closeSocket();
-    connect(activeId);
-  }
+  else connect(activeId);
 }
 
 /** 只挂一次那两个监听（登录时调用）。 */
@@ -278,7 +284,8 @@ export function listenWake() {
   if (listening) return;
   listening = true;
   window.addEventListener('online', wake);
-  window.addEventListener('offline', wake);
+  // 没网了这条连接就废了：先掐掉。不然发消息时它看着还是「开着的」，会把消息丢在一条死连接上
+  window.addEventListener('offline', closeSocket);
   document.addEventListener('visibilitychange', wake);
 }
 
@@ -306,6 +313,28 @@ async function syncMissed(convId: string) {
   } finally {
     syncing = false;
   }
+}
+
+/**
+ * 连接上来的事件先攒一小会儿（60 毫秒）再一起处理。
+ * 一下子涌进来很多条时（重连以后补拉、群里刷屏），一条一条地改状态就是一条一条地重画整个列表，
+ * React 把这种一刻不停的重画算成「嵌套更新」，攒到 50 次就报错、整页挂掉。
+ * 攒一下：一批只重画一次，批和批之间有空档。先来后到不变，60 毫秒也看不出来。
+ */
+const BATCH_MS = 60;
+let inbox: WsEvent[] = [];
+let flushTimer: number | undefined;
+
+function enqueueEvent(ev: WsEvent, convId: string) {
+  inbox.push(ev);
+  if (flushTimer !== undefined) return;
+  flushTimer = window.setTimeout(() => {
+    flushTimer = undefined;
+    const batch = inbox;
+    inbox = [];
+    // 会话已经切走了也照处理：这几条本来就是它的事实，只是不再实时滚到底、记已读
+    for (const item of batch) handleEvent(item, convId);
+  }, BATCH_MS);
 }
 
 function handleEvent(ev: WsEvent, convId: string) {
@@ -588,7 +617,7 @@ export async function editMessage(convId: string, msgId: string, text: string): 
 export async function recallMessage(convId: string, msgId: string): Promise<Gate> {
   const old = findMsg(app.get(), convId, msgId);
   if (!old || old.recalled) return FAIL('');
-  if (old.clientMsgId) return FAIL('消息还在发送，等一下再撤回');
+  if (old.clientMsgId && pending.has(old.clientMsgId)) return FAIL('消息还在发送，等一下再撤回');
   try {
     const d = await api<{ message: ApiMessage }>(`/api/conversations/${encodeURIComponent(convId)}/messages/${encodeURIComponent(msgId)}`, { method: 'DELETE' });
     onUpdated(convId, d.message);

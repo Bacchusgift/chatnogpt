@@ -39,6 +39,7 @@ function toConv(c: ApiConvSummary): Conv {
     projectId: c.project_id || undefined,
     unread: c.unread_count || 0,
     peerBotDeleted: !!c.peer_bot_deleted,
+    titleCustom: !!c.title_custom,
     memberCount: c.member_count,
     typingIds: c.typing_ids?.length ? [...c.typing_ids] : [],
     memberIds: d?.memberIds ? [...d.memberIds] : undefined,
@@ -389,8 +390,11 @@ export async function deleteConversation(id: string): Promise<Gate> {
 export async function renameConversation(id: string, title: string): Promise<Gate> {
   try {
     await api(`/api/conversations/${encodeURIComponent(id)}`, { method: 'PATCH', body: { title } });
-    patchConv(id, c => ({ ...c, title }));
+    // 改过标题的私聊从此显示标题，不再显示对方的名字（见 features/chat/display.ts）
+    patchConv(id, c => ({ ...c, title, titleCustom: true }));
     app.set({ modal: null });
+    // 万一新标题和默认的一模一样（那等于没改），下一轮列表会把它纠正回来
+    void refreshConvs();
     return OK;
   } catch (e) {
     toast.error(errMsg(e));

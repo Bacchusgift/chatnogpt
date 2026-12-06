@@ -58,7 +58,9 @@ async function waitPort(port) {
 
 /**
  * 假的模型接口（OpenAI 兼容的 chat/completions）。reply 收到请求体，返回要回复的文本；
- * delay 是「生成」要多久，用来看「处理中」这类中间状态。
+ * 也可以返回 { status, content, delay }：status 不是 200 就照那个状态码回（看「模型没回上话」），
+ * delay 是这一次「生成」要多久（毫秒）。
+ * delay 是默认的「生成」时长，用来看「处理中」这类中间状态。
  */
 export async function startFakeLLM({ delay = 0, reply } = {}) {
   let calls = 0;
@@ -69,11 +71,28 @@ export async function startFakeLLM({ delay = 0, reply } = {}) {
       calls++;
       let body = {};
       try { body = JSON.parse(raw); } catch {}
-      const text = reply ? reply(body, calls) : '这是假模型的回复';
+      let text = '这是假模型的回复';
+      let status = 200;
+      let wait = typeof delay === 'function' ? delay(calls) : delay;
+      if (reply) {
+        const out = reply(body, calls);
+        if (out && typeof out === 'object') {
+          status = out.status ?? 200;
+          text = out.content ?? '';
+          wait = out.delay ?? wait;
+        } else {
+          text = out;
+        }
+      }
       setTimeout(() => {
         res.setHeader('Content-Type', 'application/json');
+        if (status !== 200) {
+          res.statusCode = status;
+          res.end(JSON.stringify({ error: { message: 'fake model failed on purpose' } }));
+          return;
+        }
         res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: text }, finish_reason: 'stop' }] }));
-      }, typeof delay === 'function' ? delay(calls) : delay);
+      }, wait);
     });
   });
   await new Promise(r => server.listen(0, '127.0.0.1', r));

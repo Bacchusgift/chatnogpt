@@ -111,6 +111,8 @@ export interface Conv {
   unread?: number;
   /** 私聊对方是已删除的机器人：只读 */
   peerBotDeleted?: boolean;
+  /** 这个人给会话改过标题。没改过的私聊显示对方的名字（见 features/chat/display.ts） */
+  titleCustom?: boolean;
   /** 群里几个人（列表接口给的；成员名单还没取到时先用它） */
   memberCount?: number;
   /** 这段会话里谁正在输入，或者哪个机器人正在生成回答。不含自己 */

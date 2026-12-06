@@ -9,7 +9,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { App, Button, Dropdown, Segmented, Slider, Switch, Tooltip, Upload, type ButtonProps, type MenuProps } from 'antd';
+import { App, Button, Dropdown, Segmented, Slider, Switch, Tooltip, Upload, type ButtonProps, type DropdownProps, type MenuProps } from 'antd';
 import {
   ArrowUpOutlined, BulbOutlined, CheckOutlined, CloseOutlined, FolderOutlined, PaperClipOutlined, PlusOutlined,
   RobotOutlined, RollbackOutlined, SafetyCertificateOutlined, SoundOutlined, TeamOutlined, ThunderboltOutlined,
@@ -56,15 +56,49 @@ function MenuRow({ avatar, name, desc }: { avatar: React.ReactNode; name: React.
  * on：这一项选的不是默认值——图标亮起，右上角点一个小圆点。
  * tip：面板打开着的时候收起悬停提示，免得两样东西叠在一起。
  */
-function ToolButton({ label, on, tip = true, icon, ...rest }: { label: string; on?: boolean; tip?: boolean; icon: React.ReactNode } & Omit<ButtonProps, 'icon'>) {
+function ToolButton({ label, on, tip = true, icon, className, ...rest }: { label: string; on?: boolean; tip?: boolean; icon: React.ReactNode } & Omit<ButtonProps, 'icon'>) {
   return (
     <Tooltip title={label} open={tip ? undefined : false}>
-      <Button type="text" shape="circle" className={cls('cx-tool', on && 'is-on')} aria-label={label} icon={icon} {...rest} />
+      <Button type="text" shape="circle" className={cls('cx-tool', on && 'is-on', className)} aria-label={label} icon={icon} {...rest} />
     </Tooltip>
   );
 }
 
+/**
+ * 点开一枚图标按钮的面板。Dropdown 会把触发器要的类名、引用和事件直接写到它包着的那个元素上，
+ * 所以中间垫一层 span：那些东西落在 span 上，按钮自己的样子（cx-tool、亮起、小圆点）不会被动到。
+ */
+function ToolDropdown({
+  label, on, icon, shot, open, onOpenChange, disabled, ...dropdown
+}: {
+  label: string;
+  on?: boolean;
+  icon: React.ReactNode;
+  shot: string;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  disabled?: boolean;
+} & Omit<DropdownProps, 'children' | 'open' | 'onOpenChange' | 'trigger' | 'placement'>) {
+  return (
+    <Dropdown trigger={['click']} placement="topLeft" arrow={false} open={open} onOpenChange={onOpenChange} disabled={disabled} {...dropdown}>
+      <span className={cls('cx-tool-anchor', open && 'is-open')}>
+        <ToolButton label={label} tip={!open} data-shot={shot} icon={icon} on={on} disabled={disabled} />
+      </span>
+    </Dropdown>
+  );
+}
+
 const ACCESS_LEVELS = ['完全访问', '需要时联网', '仅对话'];
+
+/**
+ * 几个「空名单」要用同一个对象：Attachments 和 Suggestion 里各有一个「跟着属性变的内部状态」，
+ * 它是在布局副作用里 setState 的。每次渲染都递一个新的空数组过去，就会每次渲染都触发一次 setState → 再渲染。
+ * 消息一条接一条涌进来的时候，这种嵌套的渲染攒到 50 次 React 就报「Maximum update depth exceeded」，整页挂掉。
+ */
+const NO_FILES: { uid: string; name: string; size: number; url: string; status: 'done'; cardType: 'image' }[] = [];
+type MemberPick = { id: string; who: NonNullable<ReturnType<typeof who>> };
+const NO_MEMBERS: MemberPick[] = [];
+const NO_MENTIONS: MemberPick[] = [];
 
 function readImage(file: File): Promise<Attachment> {
   return new Promise(resolve => {
@@ -142,18 +176,40 @@ export function Composer({ compact }: { compact: boolean }) {
   const myBots = useMemo(() => usableBots(bots, meId), [bots, meId]);
 
   // ---------- @ 联想（只在有机器人的会话里提示：那里才用得上 @） ----------
-  const members = useMemo(() => {
-    if (!isRoom) return [];
-    return (conv?.memberIds ?? [])
+  const members = useMemo<MemberPick[]>(() => {
+    if (!isRoom) return NO_MEMBERS;
+    const out = (conv?.memberIds ?? [])
       .filter(id => id !== meId)
       .map(id => ({ id, who: who(id) }))
-      .filter((m): m is { id: string; who: NonNullable<typeof m.who> } => !!m.who);
+      .filter((m): m is MemberPick => !!m.who);
+    return out.length ? out : NO_MEMBERS;
     // memberIds 来自 conv，conv 变了它才会变
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [conv, isRoom, meId]);
-  const mention = members.some(m => m.who.isBot) ? mentionQuery(value, caret) : null;
-  const mentionList = mention ? members.filter(m => m.who.nickname.toLowerCase().includes(mention.query.toLowerCase())).slice(0, 8) : [];
+  const hasBots = useMemo(() => members.some(m => m.who.isBot), [members]);
+  const mention = useMemo(() => (hasBots ? mentionQuery(value, caret) : null), [hasBots, value, caret]);
+  const mentionList = useMemo<MemberPick[]>(() => {
+    if (!mention) return NO_MENTIONS;
+    const needle = mention.query.toLowerCase();
+    const hits = members.filter(m => m.who.nickname.toLowerCase().includes(needle)).slice(0, 8);
+    return hits.length ? hits : NO_MENTIONS;
+  }, [mention, members]);
   const mentionOpen = !!mention && mentionList.length > 0 && dismissedAt.current !== mention.at;
+  // 给 Suggestion 的候选：内容不变就还是同一个数组（理由见 NO_FILES 上面那段）
+  const suggestionItems = useMemo(
+    () =>
+      mentionList.map(m => ({
+        value: m.id,
+        label: (
+          <span className="cx-mention-item">
+            <PersonAvatar id={m.id} size={20} />
+            <span className="cx-mention-name">{m.who.nickname}</span>
+            {m.who.isBot ? <BotTag bot={{ isPublic: !!m.who.isTeam }} withTip={false} /> : null}
+          </span>
+        ),
+      })),
+    [mentionList],
+  );
 
   const pickMention = (id: string) => {
     const w = who(id);
@@ -325,9 +381,14 @@ export function Composer({ compact }: { compact: boolean }) {
   );
 
   const placeholder = readonly ? '机器人已删除，这段对话只读' : !conv && target ? `给 ${target.nickname} 发送消息` : '询问任何问题';
-  const attItems = attachment
-    ? [{ uid: attachment.uid, name: attachment.name, size: attachment.size, url: attachment.src, status: 'done' as const, cardType: 'image' as const }]
-    : [];
+  // 待发送图片的预览（给 Attachments 的名单：没有图片时一直是同一个空数组，理由见 NO_FILES）
+  const attItems = useMemo(
+    () =>
+      attachment
+        ? [{ uid: attachment.uid, name: attachment.name, size: attachment.size, url: attachment.src, status: 'done' as const, cardType: 'image' as const }]
+        : NO_FILES,
+    [attachment],
+  );
   const canSubmit = !readonly && (!!value.trim() || !!attachment);
   const pillLabel = isRoom ? `群聊 · ${memberCount} 人` : target ? target.nickname : '选择模型';
 
@@ -368,16 +429,7 @@ export function Composer({ compact }: { compact: boolean }) {
     <div className={compact ? 'cx-composer is-compact' : 'cx-composer'}>
       <Suggestion
         open={mentionOpen}
-        items={mentionList.map(m => ({
-          value: m.id,
-          label: (
-            <span className="cx-mention-item">
-              <PersonAvatar id={m.id} size={20} />
-              <span className="cx-mention-name">{m.who.nickname}</span>
-              {m.who.isBot ? <BotTag bot={{ isPublic: !!m.who.isTeam }} withTip={false} /> : null}
-            </span>
-          ),
-        }))}
+        items={suggestionItems}
         onSelect={value => pickMention(String(value))}
         classNames={{ popup: 'cx-mention-popup' }}
       >
@@ -399,7 +451,10 @@ export function Composer({ compact }: { compact: boolean }) {
             onKeyUp={event => setCaret(event.currentTarget.selectionEnd ?? caret)}
             onKeyDown={event => {
               if (event.key === 'Escape' && mention) dismissedAt.current = mention.at;
+              // 联想面板开着时，上下键在候选里移动（这件仍交给 Suggestion）
               onKeyDown(event);
+              // 别的按键不再往外传：Suggestion 外面套着一层 Cascader，它会把空格键当成「展开」拦下来，字就打不进去了
+              event.stopPropagation();
             }}
             onSubmit={submit}
             header={
@@ -434,7 +489,7 @@ export function Composer({ compact }: { compact: boolean }) {
               <>
                 <Attachments
                   accept="image/*"
-                  items={[]}
+                  items={NO_FILES}
                   getDropContainer={() => senderRef.current?.nativeElement ?? null}
                   beforeUpload={file => {
                     readImage(file).then(setAttachment);
@@ -450,22 +505,36 @@ export function Composer({ compact }: { compact: boolean }) {
                     )
                   }
                 />
-                <Dropdown menu={projectMenu} trigger={['click']} placement="topLeft" arrow={false} open={toolOpen === 'project'} onOpenChange={o => setToolOpen(o ? 'project' : null)}>
-                  <ToolButton label="选择分组" tip={toolOpen !== 'project'} data-shot="tool-project" icon={<FolderOutlined />} on={!!conv?.projectId} disabled={readonly || !canProject} />
-                </Dropdown>
-                <Dropdown menu={accessMenu} trigger={['click']} placement="topLeft" arrow={false} open={toolOpen === 'access'} onOpenChange={o => setToolOpen(o ? 'access' : null)}>
-                  <ToolButton label="权限" tip={toolOpen !== 'access'} data-shot="tool-access" icon={<SafetyCertificateOutlined />} on={access !== ACCESS_LEVELS[0]} disabled={readonly} />
-                </Dropdown>
-                <Dropdown
-                  trigger={['click']}
-                  placement="topLeft"
-                  arrow={false}
+                <ToolDropdown
+                  label="选择分组"
+                  shot="tool-project"
+                  icon={<FolderOutlined />}
+                  on={!!conv?.projectId}
+                  disabled={readonly || !canProject}
+                  open={toolOpen === 'project'}
+                  onOpenChange={o => setToolOpen(o ? 'project' : null)}
+                  menu={projectMenu}
+                />
+                <ToolDropdown
+                  label="权限"
+                  shot="tool-access"
+                  icon={<SafetyCertificateOutlined />}
+                  on={access !== ACCESS_LEVELS[0]}
+                  disabled={readonly}
+                  open={toolOpen === 'access'}
+                  onOpenChange={o => setToolOpen(o ? 'access' : null)}
+                  menu={accessMenu}
+                />
+                <ToolDropdown
+                  label="思考强度"
+                  shot="tool-effort"
+                  icon={<BulbOutlined />}
+                  on={effort === 'max'}
+                  disabled={readonly}
                   open={toolOpen === 'effort'}
                   onOpenChange={o => setToolOpen(o ? 'effort' : null)}
                   popupRender={() => effortPopup}
-                >
-                  <ToolButton label="思考强度" tip={toolOpen !== 'effort'} data-shot="tool-effort" icon={<BulbOutlined />} on={effort === 'max'} disabled={readonly} />
-                </Dropdown>
+                />
               </>
             }
             suffix={

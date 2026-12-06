@@ -17,6 +17,7 @@ import { processingOf } from '../chat/processing';
 import { BotAvatar } from '../ui/BotAvatar';
 import { RoomAvatar } from '../ui/PersonAvatar';
 import { BotTag } from '../ui/BotTag';
+import { convName } from '../chat/display';
 
 /** 侧栏一行的头像多大。机器人和真人用同一个尺寸，行高才一致。 */
 const ROW_AVATAR = 56;
@@ -61,6 +62,7 @@ function ConvLabel({ conv }: { conv: Conv }) {
   const me = app.use(s => s.me.id);
   const covered = app.use(s => s.effort === 'max');
   const bot = app.use(s => (conv.kind === 'dm' && conv.peerId ? s.bots.find(b => b.id === conv.peerId) : undefined));
+  const name = app.use(s => convName(conv, s.bots));
   const loaded = app.use(s => s.messages[conv.id]);
   const listed = app.use(s => s.convs.find(c => c.id === conv.id)?.lastMsg);
   const unread = app.use(s => !!s.convs.find(c => c.id === conv.id)?.unread);
@@ -68,7 +70,6 @@ function ConvLabel({ conv }: { conv: Conv }) {
   const typingId = app.use(s => processingOf(s, conv.id).find(id => !s.people[id]?.isBot) ?? null);
   const last: Msg | undefined = lastMessageOf(loaded, { ...conv, lastMsg: listed });
   const line = last ? lastLineOf(last, conv, me, covered) : { text: NOTHING_YET, time: '' };
-  const name = bot?.name ?? conv.title;
   const busy = { bot: botBusy, human: typingId };
   const typingName = typingId ? who(typingId)?.nickname ?? '' : '';
   const showDot = unread && !busy.bot && !busy.human;
@@ -162,7 +163,8 @@ export function SidebarBody({ inDrawer = false }: { inDrawer?: boolean }) {
       pinned: live.filter(c => c.pinned && !isBotChat(c)),
       rooms: live.filter(c => c.kind === 'room' && !c.pinned),
       loose: live.filter(c => c.kind !== 'room' && !c.pinned && !c.projectId && !isBotChat(c)),
-      byProject: Object.fromEntries(projects.map(p => [p.id, live.filter(c => c.projectId === p.id)])),
+      // 置顶了的不再在它的项目里重复出现（一段会话在列表里只出现一次）
+      byProject: Object.fromEntries(projects.map(p => [p.id, live.filter(c => c.projectId === p.id && !c.pinned)])),
       archived: convs.filter(c => c.archived),
     };
   }, [convs, projects, bots]);

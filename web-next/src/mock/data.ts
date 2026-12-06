@@ -103,7 +103,7 @@ export const CONVS: Conv[] = [
   { id: 'photo', kind: 'room', title: '摄影 · 周末外拍', memberIds: ['u_me', 'u_azhi', 'u_qixi', 'u_xiaoman'], ownerId: 'u_azhi', unread: 3 },
   { id: 'murder', kind: 'room', title: '剧本杀 · 长夜难明', memberIds: ['u_me', 'u_laobai', 'u_maidong', 'u_qixi', 'u_daxiong'], ownerId: 'u_laobai', mode: 'murder-mystery' },
   { id: 'maidong', kind: 'dm', title: '麦冬', peerId: 'u_maidong', projectId: 'p_read', unread: 1 },
-  { id: 'laobai', kind: 'dm', title: '上线检查', peerId: 'u_laobai', projectId: 'p_work' },
+  { id: 'laobai', kind: 'dm', title: '上线检查', peerId: 'u_laobai', projectId: 'p_work', titleCustom: true },
   { id: 'arch_wharf', kind: 'room', title: '老码头 · 上个月', memberIds: ['u_me', 'u_daxiong', 'u_qixi'], archived: true },
   { id: 'arch_year', kind: 'room', title: '2026 年会筹备', memberIds: ['u_me', 'u_laobai', 'u_azhi'], archived: true },
   { id: 'arch_star', kind: 'dm', title: '小星', peerId: 'b_star', archived: true, peerBotDeleted: true },
