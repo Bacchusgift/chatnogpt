@@ -1195,6 +1195,27 @@ try {
       await sleep(600);
     };
 
+    // 这一步全靠真键盘和会动的浮层（候选面板、建机器人的窗口、抽屉），把甲挪到前台：
+    // 后台标签页里动画不跑，关掉的窗口那层遮罩会永远停在页面上挡住点击（clickReal 报「正中压着 ant-modal-wrap」）
+    await A.bringToFront();
+    /** 关掉的窗口偶尔留下一层走完了一半的退出动画：内容已经没了，包在外面的遮罩还盖在整个应用上挡点击。
+     *  把这种「遮罩还在、内容已经没了」的改成不接鼠标（不碰 display：几个窗口共用同一层遮罩，动它会把下一个开出来的窗口也藏掉） */
+    const clearStuckWraps = () =>
+      A.evaluate(() => {
+        for (const w of document.querySelectorAll('.ant-modal-wrap')) {
+          const modal = w.querySelector('.ant-modal');
+          const wrapUp = w.getClientRects().length > 0 && getComputedStyle(w).opacity !== '0';
+          const shown = modal && modal.getClientRects().length > 0 && getComputedStyle(modal).opacity !== '0' && getComputedStyle(modal).visibility !== 'hidden';
+          if (wrapUp && !shown) w.style.pointerEvents = 'none';
+          else w.style.pointerEvents = '';
+        }
+      });
+    /** 清一下卡住的遮罩再真鼠标点 */
+    const clickRealClean = async (selector, text, what, exact = true) => {
+      await clearStuckWraps();
+      await clickReal(A, selector, text, what, exact);
+    };
+
     // 准备：甲进入和乙的对话（整套跑时①建好了；单跑这一段时现建）
     if (!(await rowOf(A, NAME_B))) {
       await tap(A, '[data-shot="nav-new"]');
@@ -1291,7 +1312,7 @@ try {
     await until(A, () => !!document.querySelector('.cx-bot-form'), '新建机器人的窗口');
     await fillField(A, '.cx-bot-form input[placeholder^="名字"]', ENTER_BOT);
     await fillField(A, '.cx-bot-form input[placeholder^="显示在名册"]', '回车验收用的机器人');
-    await clickReal(A, '.cx-modal .ant-btn-primary', '创建机器人', '创建机器人');
+    await clickRealClean('.cx-modal .ant-btn-primary', '创建机器人', '创建机器人');
     // 建机器人的窗口有个退出动画：没走完就开抽屉，那层还在的遮罩会挡住后面要点的「团队」
     await until(A, () => !document.querySelector('.cx-bot-form'), '建机器人的窗口关掉', 5000).catch(() => undefined);
     await waitTextIn(A, '.cx-stage-body', '你好，我是开场白。', '它先打招呼', 25000);
@@ -1302,14 +1323,14 @@ try {
     await sleep(700);
     await A.evaluate(() => document.querySelector('.cx-bot-panel .ant-segmented')?.scrollIntoView({ block: 'center' }));
     await sleep(400);
-    await clickReal(A, '.cx-bot-panel .ant-segmented-item', '团队', '可见范围');
+    await clickRealClean('.cx-bot-panel .ant-segmented-item', '团队', '可见范围');
     await sleep(300);
-    await clickReal(A, '[data-shot="bot-save"]', '保存', '保存');
+    await clickRealClean('[data-shot="bot-save"]', '保存', '保存');
     await waitTextIn(A, '.cx-bot-head', '团队', '顶栏的标签变成「团队」');
     // 建群：把机器人拉进来
     await tap(A, '[data-shot="nav-new"]');
     await until(A, () => !!document.querySelector('.cx-pick-row'), '「新建会话」的面板');
-    await clickReal(A, '.cx-pick-link', '创建群聊室', '创建群聊室');
+    await clickRealClean('.cx-pick-link', '创建群聊室', '创建群聊室');
     await until(A, () => !!document.querySelector('.cx-invite'), '建群的窗口');
     await fillField(A, '.cx-modal input[placeholder^="给这个群"]', ENTER_ROOM);
     await A.click('.cx-invite');
@@ -1319,24 +1340,104 @@ try {
     await sleep(400);
     await A.focus('.cx-modal input[placeholder^="给这个群"]');
     await sleep(400);
-    await clickReal(A, '.cx-modal .ant-btn-primary', '创建房间', '创建房间');
+    await clickRealClean('.cx-modal .ant-btn-primary', '创建房间', '创建房间');
     await waitTextIn(A, '[data-shot="head-title"]', ENTER_ROOM, '群建起来', 15000);
     await waitTextIn(A, '.cx-stage-body', '大家好，我是自我介绍。', '机器人进群的自我介绍', 25000);
-    // 输入 @ 加一个字母，候选面板出来；面板开着的回车被联想拿走——不是发送，也不该把字发出去
-    await typeIn(A, '@回');
-    const popup4 = await until(A, () => [...document.querySelectorAll('.cx-mention-popup')].some(e => e.getClientRects().length > 0), '@ 的候选面板出来', 5000).catch(() => false);
-    check(!!popup4, '输入 @ 加一个字母：候选面板出来');
+    // 把乙也拉进群：候选面板里得有两个人，箭头挪高亮才看得出来。
+    // 先把焦点放进输入框：抽屉退出时会把焦点还给打开前的地方，还给它一个能还的地方
+    await A.focus(inputOf(A));
+    await tap(A, '[data-shot="head-more"]');
+    await until(A, () => [...document.querySelectorAll('.ant-dropdown-menu-item')].some(e => e.textContent.includes('群成员')), '「…」里的菜单');
+    await clickRealClean('.ant-dropdown-menu-item', '群成员', '群成员');
+    await until(A, () => !!document.querySelector('.cx-members'), '群成员抽屉');
+    await sleep(500);
+    await A.click('.cx-member-search input');
+    await A.keyboard.type(NAME_B);
+    await A.waitForFunction(() => [...document.querySelectorAll('.ant-select-dropdown')].some(d => !d.classList.contains('ant-select-dropdown-hidden') && d.querySelector('.ant-select-item-option')), { timeout: 8000 });
+    await A.keyboard.press('Enter');
+    await waitTextIn(A, '.cx-members', NAME_B, '乙被加进来', 10000);
+    // 两下 Escape：第一下把还开着的下拉收掉，第二下才关抽屉。抽屉没关干净会抢焦点，后面的键盘事件就丢了
+    await A.keyboard.press('Escape');
+    await sleep(400);
+    await A.keyboard.press('Escape');
+    await until(A, () => !document.querySelector('.cx-members'), '群成员抽屉关掉', 5000).catch(() => undefined);
+    await until(A, () => ![...document.querySelectorAll('.ant-drawer')].some(d => d.getClientRects().length > 0), '群成员抽屉的动画走完', 5000).catch(() => undefined);
+    // 抽屉退出时有时把焦点留在它自己的关闭按钮上（那棵树已经藏起来了）：真键盘事件全落在别处，一个字也进不了输入框。
+    // 等焦点离开抽屉那棵树，再把输入框点回来、确认拿到焦点，才往下打字
+    await until(A, () => !document.activeElement?.closest('.ant-drawer'), '焦点从抽屉里出来', 5000).catch(() => undefined);
+    await A.focus(inputOf(A));
+    await until(A, sel => document.activeElement === document.querySelector(sel), '输入框拿到焦点', 3000, inputOf(A)).catch(() => undefined);
+    await sleep(300);
+
+    /** 候选面板里现在高亮的那一行（key 是成员 id，name 是昵称；只看看得见的那个面板，没有高亮时是 null） */
+    const activeRow = page =>
+      page.evaluate(() => {
+        const row = [...document.querySelectorAll('.cx-mention-popup')]
+          .filter(e => e.getClientRects().length > 0)
+          .flatMap(p => [...p.querySelectorAll('li[data-path-key]')])
+          .find(e => /menu-item-active/.test(e.className));
+        return row ? { key: row.getAttribute('data-path-key'), name: row.querySelector('.cx-mention-name')?.textContent.trim() ?? '' } : null;
+      });
+
+    // 「@ + 一个字」：面板里只有机器人对得上；回车选中的就是它，不发消息
     const before4 = await ownCount(A);
+    await typeIn(A, '@回');
+    let popup4 = await until(A, () => [...document.querySelectorAll('.cx-mention-popup')].some(e => e.getClientRects().length > 0), '@ 的候选面板出来', 5000).catch(() => false);
+    if (!popup4) {
+      // 刚关掉的抽屉有时把焦点又抢回去，第一个字（@）落在了别处：像真人那样再敲一遍。
+      // 先把现场记下来：焦点在哪、输入框里是什么
+      say(`  〔诊断〕面板没出来：焦点在 ${await A.evaluate(() => {
+        const e = document.activeElement;
+        return e ? `${e.tagName}.${String(e.className).slice(0, 40)}` : '（没有）';
+      })}，输入框有焦点=${await A.evaluate(sel => document.activeElement === document.querySelector(sel), inputOf(A))}，输入框=${JSON.stringify(await inputText(A))}`);
+      await clearDraft(A);
+      await A.focus(inputOf(A));
+      // 有的几回里，前面搜索成员那一串输入会让渲染进程留着一个没结束的输入法组合：真键盘事件全被它吞掉，
+      // insertText 却照常进去（「@」丢、「回」在）。显式结束一次组合再敲
+      await ime.send('Input.imeSetComposition', { text: '', selectionStart: 0, selectionEnd: 0 }).catch(() => undefined);
+      await sleep(200);
+      await typeIn(A, '@回');
+      popup4 = await until(A, () => [...document.querySelectorAll('.cx-mention-popup')].some(e => e.getClientRects().length > 0), '@ 的候选面板出来', 5000).catch(() => false);
+      if (!popup4) {
+        say(`  〔诊断〕重敲还是没有：焦点在 ${await A.evaluate(() => {
+          const e = document.activeElement;
+          return e ? `${e.tagName}.${String(e.className).slice(0, 40)}` : '（没有）';
+        })}，输入框=${JSON.stringify(await inputText(A))}`);
+      }
+    }
+    check(!!popup4, '输入 @ 加一个字母：候选面板出来');
     await shot(A, '08b-enter-mention');
     await A.keyboard.press('Enter');
     await sleep(600);
-    check((await inputText(A)) === '@回' && (await mentionPopup(A)) && (await ownCount(A)) === before4, '候选面板开着时按回车：不发送，面板也不关（这枚回车归联想）', `输入框 ${JSON.stringify(await inputText(A))}，面板开着=${await mentionPopup(A)}，自己的消息 ${await ownCount(A)} 条`);
-    // 选人靠点：点候选那一行，输入框变成 @名字 加一个空格
-    await clickReal(A, '.cx-mention-popup .cx-mention-item', ENTER_BOT, '候选里那个人', false);
-    await sleep(600);
     const picked4 = await inputText(A);
-    check(!(await mentionPopup(A)) && picked4.startsWith(`@${ENTER_BOT} `), '点候选里那个人：输入框变成 @回车助手 ', JSON.stringify(picked4));
-    check((await ownCount(A)) === before4, '选人的这两下都不发送', `自己的消息还是 ${before4} 条，现在是 ${await ownCount(A)} 条`);
+    check(!(await mentionPopup(A)) && picked4.startsWith(`@${ENTER_BOT} `), '回车选中的是高亮的那个人：输入框变成 @回车助手 ', JSON.stringify(picked4));
+    check((await ownCount(A)) === before4, '选人的那下回车不发送', `自己的消息还是 ${before4} 条，现在是 ${await ownCount(A)} 条`);
+
+    // 「@ 起头、箭头挪高亮、回车选中」：敲一个 @（机器人和乙都对得上），ArrowDown 把高亮挪到第二行，回车选中的是第二行那个人
+    await clearDraft(A);
+    await typeIn(A, '@');
+    await until(A, () => [...document.querySelectorAll('.cx-mention-popup')].some(e => e.getClientRects().length > 0), '@ 的候选面板出来', 5000).catch(() => false);
+    const first4 = await activeRow(A);
+    await A.keyboard.press('ArrowDown');
+    await sleep(400);
+    const second4 = await activeRow(A);
+    check(!!first4 && !!second4 && first4.key !== second4.key, 'ArrowDown 把高亮挪到下一行', `高亮 ${first4?.name} → ${second4?.name}`);
+    await shot(A, '08b-enter-mention-arrow');
+    await A.keyboard.press('Enter');
+    await sleep(600);
+    const pickedArrow = await inputText(A);
+    check(!(await mentionPopup(A)) && !!second4 && pickedArrow === `@${second4.name} `, '回车选中的是挪过去的那行', JSON.stringify(pickedArrow));
+    check((await ownCount(A)) === before4, '箭头加回车这一路也不发送', `自己的消息还是 ${before4} 条，现在是 ${await ownCount(A)} 条`);
+
+    // 点候选那一行照旧能选（回车这条新路不能把点的老路带坏）
+    await clearDraft(A);
+    await typeIn(A, '@回');
+    await until(A, () => [...document.querySelectorAll('.cx-mention-popup')].some(e => e.getClientRects().length > 0), '@ 的候选面板出来', 5000).catch(() => false);
+    await clickRealClean('.cx-mention-popup .cx-mention-item', ENTER_BOT, '候选里那个人', false);
+    await sleep(600);
+    const pickedClick = await inputText(A);
+    check(!(await mentionPopup(A)) && pickedClick.startsWith(`@${ENTER_BOT} `), '点候选里那个人：照旧变成 @回车助手 ', JSON.stringify(pickedClick));
+    check((await ownCount(A)) === before4, '点选的这两下也不发送', `自己的消息还是 ${before4} 条，现在是 ${await ownCount(A)} 条`);
 
     // 回到和乙的对话：后面的步骤（③ 断网）接着用这一段
     await openRow(A, NAME_B);
