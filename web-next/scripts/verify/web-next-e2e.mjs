@@ -1326,6 +1326,27 @@ try {
       await sleep(600);
     };
 
+    // 这一步全靠真键盘和会动的浮层（候选面板、建机器人的窗口、抽屉），把甲挪到前台：
+    // 后台标签页里动画不跑，关掉的窗口那层遮罩会永远停在页面上挡住点击（clickReal 报「正中压着 ant-modal-wrap」）
+    await A.bringToFront();
+    /** 关掉的窗口偶尔留下一层走完了一半的退出动画：内容已经没了，包在外面的遮罩还盖在整个应用上挡点击。
+     *  把这种「遮罩还在、内容已经没了」的改成不接鼠标（不碰 display：几个窗口共用同一层遮罩，动它会把下一个开出来的窗口也藏掉） */
+    const clearStuckWraps = () =>
+      A.evaluate(() => {
+        for (const w of document.querySelectorAll('.ant-modal-wrap')) {
+          const modal = w.querySelector('.ant-modal');
+          const wrapUp = w.getClientRects().length > 0 && getComputedStyle(w).opacity !== '0';
+          const shown = modal && modal.getClientRects().length > 0 && getComputedStyle(modal).opacity !== '0' && getComputedStyle(modal).visibility !== 'hidden';
+          if (wrapUp && !shown) w.style.pointerEvents = 'none';
+          else w.style.pointerEvents = '';
+        }
+      });
+    /** 清一下卡住的遮罩再真鼠标点 */
+    const clickRealClean = async (selector, text, what, exact = true) => {
+      await clearStuckWraps();
+      await clickReal(A, selector, text, what, exact);
+    };
+
     // 准备：甲进入和乙的对话（整套跑时①建好了；单跑这一段时现建）
     if (!(await rowOf(A, NAME_B))) {
       await tap(A, '[data-shot="nav-new"]');
@@ -1422,7 +1443,7 @@ try {
     await until(A, () => !!document.querySelector('.cx-bot-form'), '新建机器人的窗口');
     await fillField(A, '.cx-bot-form input[placeholder^="名字"]', ENTER_BOT);
     await fillField(A, '.cx-bot-form input[placeholder^="显示在名册"]', '回车验收用的机器人');
-    await clickReal(A, '.cx-modal .ant-btn-primary', '创建机器人', '创建机器人');
+    await clickRealClean('.cx-modal .ant-btn-primary', '创建机器人', '创建机器人');
     // 建机器人的窗口有个退出动画：没走完就开抽屉，那层还在的遮罩会挡住后面要点的「团队」
     await until(A, () => !document.querySelector('.cx-bot-form'), '建机器人的窗口关掉', 5000).catch(() => undefined);
     await waitTextIn(A, '.cx-stage-body', '你好，我是开场白。', '它先打招呼', 25000);
@@ -1433,14 +1454,14 @@ try {
     await sleep(700);
     await A.evaluate(() => document.querySelector('.cx-bot-panel .ant-segmented')?.scrollIntoView({ block: 'center' }));
     await sleep(400);
-    await clickReal(A, '.cx-bot-panel .ant-segmented-item', '团队', '可见范围');
+    await clickRealClean('.cx-bot-panel .ant-segmented-item', '团队', '可见范围');
     await sleep(300);
-    await clickReal(A, '[data-shot="bot-save"]', '保存', '保存');
+    await clickRealClean('[data-shot="bot-save"]', '保存', '保存');
     await waitTextIn(A, '.cx-bot-head', '团队', '顶栏的标签变成「团队」');
     // 建群：把机器人拉进来
     await tap(A, '[data-shot="nav-new"]');
     await until(A, () => !!document.querySelector('.cx-pick-row'), '「新建会话」的面板');
-    await clickReal(A, '.cx-pick-link', '创建群聊室', '创建群聊室');
+    await clickRealClean('.cx-pick-link', '创建群聊室', '创建群聊室');
     await until(A, () => !!document.querySelector('.cx-invite'), '建群的窗口');
     await fillField(A, '.cx-modal input[placeholder^="给这个群"]', ENTER_ROOM);
     await A.click('.cx-invite');
@@ -1450,24 +1471,104 @@ try {
     await sleep(400);
     await A.focus('.cx-modal input[placeholder^="给这个群"]');
     await sleep(400);
-    await clickReal(A, '.cx-modal .ant-btn-primary', '创建房间', '创建房间');
+    await clickRealClean('.cx-modal .ant-btn-primary', '创建房间', '创建房间');
     await waitTextIn(A, '[data-shot="head-title"]', ENTER_ROOM, '群建起来', 15000);
     await waitTextIn(A, '.cx-stage-body', '大家好，我是自我介绍。', '机器人进群的自我介绍', 25000);
-    // 输入 @ 加一个字母，候选面板出来；面板开着的回车被联想拿走——不是发送，也不该把字发出去
-    await typeIn(A, '@回');
-    const popup4 = await until(A, () => [...document.querySelectorAll('.cx-mention-popup')].some(e => e.getClientRects().length > 0), '@ 的候选面板出来', 5000).catch(() => false);
-    check(!!popup4, '输入 @ 加一个字母：候选面板出来');
+    // 把乙也拉进群：候选面板里得有两个人，箭头挪高亮才看得出来。
+    // 先把焦点放进输入框：抽屉退出时会把焦点还给打开前的地方，还给它一个能还的地方
+    await A.focus(inputOf(A));
+    await tap(A, '[data-shot="head-more"]');
+    await until(A, () => [...document.querySelectorAll('.ant-dropdown-menu-item')].some(e => e.textContent.includes('群成员')), '「…」里的菜单');
+    await clickRealClean('.ant-dropdown-menu-item', '群成员', '群成员');
+    await until(A, () => !!document.querySelector('.cx-members'), '群成员抽屉');
+    await sleep(500);
+    await A.click('.cx-member-search input');
+    await A.keyboard.type(NAME_B);
+    await A.waitForFunction(() => [...document.querySelectorAll('.ant-select-dropdown')].some(d => !d.classList.contains('ant-select-dropdown-hidden') && d.querySelector('.ant-select-item-option')), { timeout: 8000 });
+    await A.keyboard.press('Enter');
+    await waitTextIn(A, '.cx-members', NAME_B, '乙被加进来', 10000);
+    // 两下 Escape：第一下把还开着的下拉收掉，第二下才关抽屉。抽屉没关干净会抢焦点，后面的键盘事件就丢了
+    await A.keyboard.press('Escape');
+    await sleep(400);
+    await A.keyboard.press('Escape');
+    await until(A, () => !document.querySelector('.cx-members'), '群成员抽屉关掉', 5000).catch(() => undefined);
+    await until(A, () => ![...document.querySelectorAll('.ant-drawer')].some(d => d.getClientRects().length > 0), '群成员抽屉的动画走完', 5000).catch(() => undefined);
+    // 抽屉退出时有时把焦点留在它自己的关闭按钮上（那棵树已经藏起来了）：真键盘事件全落在别处，一个字也进不了输入框。
+    // 等焦点离开抽屉那棵树，再把输入框点回来、确认拿到焦点，才往下打字
+    await until(A, () => !document.activeElement?.closest('.ant-drawer'), '焦点从抽屉里出来', 5000).catch(() => undefined);
+    await A.focus(inputOf(A));
+    await until(A, sel => document.activeElement === document.querySelector(sel), '输入框拿到焦点', 3000, inputOf(A)).catch(() => undefined);
+    await sleep(300);
+
+    /** 候选面板里现在高亮的那一行（key 是成员 id，name 是昵称；只看看得见的那个面板，没有高亮时是 null） */
+    const activeRow = page =>
+      page.evaluate(() => {
+        const row = [...document.querySelectorAll('.cx-mention-popup')]
+          .filter(e => e.getClientRects().length > 0)
+          .flatMap(p => [...p.querySelectorAll('li[data-path-key]')])
+          .find(e => /menu-item-active/.test(e.className));
+        return row ? { key: row.getAttribute('data-path-key'), name: row.querySelector('.cx-mention-name')?.textContent.trim() ?? '' } : null;
+      });
+
+    // 「@ + 一个字」：面板里只有机器人对得上；回车选中的就是它，不发消息
     const before4 = await ownCount(A);
+    await typeIn(A, '@回');
+    let popup4 = await until(A, () => [...document.querySelectorAll('.cx-mention-popup')].some(e => e.getClientRects().length > 0), '@ 的候选面板出来', 5000).catch(() => false);
+    if (!popup4) {
+      // 刚关掉的抽屉有时把焦点又抢回去，第一个字（@）落在了别处：像真人那样再敲一遍。
+      // 先把现场记下来：焦点在哪、输入框里是什么
+      say(`  〔诊断〕面板没出来：焦点在 ${await A.evaluate(() => {
+        const e = document.activeElement;
+        return e ? `${e.tagName}.${String(e.className).slice(0, 40)}` : '（没有）';
+      })}，输入框有焦点=${await A.evaluate(sel => document.activeElement === document.querySelector(sel), inputOf(A))}，输入框=${JSON.stringify(await inputText(A))}`);
+      await clearDraft(A);
+      await A.focus(inputOf(A));
+      // 有的几回里，前面搜索成员那一串输入会让渲染进程留着一个没结束的输入法组合：真键盘事件全被它吞掉，
+      // insertText 却照常进去（「@」丢、「回」在）。显式结束一次组合再敲
+      await ime.send('Input.imeSetComposition', { text: '', selectionStart: 0, selectionEnd: 0 }).catch(() => undefined);
+      await sleep(200);
+      await typeIn(A, '@回');
+      popup4 = await until(A, () => [...document.querySelectorAll('.cx-mention-popup')].some(e => e.getClientRects().length > 0), '@ 的候选面板出来', 5000).catch(() => false);
+      if (!popup4) {
+        say(`  〔诊断〕重敲还是没有：焦点在 ${await A.evaluate(() => {
+          const e = document.activeElement;
+          return e ? `${e.tagName}.${String(e.className).slice(0, 40)}` : '（没有）';
+        })}，输入框=${JSON.stringify(await inputText(A))}`);
+      }
+    }
+    check(!!popup4, '输入 @ 加一个字母：候选面板出来');
     await shot(A, '08b-enter-mention');
     await A.keyboard.press('Enter');
     await sleep(600);
-    check((await inputText(A)) === '@回' && (await mentionPopup(A)) && (await ownCount(A)) === before4, '候选面板开着时按回车：不发送，面板也不关（这枚回车归联想）', `输入框 ${JSON.stringify(await inputText(A))}，面板开着=${await mentionPopup(A)}，自己的消息 ${await ownCount(A)} 条`);
-    // 选人靠点：点候选那一行，输入框变成 @名字 加一个空格
-    await clickReal(A, '.cx-mention-popup .cx-mention-item', ENTER_BOT, '候选里那个人', false);
-    await sleep(600);
     const picked4 = await inputText(A);
-    check(!(await mentionPopup(A)) && picked4.startsWith(`@${ENTER_BOT} `), '点候选里那个人：输入框变成 @回车助手 ', JSON.stringify(picked4));
-    check((await ownCount(A)) === before4, '选人的这两下都不发送', `自己的消息还是 ${before4} 条，现在是 ${await ownCount(A)} 条`);
+    check(!(await mentionPopup(A)) && picked4.startsWith(`@${ENTER_BOT} `), '回车选中的是高亮的那个人：输入框变成 @回车助手 ', JSON.stringify(picked4));
+    check((await ownCount(A)) === before4, '选人的那下回车不发送', `自己的消息还是 ${before4} 条，现在是 ${await ownCount(A)} 条`);
+
+    // 「@ 起头、箭头挪高亮、回车选中」：敲一个 @（机器人和乙都对得上），ArrowDown 把高亮挪到第二行，回车选中的是第二行那个人
+    await clearDraft(A);
+    await typeIn(A, '@');
+    await until(A, () => [...document.querySelectorAll('.cx-mention-popup')].some(e => e.getClientRects().length > 0), '@ 的候选面板出来', 5000).catch(() => false);
+    const first4 = await activeRow(A);
+    await A.keyboard.press('ArrowDown');
+    await sleep(400);
+    const second4 = await activeRow(A);
+    check(!!first4 && !!second4 && first4.key !== second4.key, 'ArrowDown 把高亮挪到下一行', `高亮 ${first4?.name} → ${second4?.name}`);
+    await shot(A, '08b-enter-mention-arrow');
+    await A.keyboard.press('Enter');
+    await sleep(600);
+    const pickedArrow = await inputText(A);
+    check(!(await mentionPopup(A)) && !!second4 && pickedArrow === `@${second4.name} `, '回车选中的是挪过去的那行', JSON.stringify(pickedArrow));
+    check((await ownCount(A)) === before4, '箭头加回车这一路也不发送', `自己的消息还是 ${before4} 条，现在是 ${await ownCount(A)} 条`);
+
+    // 点候选那一行照旧能选（回车这条新路不能把点的老路带坏）
+    await clearDraft(A);
+    await typeIn(A, '@回');
+    await until(A, () => [...document.querySelectorAll('.cx-mention-popup')].some(e => e.getClientRects().length > 0), '@ 的候选面板出来', 5000).catch(() => false);
+    await clickRealClean('.cx-mention-popup .cx-mention-item', ENTER_BOT, '候选里那个人', false);
+    await sleep(600);
+    const pickedClick = await inputText(A);
+    check(!(await mentionPopup(A)) && pickedClick.startsWith(`@${ENTER_BOT} `), '点候选里那个人：照旧变成 @回车助手 ', JSON.stringify(pickedClick));
+    check((await ownCount(A)) === before4, '点选的这两下也不发送', `自己的消息还是 ${before4} 条，现在是 ${await ownCount(A)} 条`);
 
     // 回到和乙的对话：后面的步骤（③ 断网）接着用这一段
     await openRow(A, NAME_B);
@@ -4135,9 +4236,9 @@ try {
     for (const p of pages) await waitPanelText(p, '海龟汤 ·', `${p === A ? '甲' : p === B ? '乙' : '丁'}这边的海龟汤面板`, 30000);
     const soupPanels = await Promise.all(pages.map(panelText));
     check(
-      soupPanels[0].includes('谜面：') && soupPanels[0].includes('谜底：') && !soupPanels[1].includes('谜底：') && !soupPanels[2].includes('谜底：'),
-      '右侧出现「海龟汤」面板：主持人看得到谜底，别人看不到',
-      soupPanels.map(t => `${t.includes('谜底：') ? '有谜底' : '没谜底'}`).join(' / '),
+      soupPanels[0].includes('谜面') && soupPanels[0].includes('谜底 · 仅主持人可见') && !soupPanels[1].includes('谜底') && !soupPanels[2].includes('谜底'),
+      '右侧出现「海龟汤」面板：谜面、谜底（标着仅主持人可见）这些小节都在，谜底别人看不到',
+      soupPanels.map(t => `${t.includes('谜底') ? '有谜底' : '没谜底'}`).join(' / '),
     );
     await tap(A, '[data-shot="head-more"]');
     await sleep(400);
@@ -4179,36 +4280,92 @@ try {
       '谜面里的电梯是怎么回事',
     );
     check(true, 'react()：给那条消息加了一个 👍');
+
+    // ---- 管理面板：提问进度、待回答、提问过的人（服务端从这一局开局后的消息里数出来） ----
+    const TSO = '/api/plugins/turtle-soup';
+    // 乙先问一条留着不答（乙的面板检查、最高档的密文检查都用它），再问一条用面板上的按钮答掉
+    await send(B, '那他为什么不用爬楼梯');
+    await until(A, () => [...document.querySelectorAll('.cx-msg-ai')].some(e => (e.querySelector('.cx-real .cx-text, .cx-text')?.textContent ?? '').includes('那他为什么不用爬楼梯')), '甲收到留着不答的那条', 10000);
+    await waitPanelText(A, '那他为什么不用爬楼梯', '待回答里出现留着的那条', 25000);
+    // 乙的面板（普通档，15 秒一轮刷新）：有这条待回答，但没有谜底小节，也没有那两个主持人按钮
+    await until(B, () => (document.querySelector('[data-shot="plugin-panel"]')?.innerText ?? '').includes('那他为什么不用爬楼梯'), '乙的面板上也有这条待回答', 30000);
+    {
+      const bView = await B.evaluate(() => {
+        const body = document.querySelector('[data-shot="plugin-panel"]');
+        return {
+          text: body?.innerText ?? '',
+          buttons: [...(body?.querySelectorAll('button') ?? [])].map(b => b.textContent.trim()),
+        };
+      });
+      check(
+        !bView.text.includes('谜底') && !bView.buttons.includes('结束游戏并揭晓') && !bView.buttons.includes('再来一局') && !bView.buttons.includes('不是'),
+        '别的人看面板：没有谜底小节，没有「结束游戏并揭晓」「再来一局」，待回答上也没有裁决按钮',
+        `按钮：${bView.buttons.join('/') || '（无）'}`,
+      );
+    }
+    await send(B, '下雨天他为什么能坐到20层');
+    await until(A, () => [...document.querySelectorAll('.cx-msg-ai')].some(e => (e.querySelector('.cx-real .cx-text, .cx-text')?.textContent ?? '').includes('下雨天他为什么能坐到20层')), '甲收到乙的新提问', 10000);
+    await waitPanelText(A, '下雨天他为什么能坐到20层', '待回答里出现这条提问', 25000);
+    {
+      const secs = await A.evaluate(() => [...document.querySelectorAll('[data-shot="plugin-panel"] .cx-soup-label')].map(e => e.textContent.trim()));
+      const joined = secs.join('/');
+      check(
+        ['谜面', '谜底 · 仅主持人可见', '提问进度', '待回答', '提问过的人'].every(s => joined.includes(s)),
+        '进行中的面板按设计稿分块：谜面、谜底 · 仅主持人可见、提问进度、待回答、提问过的人',
+        joined,
+      );
+    }
+    const gamesBefore = (await plugApi(A, `${TSO}/games?conv_id=${soupID}`)).data;
+    const noBefore = (gamesBefore.tally ?? []).find(t => t.label === '不是')?.count ?? 0;
+    const pendingBefore = (gamesBefore.pending ?? []).length;
+    check(pendingBefore === 2, '没人答的提问都挂在「待回答」里', `待回答 ${pendingBefore} 条`);
+    await clickInPanel(A, 'button', '不是', '待回答里的「不是」');
+    await until(A, () => [...document.querySelectorAll('.cx-msg-own')].some(e => (e.querySelector('.cx-text')?.textContent ?? '') === '不是'), '面板点「不是」发到群里', 10000);
+    {
+      // 面板上的待回答按时间从早到晚：第一行是先问的那条（那他为什么不用爬楼梯）
+      const msgs = (await plugApi(A, `/api/conversations/${soupID}/messages`)).data?.messages ?? [];
+      const ans = msgs.at(-1);
+      const asked2 = msgs.find(m => m.content === '那他为什么不用爬楼梯');
+      check(!!ans && ans.content === '不是' && !!asked2 && ans.reply_to === asked2.id, '点待回答里的「不是」：替主持人发了一条引用着那条提问的回复（和操作条快捷按钮一个做法）', `${ans?.content}，引用${ans?.reply_to ? '有' : '没有'}`);
+    }
+    await until(A, needle => !(document.querySelector('[data-shot="plugin-panel"]')?.innerText ?? '').includes(needle), '这条从待回答里消失', 25000, '那他为什么不用爬楼梯');
+    const gamesAfter = (await plugApi(A, `${TSO}/games?conv_id=${soupID}`)).data;
+    const noAfter = (gamesAfter.tally ?? []).find(t => t.label === '不是')?.count ?? 0;
+    check(noAfter === noBefore + 1 && (gamesAfter.pending ?? []).length === pendingBefore - 1, '进度里「不是」多一，待回答少一条', `不是 ${noBefore}→${noAfter}，待回答 ${pendingBefore}→${(gamesAfter.pending ?? []).length}`);
     await clickReal(A, '.cx-plugin-body button', '结束游戏并揭晓', '结束游戏');
     await waitPanelText(A, '已揭晓', '面板换成「已揭晓」', 8000);
     await until(A, () => [...document.querySelectorAll('.cx-msg-own')].some(e => (e.querySelector('.cx-text')?.textContent ?? '').includes('谜底揭晓')), '揭晓的那一条', 10000);
     check(true, '点面板上的「结束游戏并揭晓」：插件往群里发了「谜底揭晓：…」，面板自己刷新成「已揭晓」');
-    // 最高档：面板里的谜底是密文，悬停才有圆孔（旧界面这里是明文）
+    // 最高档：待回答里的提问原文是密文（聊天内容不得明文上面板），揭晓后的谜底是明文、不盖
     await openTool(A, 'tool-effort');
     await clickReal(A, '.ant-segmented-item', '最高', '思考强度');
     await until(A, () => document.querySelector('.cx-work')?.getAttribute('data-effort') === 'max', '最高档', 8000);
     await dismissTool(A);
     await sleep(600);
     const cover = await A.evaluate(() => {
-      const s = document.querySelector('.cx-plugin-body .cx-secure');
+      const s = document.querySelector('.cx-plugin-body .cx-soup-q .cx-secure');
       const real = s.querySelector('.cx-real');
       const r = s.getBoundingClientRect();
       const shown = [...s.querySelectorAll('.cx-real, .cx-cover')]
         .filter(e => getComputedStyle(e).visibility !== 'hidden' && getComputedStyle(e).display !== 'none')
         .map(e => e.textContent)
         .join('');
+      const answer = document.querySelector('.cx-plugin-body p.cx-soup-answer');
       return {
         covered: s.classList.contains('is-covered'),
         realHidden: getComputedStyle(real).visibility === 'hidden',
         cipher: s.querySelector('.cx-cover').textContent,
-        answerShown: shown.includes(real.textContent.slice(5, 15)),
+        secretShown: shown.includes(real.textContent.slice(0, 8)),
+        answerPlain: !!answer && getComputedStyle(answer).visibility === 'visible',
         x: r.left + Math.min(80, r.width / 2),
         y: r.top + 14,
       };
     });
-    check(cover.covered && cover.realHidden && !cover.answerShown && cover.cipher.length > 20, '最高档：面板里的谜底是密文，原文藏在一层里（旧界面这里是明文）；面板没有重画，跟着开关走', cover.cipher.slice(0, 26));
+    check(cover.covered && cover.realHidden && !cover.secretShown && cover.cipher.length > 20, '最高档：待回答里的提问原文是密文，圆孔才看得到；面板没有重画，跟着开关走', cover.cipher.slice(0, 26));
+    check(cover.answerPlain, '揭晓以后谜底不再用伪装块盖住：明文就在面板上（最高档下也不盖）');
     await shot(A, '83-a-soup-cover');
-    await checkHole(A, '.cx-plugin-body .cx-secure', '鼠标移上去：圆孔里才是谜底');
+    // 遮着的是提问原文（海龟汤改版以后谜底直接是明文）：真的去查圆孔——鼠标停上去前后各截一帧，比圆孔那一块的像素，原文那一行要整个落进圆孔
+    await checkHole(A, '.cx-plugin-body .cx-soup-q .cx-secure', '鼠标移上去：圆孔里才是提问原文');
     await shot(A, '84-a-soup-cover-hover');
     await A.mouse.move(700, 832);
     await sleep(300);
@@ -4218,10 +4375,84 @@ try {
     await dismissTool(A);
     await sleep(500);
     const plainAgain = await A.evaluate(() => {
-      const s = document.querySelector('.cx-plugin-body .cx-secure');
-      return { covered: s.classList.contains('is-covered'), shown: getComputedStyle(s.querySelector('.cx-real')).visibility };
+      const s = document.querySelector('.cx-plugin-body .cx-soup-q .cx-secure');
+      const a = document.querySelector('.cx-plugin-body p.cx-soup-answer');
+      const buttons = [...document.querySelectorAll('.cx-plugin-body button')].map(b => b.textContent.trim());
+      return {
+        covered: s?.classList.contains('is-covered') ?? true,
+        realShown: s ? getComputedStyle(s.querySelector('.cx-real')).visibility : 'visible',
+        answerVisible: !!a && getComputedStyle(a).visibility === 'visible',
+        again: buttons.includes('再来一局'),
+        end: buttons.includes('结束游戏并揭晓'),
+      };
     });
-    check(!plainAgain.covered && plainAgain.shown === 'visible', '关掉以后：同一块谜底变回明文');
+    check(!plainAgain.covered && plainAgain.realShown === 'visible' && plainAgain.answerVisible, '关掉以后：待回答的提问变回明文，揭晓的谜底一直是明文');
+    check(plainAgain.again && !plainAgain.end, '揭晓后的面板：主持人这边是「再来一局」，不再有「结束游戏并揭晓」');
+
+    // ---- 揭晓以后再来一局（只主持人有这个按钮）----
+    check((await buttonState(B, '再来一局')) === 'missing', '揭晓以后：乙（不是主持人）的面板上没有「再来一局」');
+    await clickInPanel(A, 'button', '再来一局', '再来一局');
+    await until(A, () => !!document.querySelector('.cx-picker-body .ts-story'), '再来的选本窗口', 10000);
+    await shot(A, '84b-a-soup-again-picker');
+    const kaiguoBefore = await countIn(A, '海龟汤开锅');
+    await clickReal(A, '.cx-picker-body .ts-btn.primary.pick', '用它开局', '用它开局');
+    await until(A, () => !document.querySelector('.cx-picker'), '选本窗口关上', 10000);
+    await waitCount(A, '海龟汤开锅', kaiguoBefore + 1, '新一锅的开锅消息（新谜面发到了群里）', 15000);
+    await waitPanelText(A, '进行中', '面板回到进行中', 10000);
+    check(true, '揭晓以后主持人点「再来一局」：弹出选本窗口，选完照第一次那样开局——新谜面发到了群里，面板回到进行中');
+    await waitPanelText(B, '进行中', '乙的面板也跟上新一局', 25000);
+    await shot(A, '84c-a-soup-again-playing');
+
+    // ---- 顶栏的插件面板按钮：已有的群也能从这里发起插件游戏 ----
+    const BTN = '[data-shot="head-plugin"]';
+    const problemsPB = problemCount();
+    const PB = '旧群开新锅';
+    await createRoom(PB, null, { openOthers: false });
+    {
+      const placed = await A.evaluate(sel => {
+        const btn = document.querySelector(sel);
+        const more = document.querySelector('[data-shot="head-more"]');
+        return !!btn && !!more && !!(more.compareDocumentPosition(btn) & Node.DOCUMENT_POSITION_PRECEDING);
+      }, BTN);
+      check(placed, '群聊顶栏、「…」的左边有常驻的插件面板按钮（这个群还没挂面板，按钮也在）');
+      await tap(A, BTN, '插件面板按钮');
+      await until(A, () => !!document.querySelector('.ant-dropdown-menu-item-group-title'), '模式列表出来了', 8000);
+      const groupTitle = await textOf(A, '.ant-dropdown-menu-item-group-title');
+      const items = await menuItems(A);
+      check(
+        groupTitle.includes('在这个群里启用') && items.join('/') === '海龟汤/只言片语/谁是卧底/剧本杀组局/猜数字',
+        '没挂面板时点按钮：列表的标题是「在这个群里启用」，列出启用插件贡献的五种群聊模式（建群时选的就是这些）',
+        `${groupTitle}｜${items.join('、')}`,
+      );
+      await shot(A, '88-a-head-plugin-modes');
+      await clickReal(A, '.ant-dropdown-menu-item', '海龟汤', '模式列表里的海龟汤');
+      await until(A, () => !!document.querySelector('.cx-picker-body .ts-story'), '群主弹出的选故事本窗口', 10000);
+      await until(A, () => !!document.querySelector('.cx-work.has-drawer'), '海龟汤的面板挂上来了', 20000);
+      const roomsPOSTs = statusOf('甲', 'POST', '/api/plugins/turtle-soup/rooms');
+      check(
+        roomsPOSTs.length === 2 && roomsPOSTs[1] === 200,
+        '选「海龟汤」：对这个已有的群发了一次 cngp:room-created，插件登记了房间（POST /rooms 200）、挂上了面板，群主这边弹出选故事本的窗口',
+        roomsPOSTs.join(','),
+      );
+      check(problemCount() - problemsPB === 0, '给已有的群启用插件这一步：没有失败的请求、脚本错误或控制台错误', `多了 ${problemCount() - problemsPB} 条`);
+      await shot(A, '88b-a-head-plugin-enabled');
+      await clickReal(A, '.cx-picker-cancel', '取消', '选本窗口的取消');
+      await until(A, () => !document.querySelector('.cx-picker'), '选本窗口关上', 8000);
+      // 面板开着：按钮是选中状态，点它收起、再点展开（「…」菜单里原来那一项保留不动）
+      check((await A.$eval(BTN, e => e.getAttribute('aria-pressed'))) === 'true', '面板开着时按钮是选中状态');
+      await tap(A, BTN, '插件面板按钮（收起）');
+      await until(A, () => !document.querySelector('.cx-work.has-drawer'), '点按钮收起面板', 8000);
+      await tap(A, BTN, '插件面板按钮（展开）');
+      await until(A, () => !!document.querySelector('.cx-work.has-drawer'), '再点按钮展开面板', 8000);
+      await shot(A, '88c-a-head-plugin-toggle');
+    }
+    // 私聊不显示这枚按钮（没挂面板的私聊）
+    await tap(A, '[data-shot="nav-new"]');
+    await until(A, () => !!document.querySelector('.cx-pick-row'), '甲的新建会话');
+    await clickText(A, '.cx-pick-row', NAME_B, '候选里的乙', false);
+    await until(A, name => (document.querySelector('[data-shot="head-title"]')?.textContent ?? '').includes(name), '打开了和乙的私聊', 15000, NAME_B);
+    await sleep(400);
+    check(await A.evaluate(sel => !document.querySelector(sel), BTN), '私聊顶栏没有这枚按钮（除非它挂着面板）');
 
     // ---- 剧本杀组局：没有面板，建群时替发起人发一句 ----
     const mmID = await createRoom('周末组局', '剧本杀组局');

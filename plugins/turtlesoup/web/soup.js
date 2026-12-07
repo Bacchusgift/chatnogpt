@@ -7,36 +7,52 @@
   // 降级守卫：基座过旧（无 CNGP 门面或缺成员）时静默退出，不影响普通聊天
   if (!window.CNGP || !CNGP.actions || !CNGP.drawer || !CNGP.api || !CNGP.send) return;
   const API = '/api/plugins/turtle-soup';
-  const gs = { conv: null, game: null, timer: null };
+  const VERDICTS = ['是', '不是', '是也不是', '无关'];
+  const gs = { conv: null, game: null, stats: null, timer: null };
 
   // 注册群聊创建模式（新建对话时可选：普通对话 / 海龟汤对话）
   CNGP.roomMode({ id: 'turtle-soup', label: '海龟汤' });
 
   // ---- 样式 ----
+  // 面板的骨架用基座样式表里的 cx-soup-*（设计稿同一套），这里只放基座没有的：
+  // 颜色一律跟着基座的 CSS 变量走，不写死。
   const style = document.createElement('style');
   style.textContent = `
-.ts-panel { margin: 14px auto 6px; max-width: 720px; width: calc(100% - 32px); background: #262626;
-  border: 1px solid rgba(255,255,255,.08); border-radius: 14px; padding: 14px 16px; font-size: 14px; }
-.ts-panel .ts-tag { display: inline-block; font-size: 12px; color: #ffb86b; background: rgba(255,184,107,.12);
-  border-radius: 999px; padding: 2px 10px; margin-bottom: 8px; }
-.ts-panel .ts-riddle { color: #e6e6e6; line-height: 1.7; white-space: pre-wrap; }
-.ts-panel .ts-answer { margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: rgba(255,184,107,.08);
-  color: #d8c9a8; line-height: 1.7; white-space: pre-wrap; }
-.ts-panel .ts-hint { margin-top: 8px; font-size: 12.5px; color: #9b9b9b; }
-.ts-panel .ts-row { margin-top: 10px; display: flex; gap: 10px; flex-wrap: wrap; }
-.ts-btn { padding: 7px 16px; border-radius: 9px; font-size: 13.5px; border: 1px solid rgba(255,255,255,.14); color: #e6e6e6; }
-.ts-btn.primary { background: #fff; color: #0d0d0d; border-color: #fff; font-weight: 600; }
-.ts-btn.primary:hover { background: #e3e3e3; }
-.ts-btn:hover { background: rgba(255,255,255,.07); }
+/* 面板里的按钮（基座 cx-soup 没有的部分） */
+.ts-btn { padding: 7px 16px; border-radius: 10px; font-size: 13px; border: 1px solid var(--cngp-line-strong);
+  color: var(--cngp-t1); background: transparent; cursor: pointer; }
+.ts-btn.primary { background: var(--cngp-t1); color: var(--cngp-n1); border-color: var(--cngp-t1); font-weight: 600; }
+.ts-btn.primary:hover { opacity: 0.85; }
+.ts-btn:hover { background: rgba(255, 255, 255, 0.08); }
+.ts-row { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
+/* 面板底部动作条：薄一点，不抢谜面的戏 */
+.cx-plugin-body .ts-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+/* 待回答一行的裁决按钮：四个，手机上换行排开不溢出 */
+.cx-plugin-body .cx-soup-q-btns { flex-wrap: wrap; }
+.cx-plugin-body .cx-soup-q-btns .ts-verdict { padding: 4px 12px; border-radius: 9px; font-size: 12.5px;
+  border: 1px solid var(--cngp-line-strong); color: var(--cngp-t2); background: transparent; cursor: pointer; }
+.cx-plugin-body .cx-soup-q-btns .ts-verdict:hover { color: var(--cngp-t1); background: rgba(255, 255, 255, 0.08); }
+.cx-plugin-body .cx-soup-q-btns .ts-verdict:disabled { opacity: 0.5; cursor: default; }
+/* 待回答里的原文用基座的伪装块（ts-q-secure 是它在这一行里的占位） */
+.cx-plugin-body .ts-q-secure { flex: 1; min-width: 0; margin: 0; }
+/* 圆孔的用法提示只在伪装真的盖着的时候才有意义：伪装块没盖住（没开最高档）就不显示，开关一变它跟着走 */
+.cx-plugin-body .cx-secure:not(.is-covered) + .cx-soup-hint { display: none; }
+/* 面板顶上的一行状态（进行中 / 已揭晓） */
+.cx-plugin-body .ts-phase { align-self: flex-start; margin: 0 0 2px; padding: 2px 10px; border-radius: 999px;
+  font-size: 12px; color: var(--cngp-t3); background: rgba(255, 255, 255, 0.07); }
+/* 提问过的人那一行的次数 */
+.cx-plugin-body .ts-ask-count { color: var(--cngp-t3); font-size: 12.5px; }
+/* 选本窗口里的故事本列表和上传表单 */
 .ts-list { display: flex; flex-direction: column; gap: 8px; max-height: 300px; overflow-y: auto; margin: 10px 0; }
-.ts-story { text-align: left; padding: 10px 12px; border-radius: 10px; border: 1px solid rgba(255,255,255,.09); background: #232323; }
-.ts-story .r { color: #ddd; font-size: 13.5px; line-height: 1.6; }
-.ts-story .m { margin-top: 6px; font-size: 12px; color: #9b9b9b; display: flex; gap: 8px; align-items: center; }
+.ts-story { text-align: left; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--cngp-line);
+  background: rgba(255, 255, 255, 0.04); }
+.ts-story .r { color: var(--cngp-t1); font-size: 13.5px; line-height: 1.6; }
+.ts-story .m { margin-top: 6px; font-size: 12px; color: var(--cngp-t3); display: flex; gap: 8px; align-items: center; }
 .ts-story .m .pick { margin-left: auto; }
-.ts-upform { border-top: 1px solid rgba(255,255,255,.08); margin-top: 12px; padding-top: 12px; display: flex; flex-direction: column; gap: 8px; }
-.ts-upform textarea { width: 100%; min-height: 64px; resize: vertical; background: #1e1e1e; color: #e6e6e6;
-  border: 1px solid rgba(255,255,255,.12); border-radius: 9px; padding: 8px 10px; }
-.ts-upform .lbl { font-size: 12.5px; color: #9b9b9b; }
+.ts-upform { border-top: 1px solid var(--cngp-line); margin-top: 12px; padding-top: 12px; display: flex; flex-direction: column; gap: 8px; }
+.ts-upform textarea { width: 100%; min-height: 64px; resize: vertical; background: rgba(255, 255, 255, 0.04);
+  color: var(--cngp-t1); border: 1px solid var(--cngp-line-strong); border-radius: 10px; padding: 8px 10px; }
+.ts-upform .lbl { font-size: 12.5px; color: var(--cngp-t3); }
 `;
   document.head.appendChild(style);
 
@@ -54,7 +70,7 @@
   });
 
   function tsOnConv(id) {
-    gs.conv = id; gs.game = null;
+    gs.conv = id; gs.game = null; gs.stats = null;
     if (!isSoupCandidate() || curConv() !== id) return;
     tsRefresh();
     gs.timer = setInterval(() => {
@@ -66,14 +82,16 @@
   async function tsRefresh() {
     if (!isSoupCandidate() || !curConv()) return;
     const requestedConv = curConv();
-    let soup = false, g = null;
+    let soup = false, g = null, stats = null;
     try {
       const d = await CNGP.api(API + '/games?conv_id=' + encodeURIComponent(requestedConv));
       soup = !!d.soup;
       g = d.game || null;
+      stats = { questions: d.questions ?? 0, tally: d.tally ?? [], pending: d.pending ?? [], askers: d.askers ?? [] };
     } catch (e) { return; }
     if (curConv() !== requestedConv || gs.conv !== requestedConv) return;
     gs.game = g;
+    gs.stats = stats;
     if (soup) {
       CNGP.drawer.setPanel({ title: '海龟汤', render: el => tsRenderInto(el) });
     }
@@ -81,59 +99,178 @@
   }
 
   // ---- 游戏面板 ----
+  // 照设计稿（web-next 的 SoupDrawer.tsx）的样子：谜面、谜底、提问进度、待回答、提问过的人，底部是主持人动作。
+  // 骨架用基座样式表里的 cx-soup-*；待回答的原文是聊天内容，用基座的伪装块盖住（最高档下是密文）。
+
+  /** 一块 cx-soup-sec 小节，带标题（可选图标、可选右上角数字），挂进根节点。 */
+  function tsSection(root, label, opts = {}) {
+    const s = document.createElement('section'); s.className = 'cx-soup-sec';
+    const head = document.createElement('div'); head.className = 'cx-soup-label';
+    if (opts.icon) {
+      const i = document.createElement('span'); i.setAttribute('aria-hidden', 'true'); i.textContent = opts.icon;
+      head.appendChild(i);
+    }
+    const t = document.createElement('span'); t.textContent = label;
+    head.appendChild(t);
+    if (typeof opts.count === 'number') {
+      const c = document.createElement('span'); c.className = 'cx-soup-count cngp-tabular'; c.textContent = String(opts.count);
+      head.appendChild(c);
+    }
+    s.appendChild(head);
+    root.appendChild(s);
+    return s;
+  }
+
+  /** 触屏设备：伪装块的提示语按这个换（手机上是按一下短暂显示）。 */
+  function isTouch() {
+    try { return window.matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window; } catch (e) { return false; }
+  }
 
   function tsRenderInto(el) {
     el.replaceChildren();
-    const p = document.createElement('div');
-    p.id = 'tsPanel';
-    p.className = 'ts-panel';
-    el.appendChild(p);
-    const tag = document.createElement('span'); tag.className = 'ts-tag';
-    const riddleEl = document.createElement('div'); riddleEl.className = 'ts-riddle';
-    const row = document.createElement('div'); row.className = 'ts-row';
+    const root = document.createElement('div');
+    root.className = 'cx-soup';
+    el.appendChild(root);
+    const stats = gs.stats || { questions: 0, tally: [], pending: [], askers: [] };
+    const ended = !!gs.game && gs.game.phase === 2;
+    const tag = document.createElement('span'); tag.className = 'ts-phase';
+    tag.textContent = ended ? '🍲 海龟汤 · 已揭晓' : '🍲 海龟汤 · 进行中';
+    root.appendChild(tag);
 
     if (!gs.game) {
-      tag.textContent = '🍲 海龟汤 · 未开始';
-      riddleEl.textContent = amHost()
+      const s = tsSection(root, '海龟汤', { icon: '🍲' });
+      const p = document.createElement('p'); p.className = 'cx-soup-riddle';
+      p.textContent = amHost()
         ? '选一个故事本开始游戏：系统会把谜面发到群里，只有你能看到谜底。'
         : '等待主持人选故事本开始游戏。';
+      s.appendChild(p);
       if (amHost()) {
+        const row = document.createElement('div'); row.className = 'ts-row';
         const b = document.createElement('button'); b.type = 'button'; b.className = 'ts-btn primary'; b.textContent = '选择故事本';
         b.onclick = () => tsOpenStoryPicker(curConv());
         row.appendChild(b);
+        root.appendChild(row);
       }
-      p.append(tag, riddleEl, row);
       return;
     }
-    tag.textContent = gs.game.phase === 2 ? '🍲 海龟汤 · 已揭晓' : '🍲 海龟汤 · 进行中';
-    riddleEl.textContent = '谜面：' + gs.game.riddle;
-    p.append(tag, riddleEl);
+
+    // 谜面：本来就是公开的，不盖
+    const riddleSec = tsSection(root, '谜面');
+    const riddle = document.createElement('p'); riddle.className = 'cx-soup-riddle';
+    riddle.textContent = gs.game.riddle;
+    riddleSec.appendChild(riddle);
+
+    // 谜底：进行中只有主持人拿得到（伪装块，跟随思考伪装开关）；揭晓以后全员可见、不再盖
     if (gs.game.answer) {
-      // 谜底伪装：CNGP.secureBlock 覆盖行（密文 + 悬停透视），跟随思考伪装开关
-      p.appendChild(CNGP.secureBlock('谜底：' + gs.game.answer, {
-        tag: '谜底', key: 'ts-ans-' + gs.game.story_id, className: 'ts-answer-row',
-      }));
-    } else {
-      const h = document.createElement('div'); h.className = 'ts-hint';
-      h.textContent = gs.game.is_host
-        ? '对成员的消息点快捷按钮即可回复「是 / 不是 / 是也不是 / 无关」。'
-        : '直接在下方提问，主持人会回复「是 / 不是 / 是也不是 / 无关」。';
-      p.appendChild(h);
+      const hostOnly = !ended;
+      const ansSec = tsSection(root, hostOnly ? '谜底 · 仅主持人可见' : '谜底', hostOnly ? { icon: '🔒' } : {});
+      if (hostOnly) {
+        ansSec.appendChild(CNGP.secureBlock(gs.game.answer, {
+          tag: '谜底', key: 'ts-ans-' + gs.game.story_id, className: 'cx-soup-answer ts-answer-block',
+        }));
+        const hint = document.createElement('div'); hint.className = 'cx-soup-hint';
+        hint.textContent = isTouch() ? '按住谜底，圆孔里短暂显示原文' : '把鼠标移上去，用圆孔看原文';
+        ansSec.appendChild(hint);
+      } else {
+        const a = document.createElement('p'); a.className = 'cx-soup-answer';
+        a.textContent = gs.game.answer;
+        ansSec.appendChild(a);
+      }
+    } else if (!ended) {
+      const tip = document.createElement('p'); tip.className = 'cx-soup-tip';
+      tip.textContent = '直接在群里提问，主持人会回复「是 / 不是 / 是也不是 / 无关」。';
+      root.appendChild(tip);
     }
-    if (gs.game.is_host && gs.game.phase === 1) {
-      const end = document.createElement('button'); end.type = 'button'; end.className = 'ts-btn'; end.textContent = '结束游戏并揭晓';
-      end.onclick = async () => {
-        end.disabled = true;
-        try {
-          const d = await CNGP.api(API + '/games/' + encodeURIComponent(curConv()) + '/end', { method: 'POST' });
-          gs.game = d.game;
-          sendText('谜底揭晓：' + gs.game.answer);
-          CNGP.drawer.refresh();
-        } catch (e) { CNGP.toast(e.message); end.disabled = false; }
-      };
-      row.appendChild(end);
+
+    // 提问进度：这一局问了几次，四种裁决各答了几次（揭晓以后冻结在最后一局上）
+    const progSec = tsSection(root, '提问进度', { count: stats.questions });
+    const tallyBox = document.createElement('div'); tallyBox.className = 'cx-soup-tally';
+    const tally = stats.tally.length ? stats.tally : VERDICTS.map(v => ({ label: v, count: 0 }));
+    for (const t of tally) {
+      const item = document.createElement('span'); item.className = 'cx-soup-tally-item';
+      const b = document.createElement('b'); b.textContent = t.label;
+      const n = document.createElement('span'); n.className = 'cngp-tabular'; n.textContent = String(t.count ?? 0);
+      item.append(b, n);
+      tallyBox.appendChild(item);
     }
-    p.appendChild(row);
+    progSec.appendChild(tallyBox);
+
+    // 待回答：成员问了、主持人还没答的。原文用伪装块盖住（最高档下是密文，手机按一下短暂显示）；
+    // 主持人这一行右边有四个裁决按钮，点了替主持人发一条引用着那条提问的回复
+    const pendSec = tsSection(root, '待回答', { count: stats.pending.length });
+    if (!stats.pending.length) {
+      const none = document.createElement('p'); none.className = 'cx-soup-tip';
+      none.textContent = ended ? '这一局的提问都答完了。' : '还没有等着的提问。成员在群里提问就会出现在这里。';
+      pendSec.appendChild(none);
+    }
+    for (const q of stats.pending) {
+      const row = document.createElement('div'); row.className = 'cx-soup-q';
+      const line = document.createElement('div'); line.className = 'cx-soup-q-text';
+      const name = document.createElement('b'); name.textContent = q.nickname;
+      line.appendChild(name);
+      line.appendChild(CNGP.secureBlock(q.text, { tag: q.nickname, key: 'ts-q-' + q.id, className: 'ts-q-secure' }));
+      row.appendChild(line);
+      if (gs.game.is_host && !ended) {
+        const btns = document.createElement('div'); btns.className = 'cx-soup-q-btns';
+        for (const v of VERDICTS) {
+          const b = document.createElement('button'); b.type = 'button'; b.className = 'ts-verdict'; b.textContent = v;
+          b.onclick = async () => {
+            if (row.dataset.sent) return;
+            row.dataset.sent = '1';
+            for (const x of btns.children) x.disabled = true;
+            if (!sendText(v, q.id)) {
+              delete row.dataset.sent;
+              for (const x of btns.children) x.disabled = false;
+              return;
+            }
+            await tsRefresh();
+          };
+          btns.appendChild(b);
+        }
+        row.appendChild(btns);
+      }
+      pendSec.appendChild(row);
+    }
+
+    // 提问过的人：谁问过、各问几次（门面没有头像接口，只写名字）
+    if (stats.askers.length) {
+      const askSec = tsSection(root, '提问过的人', { count: stats.askers.length });
+      const list = document.createElement('div'); list.className = 'cx-soup-players';
+      for (const a of stats.askers) {
+        const item = document.createElement('div'); item.className = 'cx-soup-player';
+        const nm = document.createElement('span'); nm.className = 'cngp-ellipsis'; nm.textContent = a.nickname;
+        const n = document.createElement('span'); n.className = 'ts-ask-count cngp-tabular'; n.textContent = '×' + a.count;
+        item.append(nm, n);
+        list.appendChild(item);
+      }
+      askSec.appendChild(list);
+    }
+
+    // 底部：主持人的动作（进行中揭晓、揭晓后再来一局）；再来一局是第一部分加的，这里照旧
+    if (gs.game.is_host) {
+      const actions = document.createElement('div'); actions.className = 'ts-actions';
+      if (ended) {
+        const again = document.createElement('button'); again.type = 'button'; again.className = 'ts-btn primary'; again.textContent = '再来一局';
+        again.onclick = () => tsOpenStoryPicker(curConv());
+        actions.appendChild(again);
+      } else {
+        const end = document.createElement('button'); end.type = 'button'; end.className = 'ts-btn'; end.textContent = '结束游戏并揭晓';
+        end.onclick = async () => {
+          end.disabled = true;
+          try {
+            const d = await CNGP.api(API + '/games/' + encodeURIComponent(curConv()) + '/end', { method: 'POST' });
+            gs.game = d.game;
+            sendText('谜底揭晓：' + gs.game.answer);
+            await tsRefresh();
+          } catch (e) { CNGP.toast(e.message); end.disabled = false; }
+        };
+        actions.appendChild(end);
+        const tip = document.createElement('p'); tip.className = 'cx-soup-tip';
+        tip.textContent = '对成员的消息悬停，用快捷按钮回复「是 / 不是 / 是也不是 / 无关」，回复会以引用的形式发到群里。';
+        root.appendChild(tip);
+      }
+      root.appendChild(actions);
+    }
   }
 
   // ---- 故事本选择 + 上传（主持人开局） ----
@@ -183,9 +320,10 @@
           try {
             const d = await CNGP.api(API + '/games', { body: { conv_id: convID || curConv(), story_id: s.id } });
             gs.game = d.game;
+            gs.stats = null; // 新的一局：上一局的统计作废，等刷新回来再画
             close();
             sendText('🍲 海龟汤开锅！谜面：\n' + d.game.riddle + '\n（主持人已拿到谜底，大家开始提问吧）');
-            CNGP.drawer.refresh();
+            tsRefresh();
           } catch (e) { CNGP.toast(e.message); pick.disabled = false; }
         };
         meta.append(tag);

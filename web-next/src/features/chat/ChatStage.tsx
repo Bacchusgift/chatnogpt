@@ -5,8 +5,8 @@
  * 群聊是插件面板，和机器人的私聊是它的资料与设置。
  */
 
-import { lazy, Suspense, useEffect, useRef } from 'react';
-import { Button, Dropdown, Tag, type MenuProps } from 'antd';
+import { lazy, Suspense, useEffect, useMemo, useRef } from 'react';
+import { Button, Dropdown, Tag, Tooltip, type MenuProps } from 'antd';
 import {
   BellOutlined, DeleteOutlined, EditOutlined, InboxOutlined, LayoutOutlined, MenuOutlined, MoreOutlined,
   PushpinFilled, PushpinOutlined, RobotOutlined, SearchOutlined, TeamOutlined, VideoCameraOutlined,
@@ -17,6 +17,8 @@ import { who } from '../../store/who';
 import type { Bot, Conv } from '../../store/types';
 import { busyIn } from './processing';
 import { convName } from './display';
+import { emit } from '../../compat/cngp';
+import { convDetailOf } from '../../store/real/conversations';
 import {
   app, hasPanel, isBotChat, setArchived, setPrefill, toggleBotPanel, toggleDrawer, togglePin, MODE,
 } from '../../store/app';
@@ -36,7 +38,8 @@ const cls = (...parts: (string | false | null | undefined)[]) => parts.filter(Bo
 type MenuItem = NonNullable<MenuProps['items']>[number];
 
 /**
- * 顶栏只有会话名和一个「…」。搜索、群成员、插件面板、置顶这些都在「…」里。
+ * 顶栏：会话名、「…」，群聊还有一枚常驻的插件面板按钮（挂着面板时展开 / 收起抽屉，没挂时从这里启用插件）。
+ * 搜索、群成员、置顶这些都在「…」里。
  * 不写群里有几个人：这个站看起来不该像聊天软件，人数、消息数这类数字一概不出现。
  * 和机器人的对话：左边换成它的小头像和名字，点一下展开右侧的资料与设置。
  */
@@ -44,6 +47,8 @@ function ChatHeader({ isMobile }: { isMobile: boolean }) {
   const conv = app.use(s => (s.activeId ? s.convs.find(c => c.id === s.activeId) ?? null : null));
   const botPanelOpen = app.use(s => s.botPanelOpen);
   const meId = app.use(s => s.me.id);
+  const drawerOpen = app.use(s => s.drawerOpen);
+  const plugins = app.use(s => s.plugins);
   const bot = app.use(s => (conv?.kind === 'dm' && conv.peerId ? s.bots.find(b => b.id === conv.peerId) : undefined));
   const title = app.use(s => convName(conv, s.bots));
   // 它正在思考、正在输出、或者正在生成回答：头像外面有一圈呼吸的光环
@@ -52,6 +57,13 @@ function ChatHeader({ isMobile }: { isMobile: boolean }) {
     !!peerId && !!conv &&
     ((s.thinking?.convId === conv.id && s.thinking.senderId === peerId) || !!s.messages[conv.id]?.some(m => m.senderId === peerId && m.typing) || busyIn(s, conv.id, peerId)),
   );
+  // 启用着的插件贡献的群聊模式（建群时选的就是这些）。标着「升级中」的插件不加载，模式也不给。
+  // 目录是跟着加载来的，先拿它；插件脚本注册进 window.cngpRoomModes 的多出来的几种也一并列入
+  const modes = useMemo(() => {
+    const catalog = plugins.filter(p => p.enabled && !p.upgrading).flatMap(p => p.modes ?? []);
+    const registered = (typeof window !== 'undefined' && window.cngpRoomModes) || [];
+    return [...catalog, ...registered.filter(m => !catalog.some(c => c.id === m.id))];
+  }, [plugins]);
   if (!conv) return null;
   const isRoom = conv.kind === 'room';
   const panel = hasPanel(conv);
@@ -94,6 +106,33 @@ function ChatHeader({ isMobile }: { isMobile: boolean }) {
     },
   };
 
+  /**
+   * 顶栏常驻的插件面板按钮。这个群已经挂着面板：点它展开 / 收起抽屉；还没挂：弹一个模式列表，
+   * 选一个就对眼前这个已有的群发一次「这个群是为插件建的」（cngp:room-created，和建群时完全一样），
+   * 插件自己登记房间、挂面板——已有的群也从这里发起插件游戏，不用新建群。
+   * 私聊不显示（除非它挂着面板）；一个启用的插件都没有时也不显示。
+   */
+  const pluginBtn = (
+    <Tooltip title="插件面板">
+      <Button
+        type="text"
+        shape="circle"
+        className={cls('cx-head-btn', panel && drawerOpen && 'is-on')}
+        icon={<LayoutOutlined />}
+        aria-label="插件面板"
+        aria-pressed={panel ? drawerOpen : undefined}
+        data-shot="head-plugin"
+        onClick={panel ? () => toggleDrawer() : undefined}
+      />
+    </Tooltip>
+  );
+  const enableMenu: MenuProps = {
+    items: [{ type: 'group', label: '在这个群里启用', children: modes.map(m => ({ key: m.id, label: m.label })) }],
+    onClick: ({ key }) =>
+      // conv 是接口给的详情原样（带 creator_id，插件靠它认出谁是群主），照建群时的形状
+      emit('room-created', { conv: convDetailOf(conv.id) ?? { id: conv.id }, mode: key }),
+  };
+
   return (
     <header className="cx-head" data-app-drag>
       <div className="cx-head-inner cx-column">
@@ -120,6 +159,14 @@ function ChatHeader({ isMobile }: { isMobile: boolean }) {
           </div>
         )}
         <div className="cx-head-actions">
+          {(panel || (isRoom && modes.length > 0)) &&
+            (panel ? (
+              pluginBtn
+            ) : (
+              <Dropdown menu={enableMenu} trigger={['click']} placement="bottomRight" classNames={{ root: 'cx-pop' }}>
+                {pluginBtn}
+              </Dropdown>
+            ))}
           <Dropdown menu={menu} trigger={['click']} placement="bottomRight">
             <Button type="text" shape="circle" className="cx-head-btn" icon={<MoreOutlined />} aria-label="更多操作" data-shot="head-more" />
           </Dropdown>

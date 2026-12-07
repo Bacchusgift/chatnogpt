@@ -1,6 +1,7 @@
 package turtlesoup
 
 import (
+	"chatnogpt/plugins/pluginbase"
 	"context"
 	"encoding/json"
 	"errors"
@@ -421,5 +422,181 @@ func TestWithUser(t *testing.T) {
 	}
 	if userIDFrom(context.Background()) != "" {
 		t.Fatal("empty ctx should yield empty user")
+	}
+}
+
+// 面板的提问统计：数这一局的提问、主持人四种裁决各答了几次、还没答的按先后排。
+// 规矩（见 roundStats）：提问=非主持人、不带引用的文字消息；回答=主持人引用着本局提问、内容恰是裁决之一，
+// 一条提问只记第一次；开局以前的、机器人发的、带图的、引用着非提问的裁决都不算。
+func TestRoundStats(t *testing.T) {
+	host := "hostU"
+	msgs := []pluginbase.PluginMsg{
+		{ID: "q0", SenderID: "askA", Nickname: "甲", Content: "开局前问的一句不算", TS: 900},
+		{ID: "q1", SenderID: "askA", Nickname: "甲", Content: "电梯是怎么回事", TS: 1010},
+		{ID: "b1", SenderID: "botU", Nickname: "机器人", Content: "机器人插的一句问句", TS: 1011, IsBot: true},
+		{ID: "q2", SenderID: "askA", Nickname: "甲", Content: "拍了一张照片", ImageID: "img1", TS: 1012},
+		{ID: "h1", SenderID: host, Nickname: "主持人", Content: "主持人自己开场说一句", TS: 1013},
+		{ID: "a1", SenderID: host, Nickname: "主持人", Content: "不是", ReplyTo: "q1", TS: 1014},
+		{ID: "a2", SenderID: host, Nickname: "主持人", Content: "是", ReplyTo: "q1", TS: 1015},
+		{ID: "r1", SenderID: "askB", Nickname: "乙", Content: "引用着裁决再追问一句", ReplyTo: "a1", TS: 1016},
+		{ID: "q3", SenderID: "askB", Nickname: "乙", Content: "下雨天他也坐电梯吗", TS: 1018},
+		{ID: "q4", SenderID: "askA", Nickname: "甲", Content: "这条还没人答", TS: 1020},
+		{ID: "a3", SenderID: host, Nickname: "主持人", Content: "无关", ReplyTo: "q3", TS: 1021},
+		{ID: "q5", SenderID: "askC", Nickname: "丙", Content: "第三人问一句", TS: 1022},
+		{ID: "a4", SenderID: host, Nickname: "主持人", Content: "是", ReplyTo: "h1", TS: 1023},
+		{ID: "a5", SenderID: host, Nickname: "主持人", Content: "我觉得你说得对", ReplyTo: "q4", TS: 1024},
+	}
+	var gotSince int64 = -1
+	p := New(Config{
+		Dir: t.TempDir(),
+		Messages: func(convID, userID string, since int64, limit int) ([]pluginbase.PluginMsg, error) {
+			if convID != "convS" || userID != "viewer" {
+				t.Errorf("Messages 收到 conv=%q user=%q", convID, userID)
+			}
+			if limit != 500 {
+				t.Errorf("Messages 的 limit = %d, want 500", limit)
+			}
+			gotSince = since
+			// 照基座的做法：只给 since 以后的消息，正序
+			out := []pluginbase.PluginMsg{}
+			for _, m := range msgs {
+				if m.TS <= since {
+					continue
+				}
+				out = append(out, m)
+			}
+			return out, nil
+		},
+		Members: func(convID, userID string) error { return nil },
+	})
+	stories, err := p.listStories("hostU")
+	if err != nil {
+		t.Fatalf("listStories: %v", err)
+	}
+	g, err := p.createGame("convS", stories[0].ID, host)
+	if err != nil {
+		t.Fatalf("createGame: %v", err)
+	}
+	g.StartedAt = 1000 // 把本局开局定在假消息的中间：开局前那条（q0）必须被 since 挡掉
+	stats := p.roundStats("convS", "viewer", g)
+	if gotSince != 1000 {
+		t.Fatalf("插件交给基座的 since = %d, want 1000（本局开局时间）", gotSince)
+	}
+
+	// 提问数：q1/q3/q4/q5；q0 开局前、b1 机器人、q2 带图、r1 带引用都不算
+	if stats.Questions != 4 {
+		t.Fatalf("Questions = %d, want 4（q1/q3/q4/q5）", stats.Questions)
+	}
+	// 进度：不是 1（a1，a2 第二次不记）、无关 1（a3）；a4 引用的不是提问、a5 不是裁决，都不记
+	wantTally := map[string]int{"是": 0, "不是": 1, "是也不是": 0, "无关": 1}
+	if len(stats.Tally) != 4 {
+		t.Fatalf("Tally = %d 项, want 4", len(stats.Tally))
+	}
+	for _, ti := range stats.Tally {
+		if ti.Count != wantTally[ti.Label] {
+			t.Fatalf("裁决「%s」计了 %d 次, want %d（完整：%+v）", ti.Label, ti.Count, wantTally[ti.Label], stats.Tally)
+		}
+	}
+	// 待回答：q4（唯一的引用不是裁决）、q5；按时间从早到晚
+	if len(stats.Pending) != 2 || stats.Pending[0].ID != "q4" || stats.Pending[1].ID != "q5" {
+		t.Fatalf("Pending = %+v, want [q4 q5]", stats.Pending)
+	}
+	if stats.Pending[0].Nickname != "甲" || stats.Pending[0].Text != "这条还没人答" || stats.Pending[0].TS != 1020 {
+		t.Fatalf("Pending[0] 字段不对: %+v", stats.Pending[0])
+	}
+	// 提问过的人：次数多的在前，并列时先开问的在前（乙 1018 问得比丙 1022 早）
+	if len(stats.Askers) != 3 ||
+		stats.Askers[0].ID != "askA" || stats.Askers[0].Count != 2 ||
+		stats.Askers[1].ID != "askB" || stats.Askers[2].ID != "askC" ||
+		stats.Askers[1].Count != 1 || stats.Askers[2].Count != 1 {
+		t.Fatalf("Askers = %+v, want 甲2 乙1 丙1", stats.Askers)
+	}
+
+	// 揭晓以后数字照常返回（冻结在最后一局上：开局时间没变，同一批消息再数一遍）
+	p.endGame("convS", host)
+	g2, err := p.gameFor("convS", "viewer")
+	if err != nil || g2.Phase != phaseEnded {
+		t.Fatalf("endGame: %v %+v", err, g2)
+	}
+	g2.StartedAt = 1000
+	if again := p.roundStats("convS", "viewer", g2); again.Questions != 4 || len(again.Pending) != 2 {
+		t.Fatalf("揭晓后统计变了: %+v", again)
+	}
+
+	// 基座读消息出错：统计给全零，不把错误抛出去
+	p.cfg.Messages = func(convID, userID string, since int64, limit int) ([]pluginbase.PluginMsg, error) {
+		return nil, errors.New("存储炸了")
+	}
+	if s := p.roundStats("convS", "viewer", g2); s.Questions != 0 || len(s.Pending) != 0 || len(s.Tally) != 4 {
+		t.Fatalf("Messages 出错时统计应为全零: %+v", s)
+	}
+	// 基座没注入 Messages：同样全零
+	p2 := New(Config{Dir: t.TempDir()})
+	if s := p2.roundStats("convS", "viewer", g); s.Questions != 0 || len(s.Pending) != 0 {
+		t.Fatalf("没有注入 Messages 时统计应为全零: %+v", s)
+	}
+}
+
+// HTTP 层：GET /games 的返回里带上统计字段；没对局的房间统计全零。
+func TestHTTPGamesStats(t *testing.T) {
+	p, _ := newTestPlugin(t)
+	p.cfg.Messages = func(convID, userID string, since int64, limit int) ([]pluginbase.PluginMsg, error) {
+		return []pluginbase.PluginMsg{
+			{ID: "qq1", SenderID: "askA", Nickname: "甲", Content: "谜面里的人为什么要坐电梯", TS: 2000},
+			{ID: "aa1", SenderID: "hostU", Nickname: "主持人", Content: "是", ReplyTo: "qq1", TS: 2001},
+			{ID: "qq2", SenderID: "askA", Nickname: "甲", Content: "那下雨天呢", TS: 2002},
+		}, nil
+	}
+	srv := newTestServer(t, p)
+	story := seedStories()[0].ID
+	if s, body := soupDo(t, srv, http.MethodPost, Prefix+"/rooms", "hostU", `{"conv_id":"convH"}`); s != 200 {
+		t.Fatalf("登记房间 = %d %s", s, body)
+	}
+	if s, body := soupDo(t, srv, http.MethodPost, Prefix+"/games", "hostU", `{"conv_id":"convH","story_id":"`+story+`"}`); s != 200 {
+		t.Fatalf("开局 = %d %s", s, body)
+	}
+	s, body := soupDo(t, srv, http.MethodGet, Prefix+"/games?conv_id=convH", "hostU", "")
+	if s != 200 {
+		t.Fatalf("查看 = %d %s", s, body)
+	}
+	var d struct {
+		Game      *Game          `json:"game"`
+		Questions int            `json:"questions"`
+		Tally     []TallyItem    `json:"tally"`
+		Pending   []QuestionView `json:"pending"`
+		Askers    []AskerView    `json:"askers"`
+	}
+	if err := json.Unmarshal([]byte(body), &d); err != nil {
+		t.Fatalf("decode games: %v（%s）", err, body)
+	}
+	if d.Game == nil || d.Questions != 2 || len(d.Pending) != 1 || d.Pending[0].ID != "qq2" || d.Pending[0].Nickname != "甲" {
+		t.Fatalf("统计字段不对: questions=%d pending=%+v", d.Questions, d.Pending)
+	}
+	tally := map[string]int{}
+	for _, ti := range d.Tally {
+		tally[ti.Label] = ti.Count
+	}
+	if tally["是"] != 1 {
+		t.Fatalf("进度里「是」应记 1: %+v", d.Tally)
+	}
+	if len(d.Askers) != 1 || d.Askers[0].ID != "askA" || d.Askers[0].Count != 2 || d.Askers[0].Nickname != "甲" {
+		t.Fatalf("Askers = %+v", d.Askers)
+	}
+	// 没对局的房间（convR 是成员但没开局）：统计全零
+	s, body = soupDo(t, srv, http.MethodGet, Prefix+"/games?conv_id=convR", "hostU", "")
+	if s != 200 {
+		t.Fatalf("看空房间 = %d %s", s, body)
+	}
+	var e struct {
+		Game      *Game          `json:"game"`
+		Questions int            `json:"questions"`
+		Pending   []QuestionView `json:"pending"`
+		Askers    []AskerView    `json:"askers"`
+	}
+	if err := json.Unmarshal([]byte(body), &e); err != nil {
+		t.Fatalf("decode empty: %v", err)
+	}
+	if e.Game != nil || e.Questions != 0 || len(e.Pending) != 0 || len(e.Askers) != 0 {
+		t.Fatalf("空房间的统计应全零: questions=%d pending=%+v askers=%+v", e.Questions, e.Pending, e.Askers)
 	}
 }

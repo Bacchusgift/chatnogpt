@@ -673,6 +673,12 @@
   color: var(--cngp-t1) !important;
   background: rgba(255, 255, 255, 0.08) !important;
 }
+/* 插件面板按钮开着的时候：亮一些，表示抽屉正展开着（再点一下收起） */
+.cx-head-btn.ant-btn.is-on,
+.cx-head-btn.ant-btn.is-on:hover {
+  color: var(--cngp-t1);
+  background: rgba(255, 255, 255, 0.1) !important;
+}
 
 /* 和机器人的对话：顶栏左边是它的大头像和名字（照「伙伴」参考图），点一下展开右侧的机器人设置 */
 .cx-bot-head {
