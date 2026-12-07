@@ -5,7 +5,7 @@
 //
 // 它加载真正的 lib/app.js（不是另写一套），按场景做动作、截图，把检查结果写成 JSON。
 // 为了不打扰正在用这台电脑的人，默认做了这几件事（加 --focus 恢复真实的显示和聚焦行为）：
-//   窗口排在屏幕右下角，缩到 1120×760，以“不抢焦点”的方式显示；
+//   窗口排在屏幕左下角，缩到 1120×760，以“不抢焦点”的方式显示（左下角没有系统通知卡片来挡）；
 //   外链不真的交给系统浏览器，只记录下来；
 //   窗口被别的窗口挡住时不硬抢到前面，改用 PrintWindow 抓窗口自己画的内容
 //   （--raise 只用于确实要看系统材质的那两张：临时提到最前面，截完立刻放回去）；
@@ -58,6 +58,11 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 function check(name, ok, detail) {
   result.checks.push({ name, ok: Boolean(ok), detail });
   return Boolean(ok);
+}
+
+// 某一项因为当时的条件测不了（比如窗口被别人完全挡住）：记一笔“没测”和原因，不算通过，也不算没通过
+function skip(name, reason) {
+  (result.skipped = result.skipped || []).push({ name, reason });
 }
 
 function waitFor(probe, ms, label) {
@@ -120,15 +125,23 @@ async function captureWindow(win, { raise = false, forcePrint = false } = {}) {
   }
   win.moveTop();
   await wait(raise ? 1100 : 400);
+  // 启动画面这类待不久的窗口，可能等这一下的时候已经关了
+  if (win.isDestroyed()) throw new Error('窗口已经关掉了');
   try {
     const occlusion = await ps({ Mode: 'occlusion', Hwnd: hwndOf(win) });
     const bounds = win.getBounds();
     const around = raise && backdropWin && !backdropWin.isDestroyed() ? backdropWin.getBounds() : null;
     if ((raise || occlusion.clear) && !forcePrint) {
-      const wide = around ? { x: Math.max(around.x, bounds.x - 28), y: Math.max(around.y, bounds.y - 28) } : null;
+      // 范围就是“壁纸”那一块（窗口在它里面，四周已经留了边）：图里只有窗口和壁纸，不会带上别人的窗口。
+      // 窗口要是有一截伸出了“壁纸”，就取两个合起来的那一片
+      const area = displayRect();
+      const wide = around ? {
+        x: Math.max(area.x, Math.min(around.x, bounds.x)),
+        y: Math.max(area.y, Math.min(around.y, bounds.y)),
+      } : null;
       if (wide) {
-        wide.width = Math.min(around.x + around.width, bounds.x + bounds.width + 28) - wide.x;
-        wide.height = Math.min(around.y + around.height, bounds.y + bounds.height + 28) - wide.y;
+        wide.width = Math.min(area.x + area.width, Math.max(around.x + around.width, bounds.x + bounds.width)) - wide.x;
+        wide.height = Math.min(area.y + area.height, Math.max(around.y + around.height, bounds.y + bounds.height)) - wide.y;
       }
       const rect = wide || bounds;
       // 整屏截图是按逻辑像素出的图（一个逻辑像素一个图像像素）
@@ -140,9 +153,11 @@ async function captureWindow(win, { raise = false, forcePrint = false } = {}) {
     fs.unlinkSync(tmp);
     return { image, scale: image.getSize().width / bounds.width, origin: { x: bounds.x, y: bounds.y }, how: '被别的窗口挡住，PrintWindow 抓窗口自身', occlusion };
   } finally {
+    // 取消置顶的次序有讲究：先取消“壁纸”的（它落到普通窗口的最上面），再取消应用窗口的（它落在“壁纸”上面）。
+    // 反过来做的话“壁纸”会压在应用窗口上面，把它整个盖住——窗口一被盖住系统就不让页面重画了
     if (raise) {
-      win.setAlwaysOnTop(false);
       if (backdropWin && !backdropWin.isDestroyed()) backdropWin.setAlwaysOnTop(false);
+      win.setAlwaysOnTop(false);
     }
   }
 }
@@ -249,11 +264,13 @@ async function setMinimized(win, minimized) {
 }
 
 // ---- 窗口摆放 ----
+// 摆在左下角。不摆右下角：右下角是系统弹通知卡片的地方，一有通知就压在窗口上，从屏幕上截的图就被挡住一块
+// （这个验收自己就会发通知，别的程序也在发）
 function cornerBounds() {
   const area = displayRect();
-  return { x: area.x + area.width - WIN.width - 16, y: area.y + area.height - WIN.height - 16, width: WIN.width, height: WIN.height };
+  return { x: area.x + 16, y: area.y + area.height - WIN.height - 16, width: WIN.width, height: WIN.height };
 }
-// 应用窗口一建出来就挪到右下角、缩到验收用的尺寸（这时它还是隐藏的），不会先在屏幕中央闪一下
+// 应用窗口一建出来就挪到左下角、缩到验收用的尺寸（这时它还是隐藏的），不会先在屏幕中央闪一下
 app.on('browser-window-created', (_event, win) => {
   if (win.__isBackdrop) return;
   const bounds = win.getBounds();
@@ -274,11 +291,13 @@ async function createBackdrop() {
   const rect = { x: Math.max(area.x, b.x - 40), y: Math.max(area.y, b.y - 40) };
   rect.width = Math.min(area.x + area.width, b.x + b.width + 40) - rect.x;
   rect.height = Math.min(area.y + area.height, b.y + b.height + 16) - rect.y;
+  // 先按小尺寸建、建好再摆到位置上：上面那个“一建出来就挪到左下角”的处理会把够大的窗口一律改成应用窗口的尺寸
   const win = new electron.BrowserWindow({
-    ...rect, show: false, frame: false, focusable: false, skipTaskbar: true, hasShadow: false,
+    x: rect.x, y: rect.y, width: 800, height: 600, show: false, frame: false, focusable: false, skipTaskbar: true, hasShadow: false,
     backgroundColor: '#f1e9ff', webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
   win.__isBackdrop = true;
+  win.setBounds(rect);
   win.setMenu(null);
   await win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(WALLPAPER));
   win.showInactive();
@@ -296,6 +315,12 @@ async function setBackdrop(kind) {
   await wait(400);
   backdropWin.showInactive();
   backdropWin.moveTop();
+  // “壁纸”要紧挨在应用窗口后面、别的窗口前面。刚把它提到了最前面，再把应用窗口挪回它上面：
+  // 不然应用窗口被“壁纸”整个盖住，系统就不让页面重画了（菜单收起的动画会走不完）
+  // （从最下面的一个开始挪，原来在上面的还在上面）
+  for (const other of electron.BrowserWindow.getAllWindows().slice().reverse()) {
+    if (other !== backdropWin && !other.isDestroyed() && other.isVisible() && !other.isMinimized()) other.moveTop();
+  }
   backdropKind = kind;
   return true;
 }
@@ -340,7 +365,8 @@ async function scenarioStartup(t) {
   await waitFor(() => api.splash.isVisible(), 10000, '启动画面显示出来');
   await wait(600);
   await shotPage(api.splash, '01-splash.png');
-  await shotWindow(api.splash, '01-splash-window.png');
+  // 页面要是恰好在这时加载完，启动画面就被撤掉了，这一张截不到：记一笔，不算没通过
+  await shotWindow(api.splash, '01-splash-window.png').catch(error => skip('启动画面在屏幕上的样子（01-splash-window.png）', `截这一张的时候页面刚好加载完，启动画面已经撤掉了（${error.message}）`));
   result.info.splashTitle = api.splash.getTitle();
   check('加载期间显示的是启动画面，主窗口还没出面', api.splash.isVisible() && !api.window.isVisible());
   check('启动画面的窗口标题是产品名', api.splash.getTitle() === 'ChatNoGPT', api.splash.getTitle());
@@ -621,7 +647,7 @@ const SCENARIOS = { focus: scenarioFocus, startup: scenarioStartup, bridge: scen
 // 对着新界面的两个场景放在 scenario-next.js / scenario-active.js 里，这里把它们要用的工具递过去
 function buildContext() {
   return {
-    args, result, check, js, wait, waitFor, waitEvent, ps, hwndOf, save, shotPage, shotWindow, shotTaskbar, captureWindow, grabWindow, setMinimized, setBackdrop, openShell,
+    args, result, check, skip, js, wait, waitFor, waitEvent, ps, hwndOf, save, shotPage, shotWindow, shotTaskbar, captureWindow, grabWindow, setMinimized, setBackdrop, openShell,
     nativeTray: () => nativeTray,
     trayImage: () => lastTrayImage,
     backdrop: () => backdropWin,
@@ -695,6 +721,7 @@ async function finish(error) {
   fs.writeFileSync(file, JSON.stringify(result, null, 2));
   for (const line of result.checks) console.log(`${line.ok ? 'PASS' : 'FAIL'}  ${line.name}${line.ok ? '' : `  ← ${line.detail}`}`);
   for (const shot of result.shots) console.log(`SHOT  ${shot}`);
+  for (const line of result.skipped || []) console.log(`SKIP  ${line.name}  ← ${line.reason}`);
   if (error) console.error('ERROR', result.error);
   for (const win of electron.BrowserWindow.getAllWindows()) { try { win.destroy(); } catch { /* 已经没了 */ } }
   app.exit(result.ok ? 0 : 1);

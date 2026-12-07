@@ -6,8 +6,8 @@
 //   node test/run.js --out <截图目录> [--only startup,offline] [--app <本地 Go 服务地址>] [--focus] [--raise]
 //
 // 每个场景拉起一个 Electron 进程去跑 test/shell-main.js（里面加载的是真正的 lib/app.js），
-// 跑完汇总结果；有任何一项没通过，退出码就是 1。
-// 会在屏幕右下角短暂弹出窗口，截图和 results/*.json 写在输出目录里。
+// 跑完汇总结果；有任何一项没通过，退出码就是 1。整个场景或者其中几项因为当时的条件没测的，会写明是哪一项、为什么。
+// 会在屏幕左下角短暂弹出窗口，截图和 results/*.json 写在输出目录里。
 //
 //   --app    再跑一遍“新界面”的场景（scenario-next.js）：需要一个用 -ui=next 起的本地 Go 服务（数据目录用临时的），
 //            例如 .\chatnogpt.exe -addr 127.0.0.1:18089 -data <临时目录> -open=false -sites "" -ui next
@@ -61,13 +61,16 @@ function runScenario(name) {
       if (fs.existsSync(file)) summary = JSON.parse(fs.readFileSync(file, 'utf8'));
       const failed = summary.checks.filter(c => !c.ok);
       const skipped = summary.info && summary.info.skipped;
-      console.log(`\n[${name}] ${skipped ? '跳过' : summary.ok ? '通过' : '未通过'}：${summary.checks.length - failed.length}/${summary.checks.length} 项`);
+      const untested = summary.skipped || [];
+      console.log(`\n[${name}] ${skipped ? '跳过' : summary.ok ? '通过' : '未通过'}：${summary.checks.length - failed.length}/${summary.checks.length} 项${untested.length ? `，另有 ${untested.length} 项没测` : ''}`);
       if (skipped) console.log(`  跳过的原因：${skipped}`);
       for (const c of summary.checks) console.log(`  ${c.ok ? 'PASS' : 'FAIL'}  ${c.name}${c.ok ? '' : `  ← ${c.detail}`}`);
+      // 场景跑了、其中几项因为当时的条件没测的，连原因一起列出来
+      for (const s of untested) console.log(`  SKIP  ${s.name}  ← ${s.reason}`);
       for (const shot of summary.shots || []) console.log(`  截图  ${shot}`);
       if (summary.error) console.log(`  ERROR ${summary.error}`);
       if (!summary.checks.length) console.log(output.trim().split('\n').slice(-6).map(l => `  | ${l}`).join('\n'));
-      resolve({ name, ok: Boolean(summary.ok), failed: failed.length });
+      resolve({ name, ok: Boolean(summary.ok), failed: failed.length, untested: untested.length });
     });
   });
 }
@@ -78,8 +81,9 @@ function runScenario(name) {
   const results = [];
   for (const name of WANTED) results.push(await runScenario(name));
   const failed = results.reduce((n, r) => n + r.failed, 0);
+  const untested = results.reduce((n, r) => n + r.untested, 0);
   const passed = results.filter(r => r.ok).length;
   if (!args.app) console.log('\n提示：带上 --app <本地 Go 服务地址（-ui=next）> 可以再跑一遍新界面的场景。');
-  console.log(`\n合计：${passed}/${results.length} 个场景通过，${failed} 项未通过，用时 ${Math.round((Date.now() - started) / 1000)} 秒。截图在 ${OUT}`);
+  console.log(`\n合计：${passed}/${results.length} 个场景通过，${failed} 项未通过，${untested} 项没测，用时 ${Math.round((Date.now() - started) / 1000)} 秒。截图在 ${OUT}`);
   process.exit(failed || passed !== results.length ? 1 : 0);
 })();

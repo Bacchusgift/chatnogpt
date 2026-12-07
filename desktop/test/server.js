@@ -15,7 +15,9 @@ function read(name) {
   return fs.readFileSync(path.join(PAGES, name));
 }
 
-function startTestServers({ delayMs = 2500 } = {}) {
+// delayMs：模拟的“服务器很慢”有多慢。启动画面在这期间顶着，startup 场景要在这段时间里给它截两张图
+// （其中一张要等 PowerShell 起来量一下窗口），给短了页面会在截图截到一半时加载完、启动画面被撤掉
+function startTestServers({ delayMs = 4000 } = {}) {
   const state = { delayMs, hits: [], foreignHits: 0 };
   let origin = '';
   let foreignOrigin = '';

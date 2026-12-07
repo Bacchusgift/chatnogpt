@@ -1,6 +1,8 @@
 'use strict';
 
-// 两个“把窗口真正拿到前台”的场景，只在没人在用这台电脑的时候跑，而且要加 --focus（不然窗口不会被真的激活）。
+// 两个“把窗口真正拿到前台”的场景，只在没人在用这台电脑的时候跑，而且要加 --focus（不然窗口不会被真的激活），
+// 显示器也要开着：显示器休眠或者没接的时候（人不在、只远程用），系统不画材质的模糊，屏幕上还会留着已经关掉的窗口
+// （2026-12-07 实测：窗口在前台，玻璃区域量出来标准差是 0）。
 // 窗口在前台时亚克力才透出后面内容的模糊，不在前台时是一整块纯色。拿前台会打断正在用这台电脑的人，
 // 所以先看已经空闲了多久，不到十分钟就什么都不做，只记一笔跳过了。
 //   active       玻璃测试页：前台时材质本身的样子
@@ -55,6 +57,11 @@ async function screenIsLive(ctx, win) {
   const shot = await ctx.grabWindow(win);
   const pageScale = page.getSize().width / win.getContentSize()[0];
   const agreement = screenAgreesWithPage(page, pageScale, shot, win.getBounds());
+  if (agreement.live !== true) {
+    // 对不上时把两张图留下来（只有窗口自己那一块），看看到底是屏幕没在更新，还是别的窗口压在上面
+    ctx.save('debug-not-live-page.png', page);
+    ctx.save('debug-not-live-screen.png', shot.image);
+  }
   return { ...agreement, live: agreement.live === true };
 }
 
@@ -83,9 +90,9 @@ async function glass(t, ctx) {
   check('窗口没有停在“总在最前”（置顶的窗口系统只给纯色的材质）', win.isAlwaysOnTop() === false);
   const shot = await ctx.grabWindow(win);
   ctx.save('30-active-glass-test.png', shot.image);
-  // 清玻璃那一栏：中间三分之一，顶栏以下
+  // 清玻璃那一栏：中间三分之一，取下面没有字的那一段（取到标题和说明文字的话，字本身就够让“明暗有变化”成立）
   const colW = Math.round(win.getBounds().width / 3);
-  const glassArea = lumaStats(shot.image, pageRect(win, shot, { x: colW + 30, y: 90, width: colW - 60, height: win.getBounds().height - 130 }));
+  const glassArea = lumaStats(shot.image, pageRect(win, shot, { x: colW + 30, y: 330, width: colW - 60, height: win.getBounds().height - 370 }));
   result.info.glassOnScreen = glassArea;
   check('前台时玻璃区域透出来的是被糊开的壁纸（明暗有变化），不是一整块纯色', foreground && glassArea.std > 6, JSON.stringify(glassArea));
 }
@@ -127,17 +134,13 @@ async function next(t, ctx) {
   await wait(1000);
   const side = await js(win, `(() => { const r = document.querySelector('.cx-sidebar').getBoundingClientRect(); return { left: r.left, top: r.top, width: r.width, height: r.height }; })()`);
   const looks = await js(win, TEXT_RECTS);
-  await setBackdrop('bands');
-  const live = await screenIsLive(ctx, win);
-  result.info.screen = live;
-  if (!live.live) { result.info.skipped = `屏幕上的画面没有在更新（页面自己画的和屏幕截图对得上的只有 ${live.ratio}，亮像素的占比 ${live.textRatio} 倍），多半是显示器休眠了。这一轮的前台截图不可信，不算数`; return; }
 
-  // 两种“壁纸”各量一次
-  const measure = async (backdrop, file) => {
+  // 量一次：换成某种“壁纸”，把窗口拿到前台，从屏幕上把窗口截下来，量侧栏的底色和每种字的对比度。
+  // 图先留在手里，存不存等下面判断完再定
+  const measure = async backdrop => {
     await setBackdrop(backdrop);
     const foreground = await bringToFront(ctx, api);
     const shot = await ctx.grabWindow(win);
-    ctx.save(file, shot.image);
     // 侧栏左边的留白里没有字：中位数就是底色，明暗的起伏说明透出来的东西在变
     const strip = { x: side.left + 2, y: side.top + 130, width: 16, height: Math.max(60, Math.min(380, side.height - 220)) };
     const bg = medianColor(shot.image, pageRect(win, shot, strip));
@@ -145,18 +148,36 @@ async function next(t, ctx) {
     // 每种字实际看起来的颜色从截图里量（字芯是那一块里最亮的像素），再和底色算对比度
     const seen = textContrast(shot.image, rect => pageRect(win, shot, rect), looks, bg);
     const after = (await ctx.ps({ Mode: 'backdrop', Hwnd: ctx.hwndOf(win) })).isForeground;
-    return { foreground: foreground && after, background: bg && hex(bg), rgb: bg, spread, ...seen };
+    const { image, ...info } = { foreground: foreground && after, background: bg && hex(bg), rgb: bg, spread, ...seen, image: shot.image };
+    return { info, image };
   };
-  const bands = await measure('bands', '31-active-sidebar-bands.png');
-  const bright = await measure('light', '32-active-sidebar-bright.png');
-  result.info.bands = bands; result.info.bright = bright;
+  // 明暗相间 → 很亮 → 再换回明暗相间，一共三次
+  const first = await measure('bands');
+  const bright = await measure('light');
+  const again = await measure('bands');
+  const bands = first.info; const back = again.info;
+  result.info.bands = bands; result.info.bright = bright.info; result.info.bandsAgain = back;
   win.setAlwaysOnTop(false);
   if (ctx.backdrop() && !ctx.backdrop().isDestroyed()) ctx.backdrop().setAlwaysOnTop(false);
 
-  check('窗口在前台（两次量的时候都是）', bands.foreground && bright.foreground, JSON.stringify({ bands: bands.foreground, bright: bright.foreground }));
-  const drift = bands.rgb && bright.rgb ? Math.abs(bands.rgb.r - bright.rgb.r) + Math.abs(bands.rgb.g - bright.rgb.g) + Math.abs(bands.rgb.b - bright.rgb.b) : null;
-  check('前台时侧栏透出来的是后面的壁纸（换了壁纸，底色跟着变）', drift !== null && drift > 12, `明暗壁纸 ${bands.background}，很亮的壁纸 ${bright.background}`);
-  for (const [label, info] of [['明暗相间的壁纸', bands], ['很亮的壁纸', bright]]) {
+  // 屏幕上的画面是不是在更新，只能从量出来的数本身判断：换了“壁纸”，底色要跟着变；换回去，要变回原来的样子。
+  // 人离开久了显示器会休眠，那时从屏幕上截到的可能是很久以前的画面（实测连已经关掉的窗口都还留在上面）
+  const distance = (p, q) => (p && q ? Math.abs(p.r - q.r) + Math.abs(p.g - q.g) + Math.abs(p.b - q.b) : null);
+  const drift = distance(bands.rgb, bright.rgb);
+  const roundTrip = distance(bands.rgb, back.rgb);
+  const live = drift !== null && drift > 12 && roundTrip !== null && roundTrip < 6;
+  if (!live) {
+    ctx.save('debug-active-sidebar-bands.png', first.image);
+    ctx.save('debug-active-sidebar-bright.png', bright.image);
+    result.info.skipped = `屏幕上的画面没有在更新：换了“壁纸”以后侧栏的底色是 ${bands.background} → ${bright.info.background} → ${back.background}（换得动才对，换回去要一样），多半是显示器休眠了。这一轮的前台截图不可信，不算数`;
+    return;
+  }
+  ctx.save('31-active-sidebar-bands.png', first.image);
+  ctx.save('32-active-sidebar-bright.png', bright.image);
+
+  check('窗口在前台（三次量的时候都是）', bands.foreground && bright.info.foreground && back.foreground, JSON.stringify({ bands: bands.foreground, bright: bright.info.foreground, back: back.foreground }));
+  check('前台时侧栏透出来的是后面的壁纸（换了壁纸，底色跟着变）', drift > 12, `明暗壁纸 ${bands.background}，很亮的壁纸 ${bright.info.background}，再换回明暗壁纸 ${back.background}`);
+  for (const [label, info] of [['明暗相间的壁纸', bands], ['很亮的壁纸', bright.info]]) {
     check(`窗口在前台、后面是${label}：侧栏上主要的字看得清（对比度 ≥ 4.5）`, info.primary !== null && info.primary >= 4.5, `${info.primary}（底色 ${info.background}）`);
     check(`窗口在前台、后面是${label}：侧栏上次要的字看得清（对比度 ≥ 3）`, info.secondary !== null && info.secondary >= 3, `${info.secondary}`);
   }

@@ -237,12 +237,26 @@ module.exports = async function scenarioNext(t, ctx) {
     await wait(300);
   };
   const menuItems = () => js(win, `[...document.querySelectorAll('.ant-dropdown:not(.ant-dropdown-hidden) .ant-dropdown-menu-item')].map(i => i.textContent.trim())`);
-  const menuClosed = () => waitFor(() => js(win, `document.querySelectorAll('.ant-dropdown:not(.ant-dropdown-hidden)').length === 0`), 5000, '菜单收起');
+  // 收起时记一下现场（窗口是不是被挡住了、菜单停在哪一步），没等到的时候好查
+  const menuState = () => js(win, `({ visibility: document.visibilityState, dropdowns: [...document.querySelectorAll('.ant-dropdown')].filter(d => !d.classList.contains('ant-dropdown-hidden')).map(d => ({ className: d.className, items: [...d.querySelectorAll('.ant-dropdown-menu-item')].map(i => i.textContent.trim()), animations: d.getAnimations({ subtree: true }).map(a => a.playState + ':' + a.animationName) })) })`);
+  const menuClosed = () => waitFor(() => js(win, `document.querySelectorAll('.ant-dropdown:not(.ant-dropdown-hidden)').length === 0`), 5000, '菜单收起').catch(async error => {
+    result.info.menuStuck = { ...(await menuState()), alwaysOnTop: win.isAlwaysOnTop() };
+    throw error;
+  });
   const clickItem = async label => {
     await waitFor(async () => (await menuItems()).includes(label), 5000, `菜单里出现「${label}」`);
     await js(win, `[...document.querySelectorAll('.ant-dropdown:not(.ant-dropdown-hidden) .ant-dropdown-menu-item')].find(i => i.textContent.trim() === ${JSON.stringify(label)}).click(); undefined`);
   };
-  if (dropdown.items.includes('置顶')) {
+  // 页面被别的窗口完全盖住时，系统不让它重画，菜单收起的动画走不完。点菜单之前先确认页面在重画：不在就把窗口挪回最前面再等一会儿
+  const rendering = async () => {
+    if ((await js(win, `document.visibilityState`)) === 'visible') return true;
+    win.moveTop();
+    return waitFor(() => js(win, `document.visibilityState === 'visible'`), 4000, '页面恢复重画').then(() => true, () => false);
+  };
+  if (dropdown.items.includes('置顶') && !(await rendering())) {
+    ctx.skip('菜单里的项点得动（点了「置顶」，侧栏出现「置顶」一栏）', '窗口被别的窗口完全盖住了，页面不重画，看不到菜单收起');
+    await js(win, `document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); undefined`);
+  } else if (dropdown.items.includes('置顶')) {
     // 点一项要等它收起（有收起的动画），再点开，不然第二下会被当成“连点两下”把菜单又合上
     await clickItem('置顶');
     await menuClosed();
