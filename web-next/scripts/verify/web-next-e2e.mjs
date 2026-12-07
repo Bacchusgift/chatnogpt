@@ -306,13 +306,16 @@ const hookFakeFont = async page => {
   page.__fakeFontHooked = true;
   await page.setRequestInterception(true);
   page.on('request', r => {
-    // 拦截可能在中途被关掉（旧界面下线那一段）：那时候直接放行，别让处理器把整个脚本炸掉
+    // 拦截可能在中途被关掉（旧界面下线那一段把 setRequestInterception(false)）：
+    // 关掉以后迟到的请求还会到这个处理器，continue()/respond() 的拒绝是异步的，
+    // 只能靠 .catch 兜住，不能让处理器把整个脚本炸掉。
+    const end = promise => { if (promise && typeof promise.catch === 'function') promise.catch(() => {}); };
+    if (page.__fakeFontOff || !r.url().endsWith('fake-chapter.woff2')) return end(r.continue());
     try {
-      if (!r.url().endsWith('fake-chapter.woff2')) return void r.continue();
       readerFontBody = readerFontBody || fs.readFileSync(READER_FONT_FILE);
-      r.respond({ status: 200, contentType: 'font/woff2', headers: { 'Access-Control-Allow-Origin': '*' }, body: readerFontBody });
+      end(r.respond({ status: 200, contentType: 'font/woff2', headers: { 'Access-Control-Allow-Origin': '*' }, body: readerFontBody }));
     } catch {
-      /* 拦截已关（或请求已经处理过）：随它去 */
+      end(r.respond({ status: 404, body: '' }));
     }
   });
 };
@@ -5521,7 +5524,8 @@ try {
     // 全新的浏览器环境：什么缓存都没有
     const R = await newPage('根路径');
     // 这一段专门考验 Service Worker 接管导航的样子；开着请求拦截的话，SW 接管的导航拿不到响应对象
-    // （/s/<code> 会 302 到 /、由 SW 回出来）。这段用不到假字体，把拦截关掉
+    // （/s/<code> 会 302 到 /、由 SW 回出来）。这段用不到假字体，把拦截关掉（先标记，迟到的请求直接放行）
+    R.__fakeFontOff = true;
     await R.setRequestInterception(false).catch(() => {});
     /** 打开一个地址，等登录页出来，记下页面是什么样。导航偶尔由刚装上的 Service Worker 接管，
      * puppeteer 拿不到那次导航的响应对象（null）：等一下重试，拿到真实的响应为止 */
