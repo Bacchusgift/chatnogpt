@@ -57,8 +57,13 @@ function ChatHeader({ isMobile }: { isMobile: boolean }) {
     !!peerId && !!conv &&
     ((s.thinking?.convId === conv.id && s.thinking.senderId === peerId) || !!s.messages[conv.id]?.some(m => m.senderId === peerId && m.typing) || busyIn(s, conv.id, peerId)),
   );
-  // 启用着的插件贡献的群聊模式（建群时选的就是这些）。标着「升级中」的插件不加载，模式也不给
-  const modes = useMemo(() => plugins.filter(p => p.enabled && !p.upgrading).flatMap(p => p.modes ?? []), [plugins]);
+  // 启用着的插件贡献的群聊模式（建群时选的就是这些）。标着「升级中」的插件不加载，模式也不给。
+  // 目录是跟着加载来的，先拿它；插件脚本注册进 window.cngpRoomModes 的多出来的几种也一并列入
+  const modes = useMemo(() => {
+    const catalog = plugins.filter(p => p.enabled && !p.upgrading).flatMap(p => p.modes ?? []);
+    const registered = (typeof window !== 'undefined' && window.cngpRoomModes) || [];
+    return [...catalog, ...registered.filter(m => !catalog.some(c => c.id === m.id))];
+  }, [plugins]);
   if (!conv) return null;
   const isRoom = conv.kind === 'room';
   const panel = hasPanel(conv);
@@ -121,10 +126,8 @@ function ChatHeader({ isMobile }: { isMobile: boolean }) {
       />
     </Tooltip>
   );
-  // 下拉里的模式：插件脚本登记进 window.cngpRoomModes 的那份（它们加载好了才有）；还没登记完时退回目录里的
-  const liveModes = (typeof window !== 'undefined' && window.cngpRoomModes?.length ? window.cngpRoomModes : modes) ?? [];
   const enableMenu: MenuProps = {
-    items: [{ type: 'group', label: '在这个群里启用', children: liveModes.map(m => ({ key: m.id, label: m.label })) }],
+    items: [{ type: 'group', label: '在这个群里启用', children: modes.map(m => ({ key: m.id, label: m.label })) }],
     onClick: ({ key }) =>
       // conv 是接口给的详情原样（带 creator_id，插件靠它认出谁是群主），照建群时的形状
       emit('room-created', { conv: convDetailOf(conv.id) ?? { id: conv.id }, mode: key }),
