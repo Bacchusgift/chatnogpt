@@ -4157,12 +4157,13 @@ try {
     await clickInPanel(A, 'button', '不是', '待回答里的「不是」');
     await until(A, () => [...document.querySelectorAll('.cx-msg-own')].some(e => (e.querySelector('.cx-text')?.textContent ?? '') === '不是'), '面板点「不是」发到群里', 10000);
     {
+      // 面板上的待回答按时间从早到晚：第一行是先问的那条（那他为什么不用爬楼梯）
       const msgs = (await plugApi(A, `/api/conversations/${soupID}/messages`)).data?.messages ?? [];
       const ans = msgs.at(-1);
-      const asked2 = msgs.find(m => m.content === '下雨天他为什么能坐到20层');
+      const asked2 = msgs.find(m => m.content === '那他为什么不用爬楼梯');
       check(!!ans && ans.content === '不是' && !!asked2 && ans.reply_to === asked2.id, '点待回答里的「不是」：替主持人发了一条引用着那条提问的回复（和操作条快捷按钮一个做法）', `${ans?.content}，引用${ans?.reply_to ? '有' : '没有'}`);
     }
-    await until(A, needle => !(document.querySelector('[data-shot="plugin-panel"]')?.innerText ?? '').includes(needle), '这条从待回答里消失', 25000, '下雨天他为什么能坐到20层');
+    await until(A, needle => !(document.querySelector('[data-shot="plugin-panel"]')?.innerText ?? '').includes(needle), '这条从待回答里消失', 25000, '那他为什么不用爬楼梯');
     const gamesAfter = (await plugApi(A, `${TSO}/games?conv_id=${soupID}`)).data;
     const noAfter = (gamesAfter.tally ?? []).find(t => t.label === '不是')?.count ?? 0;
     check(noAfter === noBefore + 1 && (gamesAfter.pending ?? []).length === pendingBefore - 1, '进度里「不是」多一，待回答少一条', `不是 ${noBefore}→${noAfter}，待回答 ${pendingBefore}→${(gamesAfter.pending ?? []).length}`);
