@@ -6,7 +6,7 @@ import { UserDeleteOutlined, UsergroupAddOutlined, UsergroupDeleteOutlined, Rest
 import { api, type AdminUser } from '../api';
 import { fmtTime, fmtFromNow } from '../util';
 
-export function AccountsPage() {
+export function AccountsPage({ selfId }: { selfId: string }) {
   const { message } = AntApp.useApp();
   const [list, setList] = useState<AdminUser[]>([]);
   const [q, setQ] = useState('');
@@ -87,6 +87,8 @@ export function AccountsPage() {
             key: 'ops',
             render: (_, u) => {
               if (u.deactivated_at) return <span style={{ color: '#999' }}>—</span>;
+              // 自己那一行不显示封禁 / 注销 / 取消管理员：这三个对自己本来就会被服务端拒，不用让人点了才知道
+              if (u.id === selfId) return <span style={{ color: '#999' }}>这是你自己的账号</span>;
               return (
                 <Space size="small">
                   {u.banned_at ? (

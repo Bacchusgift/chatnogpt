@@ -95,7 +95,7 @@ export function Root() {
       <Layout style={{ padding: 24 }}>
         <Typography.Title level={4} style={{ marginTop: 0 }}>{PAGE_TITLE[page]}</Typography.Title>
         {page === 'overview' ? <OverviewPage /> : null}
-        {page === 'accounts' ? <AccountsPage /> : null}
+        {page === 'accounts' ? <AccountsPage selfId={me.id} /> : null}
         {page === 'plugins' ? (
           <PluginsPage
             onOpenAssets={(plugin, slot) => {
