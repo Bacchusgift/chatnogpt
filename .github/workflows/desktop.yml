@@ -1,0 +1,75 @@
+# 桌面端打包。
+#
+# 什么时候跑：推送到 cindy/desktop-release 分支并且改动了 desktop/ 或这个文件；推 v 开头的标签；在 Actions 页面手动运行。
+# 做什么：在 Windows 和 macOS 上各打一个包，zip 以构建产物的形式上传，名字带平台和版本，例如
+#   ChatNoGPT-1.2.0-windows-x64、ChatNoGPT-1.2.0-macos-universal
+# 这个工作流只有只读权限：不建 Release，产物到 Actions 页面下载。
+# 两个任务互不影响，一个失败不会取消另一个；每个任务最多跑 45 分钟。失败就直接重跑，不做自动重试。
+
+name: desktop
+
+on:
+  push:
+    branches:
+      - cindy/desktop-release
+    tags:
+      - 'v*'
+    paths:
+      - 'desktop/**'
+      - '.github/workflows/desktop.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # desktop/.npmrc 里配的是国内镜像（给国内开发用）。打包机在海外，Electron 的二进制直接从官方发布页取。
+  ELECTRON_MIRROR: https://github.com/electron/electron/releases/download/
+
+jobs:
+  package:
+    name: ${{ matrix.title }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            script: dist:win
+            artifact: windows-x64
+            title: Windows 便携版
+          - os: macos-latest
+            script: dist:mac
+            artifact: macos-universal
+            title: macOS 通用二进制
+    steps:
+      - name: 取出代码
+        uses: actions/checkout@v4
+
+      - name: 装 Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24.11.1
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: 读版本号
+        id: version
+        run: echo "version=$(node -p "require('./desktop/package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: 装依赖
+        run: npm ci --no-audit --no-fund
+        working-directory: desktop
+
+      - name: 打包
+        run: npm run ${{ matrix.script }}
+        working-directory: desktop
+
+      - name: 上传压缩包
+        uses: actions/upload-artifact@v4
+        with:
+          name: ChatNoGPT-${{ steps.version.outputs.version }}-${{ matrix.artifact }}
+          path: desktop/dist/*.zip
+          if-no-files-found: error
+          retention-days: 30
