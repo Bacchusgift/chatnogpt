@@ -128,6 +128,9 @@ func (e *botEngine) onMessage(convID string, m *Message) {
 	any := false
 	for i := range bots {
 		b := &bots[i]
+		if isSpeaker(b) {
+			continue // 对话方不是大模型：引擎完全不管它，它说什么由插件经 say 接口交进来
+		}
 		// 一对一会话里只回用得了它的人的话：别人创建的机器人改回「私人」以后，那段旧对话还在，但它不再回话。
 		// 群里不看这个——它只会在用得了它的人建的群里（改回「私人」的时候已经退群了）。
 		if private && !botUsableBy(b, m.SenderID) {
@@ -149,7 +152,7 @@ func (e *botEngine) onMessage(convID string, m *Message) {
 		return
 	}
 	for i := range bots {
-		if botUsableBy(&bots[i], m.SenderID) {
+		if !isSpeaker(&bots[i]) && botUsableBy(&bots[i], m.SenderID) {
 			e.enqueue(convID, botTaskReply, bots[i].ID, m.ID)
 		}
 	}
@@ -209,8 +212,8 @@ func (e *botEngine) greet(convID, userID, botID string) {
 		return
 	}
 	bot, ok := e.srv.store.BotByID(botID)
-	if !ok || !botUsableBy(bot, userID) {
-		return // 别人改回「私人」的机器人：那段旧对话还在，但它不再对这个人开口
+	if !ok || isSpeaker(bot) || !botUsableBy(bot, userID) {
+		return // 别人改回「私人」的机器人：那段旧对话还在，但它不再对这个人开口。对话方永远不开口
 	}
 	if !e.markOnce(onceKey(convID, botTaskGreet, botID)) {
 		return
@@ -218,9 +221,13 @@ func (e *botEngine) greet(convID, userID, botID string) {
 	e.enqueue(convID, botTaskGreet, bot.ID, "")
 }
 
-// intro 机器人被加进群聊后说一句自我介绍（每个会话只做一次）。
+// intro 机器人被加进群聊后说一句自我介绍（每个会话只做一次）。对话方进不了群（邀请名单里挡了），
+// 这里也守一道。
 func (e *botEngine) intro(convID, botID string) {
 	if !e.enabled() {
+		return
+	}
+	if bot, ok := e.srv.store.BotByID(botID); ok && isSpeaker(bot) {
 		return
 	}
 	if !e.markOnce(onceKey(convID, botTaskIntro, botID)) {
@@ -736,7 +743,7 @@ func (e *botEngine) say(convID, botID, text string) {
 		e.errorEvent(convID, botID, "gone")
 		return
 	}
-	if _, err := e.srv.deliverMessage(convID, bot.ID, bot.Name, text, "", "", ""); err != nil {
+	if _, err := e.srv.deliverMessage(convID, bot.ID, bot.Name, text, "", "", "", ""); err != nil {
 		// 生成期间它被移出了会话：这条回复丢掉
 		e.errorEvent(convID, botID, "gone")
 	}
@@ -758,6 +765,12 @@ func (s *server) botView(b *Bot, actorID string, def modelChoice, hasDef bool) m
 		"avatar_preset": b.AvatarPreset, "avatar_image": b.AvatarImage,
 		"model_name": modelNameOf(choice),
 		"mine":       b.OwnerID == actorID, "created_at": b.CreatedAt,
+		// kind：空 = 普通机器人；speaker = 插件提供的对话方（前端给它带插件的中性标签、不显示机器人设置）
+		"kind": b.Kind,
+	}
+	if isSpeaker(b) {
+		v["plugin"] = b.Plugin
+		v["ref"] = b.Ref
 	}
 	if b.OwnerID == actorID {
 		v["persona"] = b.Persona // 人设只给创建者看

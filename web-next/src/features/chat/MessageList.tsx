@@ -15,9 +15,11 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { Button } from 'antd';
 import { ArrowDownOutlined } from '@ant-design/icons';
 import { Bubble } from '@ant-design/x';
+import type { CSSProperties } from 'react';
 import type { Msg } from '../../store/types';
 import { who } from '../../store/who';
 import { dayLabel, fmtClock, needDayDivider } from '../../lib/time';
+import { familyFor } from '../../lib/fonts';
 import { nameColorMap } from '../../theme/names';
 import { app, loadOlderMessages, onTyped, type Thinking } from '../../store/app';
 import {
@@ -40,9 +42,12 @@ const LOAD_OLDER_PX = 160;
 
 /** 别人的一条回复：原文一层，需要时上面再盖一层密文。 */
 function AiContent({ msg, covered, onTyped, onTick }: { msg: Msg; covered: boolean; onTyped: () => void; onTick?: () => void }) {
+  // 消息自带网络字体（对话方念混淆字体的章节时）：正文用那个字体显示，最高档下圆孔里露出来的原文同样是它。
+  // 只写这一个族名：字体没加载出来时浏览器自己回退到继承的字体，不用在列表里写 inherit（那是无效的 CSS）
+  const font: CSSProperties | undefined = msg.fontUrl ? { fontFamily: `'${familyFor(msg.fontUrl)}'` } : undefined;
   const real = (
     <>
-      {msg.text ? <div className="cx-text">{msg.text}</div> : null}
+      {msg.text ? <div className="cx-text" style={font}>{msg.text}</div> : null}
       {msg.image ? <ImageMsg msg={msg} preview={!covered} /> : null}
     </>
   );
@@ -62,7 +67,7 @@ function AiContent({ msg, covered, onTyped, onTick }: { msg: Msg; covered: boole
   }
   return (
     <>
-      {msg.text ? <div className="cx-text">{msg.typing ? <TypingText text={msg.text} onDone={onTyped} onTick={onTick} /> : msg.text}</div> : null}
+      {msg.text ? <div className="cx-text" style={font}>{msg.typing ? <TypingText text={msg.text} onDone={onTyped} onTick={onTick} /> : msg.text}</div> : null}
       {msg.image && !msg.typing ? <ImageMsg msg={msg} /> : null}
     </>
   );
@@ -193,6 +198,7 @@ export function MessageList({ convId }: { convId: string }) {
     const typed = (id: string) => onTyped(convId, id);
     const head = (m: Msg) => (
       <NameRow
+        senderId={m.senderId}
         nickname={m.nickname}
         isBot={m.isBot ?? who(m.senderId)?.isBot}
         stamp={fmtClock(m.ts)}

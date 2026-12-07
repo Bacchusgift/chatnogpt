@@ -41,9 +41,8 @@ export function CreateRoomModal() {
     [people, models, bots, meId],
   );
   // 对话模式：「普通对话」加上启用着的插件贡献的那几种（目录里带 room_modes 的）。一种都没有时这一项不显示。
-  // 标着「升级中」的插件（小说阅读）在新界面里不加载，它的模式也不给
   const modes = useMemo(
-    () => [{ id: '', label: '普通对话' }, ...plugins.filter(p => p.enabled && !p.upgrading).flatMap(p => p.modes ?? [])],
+    () => [{ id: '', label: '普通对话' }, ...plugins.filter(p => p.enabled).flatMap(p => p.modes ?? [])],
     [plugins],
   );
   const nameOf = (value: string) => candidates.find(c => c.id === value)?.name ?? value;

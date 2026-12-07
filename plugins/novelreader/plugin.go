@@ -31,9 +31,9 @@ import (
 const (
 	Prefix     = "/api/plugins/novel-reader"
 	Name       = "novel-reader"
-	Title      = "小说阅读"
-	Desc       = "自定义阅读模型：番茄小说链接续读、TXT 上传阅读、章节透视"
-	FrontendJS = "/plugins/novel-reader/novel.js?v=2.5.2.12"
+	Title      = "阅读"
+	Desc       = "把你在番茄 / 晋江登录态下打开的章节，像聊天一样一段一段读给你听（需要浏览器扩展）"
+	FrontendJS = "/plugins/novel-reader/novel.js?v=2.8.2"
 )
 
 // WithUser / userIDFrom 为 pluginbase 统一身份契约的薄封装（保留以兼容既有调用）。
@@ -55,6 +55,9 @@ type Model struct {
 	ChapterID     string `json:"chapter_id,omitempty"`
 	ChapterOffset int64  `json:"chapter_offset,omitempty"`
 	CreatedAt     int64  `json:"created_at"`
+	// SpeakerID 这本书的对话方账号 id（基座按 plugin+ref 找回来的，只是个缓存；
+	// 找不到对话方时为空，前端可以用 CNGP.speakers.create 补建）。
+	SpeakerID string `json:"speaker_id,omitempty"`
 }
 
 type Config struct {
@@ -74,20 +77,26 @@ func New(cfg Config) *Plugin {
 }
 
 // Meta 插件自描述：目录页、脚本注入与详情内容由基座从此派生。
+// Action「添加书目」：详情页出现这个按钮，点击发 cngp:plugin-action 事件，由本插件的前端接手。
+// SpeakerTag「阅读」：本插件提供的对话方（每本书）在侧栏带的中性小标签。
+// BrowserOnly：要装浏览器扩展才能用，桌面端里目录不显示、脚本不注入。
 func (p *Plugin) Meta() pluginbase.Meta {
 	return pluginbase.Meta{
-		Name:     Name,
-		Title:    Title,
-		Desc:     Desc,
-		Icon:     "📖",
-		Script:   FrontendJS,
-		Download: "/downloads/fanqie-extension.zip",
+		Name:        Name,
+		Title:       Title,
+		Desc:        Desc,
+		Icon:        "📖",
+		Script:      FrontendJS,
+		Download:    "/downloads/fanqie-extension.zip",
+		Action:      &pluginbase.MetaAction{Label: "添加书目"},
+		SpeakerTag:  "阅读",
+		BrowserOnly: true,
 		Detail: []pluginbase.DetailItem{
-			{Type: "note", Text: "阅读番茄小说 / 晋江文学需要安装浏览器扩展桥接章节内容；TXT 阅读无需扩展。"},
+			{Type: "note", Text: "阅读番茄小说 / 晋江文学需要安装浏览器扩展桥接章节内容。"},
 			{Type: "step", Text: "点击下方「下载浏览器扩展」保存 zip，解压得到 fanqie-reader 文件夹；"},
 			{Type: "step", Text: "Chrome 地址栏输入 chrome://extensions 并回车，打开右上角「开发者模式」；"},
 			{Type: "step", Text: "点左上角「加载已解压的扩展程序」，选择刚解压的 fanqie-reader 文件夹；"},
-			{Type: "step", Text: "回到 ChatNoGPT 打开番茄阅读会话，即可在番茄小说 / 晋江文学的章节页拉取正文。"},
+			{Type: "step", Text: "回到 ChatNoGPT 添加书目，在浏览器里打开想读的章节页，然后发一句「继续」，书就会一段一段念给你听。"},
 			{Type: "note", Text: "扩展只读取你本机浏览器里已登录站点的章节内容，不会保存网站密码。"},
 		},
 	}
@@ -213,6 +222,17 @@ func (p *Plugin) listModels(ownerID string) ([]Model, error) {
 	}
 	sortModels(out)
 	return out, nil
+}
+
+// ensureSpeakers 给每本书找（建）它的对话方——老数据里的书没有，第一次碰到时经基座补建
+// （plugin+ref = 插件名+书的 id）。补建失败不影响列书（比如基座太旧没有这个能力）。
+func (p *Plugin) ensureSpeakers(ownerID string, models []Model) {
+	for i := range models {
+		id, err := pluginbase.EnsureSpeaker(ownerID, Name, models[i].ID, models[i].Name)
+		if err == nil {
+			models[i].SpeakerID = id
+		}
+	}
 }
 
 func sortModels(out []Model) {
@@ -364,6 +384,8 @@ func (p *Plugin) handleModels(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
+		// 老书也要有对话方：顺手补建（找不到基座的登记能力就跳过，不影响列书）
+		p.ensureSpeakers(owner, models)
 		writeJSONOK(w, map[string]any{"models": models})
 	case http.MethodPost:
 		var req struct {
@@ -441,6 +463,30 @@ func (p *Plugin) handleModelSub(w http.ResponseWriter, r *http.Request) {
 		return
 	case action == "next" && r.Method == http.MethodPost:
 		p.handleNext(w, owner, modelID)
+	case action == "progress" && r.Method == http.MethodPut:
+		// 阅读进度（哪一章、第几段）：存在书自己的档案里，换设备也能接着读。
+		// chapter_id 是来源网站给的章节标识（章节页地址），offset 是下一段的下标。
+		var req struct {
+			ChapterID string `json:"chapter_id"`
+			Offset    int64  `json:"offset"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if len(req.ChapterID) > 512 {
+			http.Error(w, "chapter_id 太长", http.StatusBadRequest)
+			return
+		}
+		if err := p.saveModelProgress(modelID, owner, req.ChapterID, req.Offset); err != nil {
+			status := http.StatusInternalServerError
+			if errors.Is(err, errModelNotFound) {
+				status = http.StatusNotFound
+			}
+			http.Error(w, err.Error(), status)
+			return
+		}
+		writeJSONOK(w, map[string]any{"ok": true})
 	case action == "text" && r.Method == http.MethodPut:
 		var req struct {
 			Text string `json:"text"`
@@ -489,6 +535,8 @@ func (p *Plugin) handleModelSub(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// handleNext 纯 TXT 书的「往下读一段」（网页来源的阅读已全部改由浏览器扩展提供，
+// 服务端不抓任何小说网站；fanqie.go 已删）。TXT 的界面这一版不露出，代码留着给以后。
 func (p *Plugin) handleNext(w http.ResponseWriter, owner, modelID string) {
 	m, err := p.getModel(modelID, owner)
 	if err != nil {
@@ -499,101 +547,26 @@ func (p *Plugin) handleNext(w http.ResponseWriter, owner, modelID string) {
 		http.Error(w, err.Error(), status)
 		return
 	}
-	if m.URL == "" {
-		if m.Text == "" {
-			http.Error(w, "请先上传 TXT 文件", http.StatusBadRequest)
-			return
-		}
-		runes := []rune(m.Text)
-		if int(m.Position) >= len(runes) {
-			writeJSONOK(w, map[string]any{"content": "已读完", "done": true})
-			return
-		}
-		end := chunkBoundary(runes, int(m.Position), 800)
-		content := strings.TrimSpace(string(runes[m.Position:end]))
-		if err := p.saveModelPosition(modelID, owner, int64(end)); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		writeJSONOK(w, map[string]any{"content": content, "done": end == len(runes)})
+	if m.URL != "" {
+		http.Error(w, "网页来源的阅读由浏览器扩展提供，服务端不再抓取", http.StatusBadRequest)
 		return
 	}
-	kind, bookOrChapterID, err := fanqieSource(m.URL)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if m.Text == "" {
+		http.Error(w, "请先上传 TXT 文件", http.StatusBadRequest)
 		return
 	}
-	chapterID, offset := m.ChapterID, int(m.ChapterOffset)
-	if chapterID == "" {
-		if kind == "reader" {
-			chapterID = bookOrChapterID
-		} else {
-			page, err := fetchFanqie("/page/" + bookOrChapterID)
-			if err != nil {
-				http.Error(w, err.Error(), http.StatusBadGateway)
-				return
-			}
-			ids := fanqieChapterIDs(page)
-			if len(ids) == 0 {
-				http.Error(w, "书籍目录中未找到公开章节", http.StatusBadGateway)
-				return
-			}
-			chapterID = ids[0]
-		}
-	}
-	page, err := fetchFanqie("/reader/" + chapterID)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadGateway)
+	runes := []rune(m.Text)
+	if int(m.Position) >= len(runes) {
+		writeJSONOK(w, map[string]any{"content": "已读完", "done": true})
 		return
 	}
-	content, err := fanqieReadableText(page)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadGateway)
-		return
-	}
-	runes := []rune(content)
-	if offset >= len(runes) {
-		if kind != "page" {
-			writeJSONOK(w, map[string]any{"content": "本章已读完；请添加书籍页链接以继续下一章", "done": true})
-			return
-		}
-		bookPage, err := fetchFanqie("/page/" + bookOrChapterID)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadGateway)
-			return
-		}
-		ids := fanqieChapterIDs(bookPage)
-		idx := -1
-		for i, id := range ids {
-			if id == chapterID {
-				idx = i
-				break
-			}
-		}
-		if idx < 0 || idx+1 >= len(ids) {
-			writeJSONOK(w, map[string]any{"content": "已读到最新章节", "done": true})
-			return
-		}
-		chapterID, offset = ids[idx+1], 0
-		page, err = fetchFanqie("/reader/" + chapterID)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadGateway)
-			return
-		}
-		content, err = fanqieReadableText(page)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadGateway)
-			return
-		}
-		runes = []rune(content)
-	}
-	end := chunkBoundary(runes, offset, 800)
-	chunk := strings.TrimSpace(string(runes[offset:end]))
-	if err := p.saveModelProgress(modelID, owner, chapterID, int64(end)); err != nil {
+	end := chunkBoundary(runes, int(m.Position), 800)
+	content := strings.TrimSpace(string(runes[m.Position:end]))
+	if err := p.saveModelPosition(modelID, owner, int64(end)); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	writeJSONOK(w, map[string]any{"content": chunk, "chapter_id": chapterID, "done": false})
+	writeJSONOK(w, map[string]any{"content": content, "done": end == len(runes)})
 }
 
 func newModelID() string {

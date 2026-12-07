@@ -25,7 +25,11 @@ var (
 	ErrBotNameTaken = errors.New("这个名字已被使用")
 	ErrNotBotOwner  = errors.New("只有创建者可以修改这个机器人")
 	ErrIsBot        = errors.New("机器人不能登录")
+	ErrBadSpeaker   = errors.New("对话方不存在")
 )
+
+// BotKindSpeaker 对话方类别（Bot.Kind）。空字符串是普通机器人。
+const BotKindSpeaker = "speaker"
 
 type User struct {
 	ID        string `json:"id"`
@@ -77,6 +81,16 @@ type Bot struct {
 	// ProviderID、Model 这个机器人自带哪个供应商的哪个模型。两个都为空 = 不自带，用站点默认模型（见 provider.go）。
 	ProviderID string `json:"provider_id,omitempty"`
 	Model      string `json:"model,omitempty"`
+
+	// Kind 机器人的类别：空 = 普通机器人；BotKindSpeaker = 插件提供的「对话方」——
+	// 会话里的一个虚拟说话者（比如把书一段一段念给你听的「阅读」插件）。
+	// 对话方不是大模型：机器人引擎完全不管它（不生成、被 @ 不回、不开场白、不进群），
+	// 它说的话由插件经服务端的 say 接口交进来，播放（排队、思考、打字机、密文）照机器人那一条路走。
+	Kind string `json:"kind,omitempty"`
+	// Plugin kind=speaker 时它属于哪个插件（目录里的插件名）。
+	Plugin string `json:"plugin,omitempty"`
+	// Ref kind=speaker 时指向插件自己的存储里的对象（比如一本书的 id）：插件拿它找回自己的对话方。
+	Ref string `json:"ref,omitempty"`
 }
 
 // botAvatarPresets 新界面里预备的形象有几个；botMaxAvatarBytes 上传的头像最大多大。
@@ -96,6 +110,11 @@ type BotProfile struct {
 	// ProviderID、Model 自带的模型；都为空 = 用站点默认。接口层先核对过（checkBotModel），这里只管存
 	ProviderID string
 	Model      string
+	// Kind、Plugin、Ref 对话方专用（见 Bot 同名字段）。普通机器人留空。
+	// kind=speaker 时 Public 一律按私有存：对话方只有创建者用得到。
+	Kind   string
+	Plugin string
+	Ref    string
 }
 
 // BotPatch 是修改机器人时的部分字段，nil 表示不改。
@@ -117,6 +136,9 @@ type BotPatch struct {
 // botUsableBy 这个人能不能用这个机器人：创建者本人，或者机器人是公开的（「团队」）。
 // 改回「私人」以后别人就用不了了——选不进会话、不再回话。
 func botUsableBy(b *Bot, userID string) bool { return b.OwnerID == userID || b.Public }
+
+// isSpeaker 这个机器人是不是插件提供的对话方。
+func isSpeaker(b *Bot) bool { return b != nil && b.Kind == BotKindSpeaker }
 
 type Member struct {
 	UserID      string `json:"user_id"`
@@ -142,15 +164,18 @@ type Project struct {
 const recalledMessageText = "消息已撤回"
 
 type Message struct {
-	ID          string        `json:"id"`
-	SenderID    string        `json:"sender_id"`
-	Nickname    string        `json:"nickname"` // 发送时的昵称快照
-	Content     string        `json:"content"`
-	TS          int64         `json:"ts"`
-	ClientMsgID string        `json:"client_msg_id,omitempty"`
-	ImageID     string        `json:"image_id,omitempty"`
-	ReplyTo     string        `json:"reply_to,omitempty"`  // 引用回复的目标消息 id
-	Reactions   []MsgReaction `json:"reactions,omitempty"` // 聚合的表情回应（读取时拼装）
+	ID          string `json:"id"`
+	SenderID    string `json:"sender_id"`
+	Nickname    string `json:"nickname"` // 发送时的昵称快照
+	Content     string `json:"content"`
+	TS          int64  `json:"ts"`
+	ClientMsgID string `json:"client_msg_id,omitempty"`
+	ImageID     string `json:"image_id,omitempty"`
+	ReplyTo     string `json:"reply_to,omitempty"` // 引用回复的目标消息 id
+	// FontURL 这条消息的正文要用哪个网络字体显示（woff2）。对话方念混淆字体的章节时由插件带上；
+	// 存在消息上，换设备、刷新以后那段字还是用同一个字体渲染。空 = 用界面自己的字体。
+	FontURL   string        `json:"font_url,omitempty"`
+	Reactions []MsgReaction `json:"reactions,omitempty"` // 聚合的表情回应（读取时拼装）
 }
 
 // MsgReaction 单条表情回应（Nickname 为回应者昵称快照）。
@@ -349,7 +374,7 @@ type Store interface {
 	CanReadImage(id, userID string) (string, bool)
 	ListModels(exceptUserID string) []modelInfo
 	AddMessage(convID, senderID, nickname, content, clientMsgID string) (*Message, error)
-	AddMessageWithImage(convID, senderID, nickname, content, clientMsgID, imageID, replyTo string) (*Message, error)
+	AddMessageWithImage(convID, senderID, nickname, content, clientMsgID, imageID, replyTo, fontURL string) (*Message, error)
 	ToggleReaction(convID, msgID, userID, emoji string) (bool, error)
 	ListReactions(convID string) ([]MsgReaction, error)
 	UpdateOwnMessage(convID, senderID, msgID, content string, recall bool) (*Message, error)
@@ -382,6 +407,8 @@ type Store interface {
 	// BotByID / BotByName 返回未删除的机器人，不区分是否对该人可见。
 	BotByID(id string) (*Bot, bool)
 	BotByName(name string) (*Bot, bool)
+	// SpeakerByRef 找 kind=speaker、属于 plugin、对应插件对象 ref 的对话方（不区分是否对该人可见）。
+	SpeakerByRef(plugin, ref string) (*Bot, bool)
 	// ConversationBots 返回会话里现存的机器人成员。
 	ConversationBots(convID string) []Bot
 	// ConvMemberJoinMark 返回成员加入会话时，会话里最后一条消息的 id
@@ -437,6 +464,25 @@ func validateBotName(name string) (string, error) {
 		}
 	}
 	return name, nil
+}
+
+// validateBotKind 类别只有「普通机器人」和「对话方」两种。对话方必须带着所属插件，
+// 一律私有（只有创建者用得到），也不能自带模型。
+func validateBotKind(p *BotProfile) error {
+	if p.Kind == "" {
+		p.Plugin, p.Ref = "", ""
+		return nil
+	}
+	if p.Kind != BotKindSpeaker {
+		return errors.New("未知的机器人类别")
+	}
+	p.Plugin = strings.TrimSpace(p.Plugin)
+	p.Ref = strings.TrimSpace(p.Ref)
+	if p.Plugin == "" || len(p.Plugin) > 64 || len(p.Ref) > 64 {
+		return errors.New("对话方要注明所属插件")
+	}
+	p.Public = false
+	return nil
 }
 
 func validateBotProfile(p *BotProfile) error {

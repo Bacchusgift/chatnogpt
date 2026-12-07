@@ -14,6 +14,8 @@ import * as bots from './bots';
 import * as rooms from './rooms';
 import * as plugins from './plugins';
 import * as session from './session';
+// 对话方（插件的虚拟说话者）：把 CNGP.speakers 的实现接上门面（bindSpeakers）
+import './speakers';
 import { refreshBots } from './bots';
 import { loadModels, searchUsers } from './directory';
 // 打字机打完了：播放队列收尾、接着播下一条（见 playback.ts）

@@ -53,6 +53,13 @@ export interface Bot {
    */
   model: string;
   ownerId: string;
+  /**
+   * 类别：'speaker' = 插件提供的对话方（比如「阅读」插件里的每一本书）——
+   * 不是大模型：机器人引擎不管它，它的话由插件经基座交进来；基座自己的机器人设置对它不显示。
+   */
+  kind?: 'speaker' | string;
+  /** kind=speaker 时它属于哪个插件（目录里的插件名），对话方的中性标签文案从插件目录里查 */
+  plugin?: string;
   deleted?: boolean;
   /** 真实数据、只给创建者：它自带的模型是哪个供应商的哪个模型。都为空 = 跟着站点默认 */
   providerId?: string;
@@ -139,6 +146,8 @@ export interface Msg {
   recalled?: boolean;
   /** 真实数据：自己发的那条还没被服务端确认时，手里只有这个本地的编号 */
   clientMsgId?: string;
+  /** 这段正文用哪个网络字体显示（woff2 地址；对话方念混淆字体的章节时才有） */
+  fontUrl?: string;
 }
 
 export type ConvKind = 'dm' | 'room';
@@ -189,8 +198,12 @@ export interface PluginMeta {
   script?: string;
   /** 浏览器扩展 / 资源的下载地址 */
   download?: string;
-  /** 在新界面里暂时不能用、正在重做：开关点不了，卡片上标「升级中」 */
-  upgrading?: boolean;
+  /** 详情页上的动作按钮（基座只渲染，点击发 cngp:plugin-action，插件脚本接手） */
+  action?: { label: string };
+  /** 这个插件提供的对话方（Bot.kind === 'speaker'）在侧栏带的中性小标签文案 */
+  speakerTag?: string;
+  /** 要装浏览器扩展才能用：桌面端目录里不显示、脚本不注入 */
+  browserOnly?: boolean;
 }
 
 /**

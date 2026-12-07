@@ -9,7 +9,7 @@
 // 以前旧界面的 Service Worker 在根下的 /sw.js，缓存名是 cngp-shell-* 和 cngp-asset-*。旧界面下线以后：
 // - 多数浏览器会先取到 /sw.js 上只做清理的最后一版，由它清掉旧缓存、注销自己；
 // - 也有的浏览器是这里先顶替了它（入口页一加载就注册了这里）：它留下的缓存就由这里在 activate 时顺手清掉。
-const VERSION = '2.8.0+238aa1cd72b0';
+const VERSION = '2.8.0+635fbb3a035a';
 const BASE = '/next/';
 const OWN = 'cngp-next-';
 const SHELL_CACHE = OWN + 'shell-' + VERSION;

@@ -37,8 +37,11 @@ export async function searchUsers(q: string): Promise<string[]> {
   return d.users.map(u => u.id);
 }
 
-/** 能用的机器人：自己创建的 + 团队可见的（已删除的不算）。别人的私人机器人不在名单里。 */
-export const usableBots = (bots: Bot[], meId: string) => bots.filter(b => !b.deleted && (b.isPublic || b.ownerId === meId));
+/** 能用的机器人：自己创建的 + 团队可见的（已删除的不算）。别人的私人机器人不在名单里。
+ * 对话方（插件的）不在这里——它不是「模型」，不该出现在选人、建群、输入框换模型那些地方；
+ * 侧栏和它自己的私聊照常（那两处直接看 bots，不走这里）。 */
+export const usableBots = (bots: Bot[], meId: string) =>
+  bots.filter(b => !b.deleted && b.kind !== 'speaker' && (b.isPublic || b.ownerId === meId));
 
 export interface Candidate {
   id: string;

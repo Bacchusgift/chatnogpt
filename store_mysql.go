@@ -81,6 +81,7 @@ CREATE TABLE IF NOT EXISTS messages (
   client_msg_id VARCHAR(64) DEFAULT NULL,
   image_id VARCHAR(12) DEFAULT NULL,
   reply_to VARCHAR(12) NOT NULL DEFAULT '',
+  font_url VARCHAR(512) NOT NULL DEFAULT '',
   UNIQUE KEY uq_client (conv_id, client_msg_id),
   KEY idx_msg_conv_ts (conv_id, ts)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
@@ -121,7 +122,11 @@ CREATE TABLE IF NOT EXISTS bots (
   avatar_image CHAR(12) NOT NULL DEFAULT '',
   created_at BIGINT NOT NULL,
   deleted_at BIGINT NOT NULL DEFAULT 0,
-  KEY idx_bots_owner (owner_id)
+  kind VARCHAR(16) NOT NULL DEFAULT '',
+  plugin VARCHAR(64) NOT NULL DEFAULT '',
+  ref VARCHAR(64) NOT NULL DEFAULT '',
+  KEY idx_bots_owner (owner_id),
+  KEY idx_bots_ref (plugin, ref)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 CREATE TABLE IF NOT EXISTS model_providers (
   id CHAR(12) PRIMARY KEY,
@@ -159,6 +164,12 @@ var dbMigrations = []struct{ what, sql string }{
 	{"机器人用的模型", "ALTER TABLE bots ADD COLUMN model VARCHAR(200) NOT NULL DEFAULT ''"},
 	// v2.8.0：第几个注册的。「最早注册的账号是管理员」靠它定（注册时间只记到秒）。自增：老程序插账号不点这一列，照样写
 	{"注册顺序", "ALTER TABLE users ADD COLUMN signup_seq BIGINT NOT NULL AUTO_INCREMENT UNIQUE"},
+	// v2.8.2：插件提供的对话方（kind=speaker）——它属于哪个插件、对应插件存储里的哪个对象
+	{"对话方类别", "ALTER TABLE bots ADD COLUMN kind VARCHAR(16) NOT NULL DEFAULT ''"},
+	{"对话方属于哪个插件", "ALTER TABLE bots ADD COLUMN plugin VARCHAR(64) NOT NULL DEFAULT ''"},
+	{"对话方对应的插件对象", "ALTER TABLE bots ADD COLUMN ref VARCHAR(64) NOT NULL DEFAULT ''"},
+	// v2.8.2：这段消息的正文用哪个网络字体显示（对话方念混淆字体的章节时带）
+	{"消息字体", "ALTER TABLE messages ADD COLUMN font_url VARCHAR(512) NOT NULL DEFAULT ''"},
 }
 
 // OpenStore connects to MariaDB and makes sure the schema exists.
@@ -308,16 +319,16 @@ var modelNames = []string{
 
 // SuggestModelName returns an unused model-style name for the register form.
 // SearchUsers 按昵称/用户名模糊搜索成员（排除调用者），供群聊邀请选择。
-// SearchUsers 按昵称/用户名模糊搜索成员（排除调用者），供群聊邀请选择。
 // 机器人也在结果里：自己创建的和公开的；别人的私有机器人搜不到。
+// 对话方（插件的）谁也搜不到：建群候选就是从这里来的，它只有和创建者的那一段私聊。
 func (s *dbStore) SearchUsers(q, excludeUserID string) []UserBrief {
 	pattern := "%" + strings.NewReplacer("\\", "\\\\", "%", "\\%", "_", "\\_").Replace(strings.ToLower(strings.TrimSpace(q))) + "%"
 	rows, err := s.db.Query(`SELECT u.id, u.nickname, COALESCE(u.is_bot,0), COALESCE(b.emoji,''), COALESCE(b.bio,''),
 		COALESCE(b.avatar_preset,0), COALESCE(b.avatar_image,'')
 		FROM users u LEFT JOIN bots b ON b.id=u.id AND b.deleted_at=0
 		WHERE u.id<>? AND (u.nickname_lc LIKE ? OR u.username_lc LIKE ?)
-		  AND (COALESCE(u.is_bot,0)=0 OR (b.id IS NOT NULL AND (b.is_public<>0 OR b.owner_id=?)))
-		ORDER BY u.nickname_lc LIMIT 8`, excludeUserID, pattern, pattern, excludeUserID)
+		  AND (COALESCE(u.is_bot,0)=0 OR (b.id IS NOT NULL AND COALESCE(b.kind,'')<>? AND (b.is_public<>0 OR b.owner_id=?)))
+		ORDER BY u.nickname_lc LIMIT 8`, excludeUserID, pattern, pattern, BotKindSpeaker, excludeUserID)
 	if err != nil {
 		return []UserBrief{}
 	}
@@ -864,7 +875,7 @@ func (s *dbStore) CanReadImage(id, userID string) (string, bool) {
 
 func (s *dbStore) ListModels(exceptUserID string) []modelInfo {
 	rows, err := s.db.Query(`SELECT u.id, u.nickname, COALESCE(u.is_bot,0), COALESCE(b.emoji,''), COALESCE(b.bio,''),
-		b.id, b.owner_id, COALESCE(b.is_public,0), COALESCE(b.avatar_preset,0), COALESCE(b.avatar_image,'')
+		b.id, b.owner_id, COALESCE(b.is_public,0), COALESCE(b.avatar_preset,0), COALESCE(b.avatar_image,''), COALESCE(b.kind,'')
 		FROM users u LEFT JOIN bots b ON b.id=u.id AND b.deleted_at=0
 		WHERE u.id<>? ORDER BY u.nickname`, exceptUserID)
 	if err != nil {
@@ -876,12 +887,13 @@ func (s *dbStore) ListModels(exceptUserID string) []modelInfo {
 		var m modelInfo
 		var isBot, isPublic int
 		var live, owner sql.NullString
-		if err := rows.Scan(&m.ID, &m.Name, &isBot, &m.Emoji, &m.Bio, &live, &owner, &isPublic, &m.AvatarPreset, &m.AvatarImage); err != nil {
+		var kind string
+		if err := rows.Scan(&m.ID, &m.Name, &isBot, &m.Emoji, &m.Bio, &live, &owner, &isPublic, &m.AvatarPreset, &m.AvatarImage, &kind); err != nil {
 			continue
 		}
 		if isBot != 0 {
-			// 机器人：已删除的不出现；别人创建的私有机器人也不出现
-			if !live.Valid || (owner.String != exceptUserID && isPublic == 0) {
+			// 机器人：已删除的不出现；别人创建的私有机器人也不出现；对话方（插件的）谁的名册里都不出现
+			if !live.Valid || kind == BotKindSpeaker || (owner.String != exceptUserID && isPublic == 0) {
 				continue
 			}
 			m.IsBot = true
@@ -894,10 +906,10 @@ func (s *dbStore) ListModels(exceptUserID string) []modelInfo {
 // ---- messages ----
 
 func (s *dbStore) AddMessage(convID, senderID, nickname, content, clientMsgID string) (*Message, error) {
-	return s.AddMessageWithImage(convID, senderID, nickname, content, clientMsgID, "", "")
+	return s.AddMessageWithImage(convID, senderID, nickname, content, clientMsgID, "", "", "")
 }
 
-func (s *dbStore) AddMessageWithImage(convID, senderID, nickname, content, clientMsgID, imageID, replyTo string) (*Message, error) {
+func (s *dbStore) AddMessageWithImage(convID, senderID, nickname, content, clientMsgID, imageID, replyTo, fontURL string) (*Message, error) {
 	if err := s.PurgeExpiredArchives(); err != nil {
 		return nil, err
 	}
@@ -929,11 +941,11 @@ func (s *dbStore) AddMessageWithImage(convID, senderID, nickname, content, clien
 	}
 	m := &Message{
 		ID: newID(), SenderID: senderID, Nickname: nickname, Content: content, TS: now(),
-		ClientMsgID: clientMsgID, ImageID: imageID, ReplyTo: replyTo,
+		ClientMsgID: clientMsgID, ImageID: imageID, ReplyTo: replyTo, FontURL: fontURL,
 	}
-	if _, err := s.db.Exec(`INSERT INTO messages (id, conv_id, sender_id, nickname, content, ts, client_msg_id, image_id, reply_to)
-		VALUES (?,?,?,?,?,?,?,?,?)`,
-		m.ID, convID, m.SenderID, m.Nickname, m.Content, m.TS, nullStr(m.ClientMsgID), nullStr(m.ImageID), m.ReplyTo); err != nil {
+	if _, err := s.db.Exec(`INSERT INTO messages (id, conv_id, sender_id, nickname, content, ts, client_msg_id, image_id, reply_to, font_url)
+		VALUES (?,?,?,?,?,?,?,?,?,?)`,
+		m.ID, convID, m.SenderID, m.Nickname, m.Content, m.TS, nullStr(m.ClientMsgID), nullStr(m.ImageID), m.ReplyTo, m.FontURL); err != nil {
 		if sqlErrCode(err) == 1062 {
 			// 客户端重发同一条消息：视为成功，返回已存在的记录
 			if prev := s.messageByClientID(convID, clientMsgID); prev != nil {
@@ -964,8 +976,8 @@ func (s *dbStore) UpdateOwnMessage(convID, senderID, msgID, content string, reca
 		return nil, err
 	}
 	var m Message
-	err := s.db.QueryRow(`SELECT id, sender_id, nickname, content, ts, COALESCE(client_msg_id,''), COALESCE(image_id,'') FROM messages WHERE conv_id=? AND id=?`, convID, msgID).
-		Scan(&m.ID, &m.SenderID, &m.Nickname, &m.Content, &m.TS, &m.ClientMsgID, &m.ImageID)
+	err := s.db.QueryRow(`SELECT id, sender_id, nickname, content, ts, COALESCE(client_msg_id,''), COALESCE(image_id,''), COALESCE(font_url,'') FROM messages WHERE conv_id=? AND id=?`, convID, msgID).
+		Scan(&m.ID, &m.SenderID, &m.Nickname, &m.Content, &m.TS, &m.ClientMsgID, &m.ImageID, &m.FontURL)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -1039,9 +1051,9 @@ func (s *dbStore) messageByClientID(convID, clientMsgID string) *Message {
 		return nil
 	}
 	var m Message
-	err := s.db.QueryRow(`SELECT id, sender_id, nickname, content, ts, COALESCE(client_msg_id,''), COALESCE(image_id,'')
+	err := s.db.QueryRow(`SELECT id, sender_id, nickname, content, ts, COALESCE(client_msg_id,''), COALESCE(image_id,''), COALESCE(font_url,'')
 		FROM messages WHERE conv_id=? AND client_msg_id=?`, convID, clientMsgID).
-		Scan(&m.ID, &m.SenderID, &m.Nickname, &m.Content, &m.TS, &m.ClientMsgID, &m.ImageID)
+		Scan(&m.ID, &m.SenderID, &m.Nickname, &m.Content, &m.TS, &m.ClientMsgID, &m.ImageID, &m.FontURL)
 	if err != nil {
 		return nil
 	}
@@ -1106,11 +1118,11 @@ func (s *dbStore) HistoryMessages(convID, userID string, afterTS, beforeTS int64
 	var rows *sql.Rows
 	var err error
 	if beforeTS > 0 {
-		rows, err = s.db.Query(`SELECT id, sender_id, nickname, content, ts, COALESCE(client_msg_id,''), COALESCE(image_id,'')
+		rows, err = s.db.Query(`SELECT id, sender_id, nickname, content, ts, COALESCE(client_msg_id,''), COALESCE(image_id,''), COALESCE(font_url,'')
 			FROM messages WHERE conv_id=? AND (ts<? OR (ts=? AND id<?))
 			ORDER BY ts DESC, id DESC LIMIT ?`, convID, beforeTS, beforeTS, beforeID, limit)
 	} else {
-		rows, err = s.db.Query(`SELECT id, sender_id, nickname, content, ts, COALESCE(client_msg_id,''), COALESCE(image_id,'')
+		rows, err = s.db.Query(`SELECT id, sender_id, nickname, content, ts, COALESCE(client_msg_id,''), COALESCE(image_id,''), COALESCE(font_url,'')
 			FROM messages WHERE conv_id=? AND ts>? ORDER BY ts DESC LIMIT ?`, convID, afterTS, limit)
 	}
 	if err != nil {
@@ -1120,7 +1132,7 @@ func (s *dbStore) HistoryMessages(convID, userID string, afterTS, beforeTS int64
 	out := []*Message{}
 	for rows.Next() {
 		var m Message
-		if err := rows.Scan(&m.ID, &m.SenderID, &m.Nickname, &m.Content, &m.TS, &m.ClientMsgID, &m.ImageID); err != nil {
+		if err := rows.Scan(&m.ID, &m.SenderID, &m.Nickname, &m.Content, &m.TS, &m.ClientMsgID, &m.ImageID, &m.FontURL); err != nil {
 			continue
 		}
 		out = append(out, &m)
@@ -1153,6 +1165,13 @@ func (s *dbStore) CreateRoom(ownerID, title string, inviteNames []string) (convB
 		if err != nil || invited[id] || (isBot != 0 && s.botPickAllowed(ownerID, id) != nil) {
 			missing = append(missing, strings.TrimSpace(raw))
 			continue
+		}
+		if isBot != 0 {
+			if b, ok := s.BotByID(id); ok && isSpeaker(b) {
+				// 对话方不进群聊（谁邀请都一样，创建者也不行）
+				missing = append(missing, strings.TrimSpace(raw))
+				continue
+			}
 		}
 		invited[id] = true
 		members = append(members, id)
@@ -1194,6 +1213,12 @@ func (s *dbStore) AddRoomMember(convID, actorID, name string) error {
 	}
 	if isBot != 0 && s.botPickAllowed(actorID, id) != nil {
 		return ErrNotFound
+	}
+	if isBot != 0 {
+		if b, ok := s.BotByID(id); ok && isSpeaker(b) {
+			// 对话方不进群聊：它只对创建者念它自己的那一段
+			return ErrNotFound
+		}
 	}
 	var deleted int64
 	err = tx.QueryRow(`SELECT deleted_at FROM conv_members WHERE conv_id=? AND user_id=?`, convID, id).Scan(&deleted)
@@ -1445,12 +1470,12 @@ func (s *dbStore) SetPluginDisabled(userID, plugin string, disabled bool) error 
 // botCols 机器人档案的查询列（b = bots，u = 对应的 users 行）。
 const botCols = `b.id, b.owner_id, COALESCE(u.nickname,''), COALESCE(b.emoji,''), COALESCE(b.bio,''),
 	COALESCE(b.persona,''), b.is_public, COALESCE(b.avatar_preset,0), COALESCE(b.avatar_image,''), b.created_at,
-	COALESCE(b.provider_id,''), COALESCE(b.model,'')`
+	COALESCE(b.provider_id,''), COALESCE(b.model,''), COALESCE(b.kind,''), COALESCE(b.plugin,''), COALESCE(b.ref,'')`
 
 func scanBot(row interface{ Scan(dest ...any) error }) (*Bot, error) {
 	var b Bot
 	err := row.Scan(&b.ID, &b.OwnerID, &b.Name, &b.Emoji, &b.Bio, &b.Persona, &b.Public, &b.AvatarPreset, &b.AvatarImage, &b.CreatedAt,
-		&b.ProviderID, &b.Model)
+		&b.ProviderID, &b.Model, &b.Kind, &b.Plugin, &b.Ref)
 	if err != nil {
 		return nil, err
 	}
@@ -1486,6 +1511,9 @@ func (s *dbStore) CreateBot(ownerID, name string, p BotProfile) (*Bot, error) {
 	if err := validateBotProfile(&p); err != nil {
 		return nil, err
 	}
+	if err := validateBotKind(&p); err != nil {
+		return nil, err
+	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return nil, err
@@ -1513,10 +1541,10 @@ func (s *dbStore) CreateBot(ownerID, name string, p BotProfile) (*Bot, error) {
 	}
 	b := &Bot{ID: id, OwnerID: ownerID, Name: name, Emoji: p.Emoji, Bio: p.Bio, Persona: p.Persona,
 		Public: p.Public, AvatarPreset: p.AvatarPreset, AvatarImage: p.AvatarImage, CreatedAt: u.CreatedAt,
-		ProviderID: p.ProviderID, Model: p.Model}
-	if _, err := tx.Exec(`INSERT INTO bots (id, owner_id, emoji, bio, persona, is_public, avatar_preset, avatar_image, created_at, provider_id, model)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
-		b.ID, b.OwnerID, b.Emoji, b.Bio, nullStr(b.Persona), b.Public, b.AvatarPreset, b.AvatarImage, b.CreatedAt, b.ProviderID, b.Model); err != nil {
+		ProviderID: p.ProviderID, Model: p.Model, Kind: p.Kind, Plugin: p.Plugin, Ref: p.Ref}
+	if _, err := tx.Exec(`INSERT INTO bots (id, owner_id, emoji, bio, persona, is_public, avatar_preset, avatar_image, created_at, provider_id, model, kind, plugin, ref)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		b.ID, b.OwnerID, b.Emoji, b.Bio, nullStr(b.Persona), b.Public, b.AvatarPreset, b.AvatarImage, b.CreatedAt, b.ProviderID, b.Model, b.Kind, b.Plugin, b.Ref); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -1689,6 +1717,16 @@ func (s *dbStore) BotByName(name string) (*Bot, bool) {
 	key := strings.ToLower(strings.TrimSpace(name))
 	b, err := scanBot(s.db.QueryRow(`SELECT `+botCols+` FROM bots b JOIN users u ON u.id=b.id
 		WHERE b.deleted_at=0 AND (u.nickname_lc=? OR u.username_lc=?) LIMIT 1`, key, key))
+	if err != nil {
+		return nil, false
+	}
+	return b, true
+}
+
+// SpeakerByRef 找 kind=speaker、属于 plugin、对应插件对象 ref 的对话方。
+func (s *dbStore) SpeakerByRef(plugin, ref string) (*Bot, bool) {
+	b, err := scanBot(s.db.QueryRow(`SELECT `+botCols+` FROM bots b JOIN users u ON u.id=b.id
+		WHERE b.deleted_at=0 AND b.kind=? AND b.plugin=? AND b.ref=? LIMIT 1`, BotKindSpeaker, plugin, ref))
 	if err != nil {
 		return nil, false
 	}

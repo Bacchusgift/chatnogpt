@@ -231,6 +231,12 @@ export function isBotChat(conv?: Conv | null) {
   return !!conv && conv.kind === 'dm' && !!conv.peerId && app.get().bots.some(b => b.id === conv.peerId);
 }
 
+/** 这段私聊的对方是不是对话方（插件提供的虚拟说话者，比如一本书）。 */
+export function isSpeakerChat(conv?: Conv | null) {
+  const peerId = conv?.kind === 'dm' ? conv.peerId : undefined;
+  return !!peerId && app.get().bots.some(b => b.id === peerId && b.kind === 'speaker');
+}
+
 /** 某段会话的详情（接口给的原样）；还没取过是 null */
 export const convDetailOf = (id: string | null | undefined): ApiConvDetail | null => (id ? raws.get(id) ?? null : null);
 
@@ -261,7 +267,8 @@ export async function openConversation(id: string, opts: { botPanel?: boolean } 
     flashMsgId: null,
     editingId: null,
     drawerOpen: false,
-    botPanelOpen: !!opts.botPanel && isBotChat(conv),
+    // 基座自己的「机器人设置」不对对话方打开：它的右侧面板是插件登记的那一块
+    botPanelOpen: !!opts.botPanel && isBotChat(conv) && !isSpeakerChat(conv),
     typingIn: [],
     // 私聊：输入框里的模型就是对方
     targetId: conv?.kind === 'dm' ? conv.peerId ?? null : s.targetId,

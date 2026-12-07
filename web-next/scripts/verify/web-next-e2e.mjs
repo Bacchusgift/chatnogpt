@@ -5033,6 +5033,230 @@ try {
     await D.close();
   });
 
+  // ================= 阅读 =================
+  await run('阅读：添加书目、念段落、翻章、最高档、越权、桌面端隐藏', async () => {
+    // 整套跑的时候甲乙早就登录着；单步调试（SKIP_TO=阅读）时在这里把两个账号补出来
+    const ensureUser = async (page, name) => {
+      if (await page.evaluate(() => !!document.querySelector('.cx-shell'))) return;
+      await page.goto(BASE + '/', { waitUntil: 'domcontentloaded' });
+      await until(page, () => !!document.querySelector('.cx-auth-form'), '登录页');
+      await clickText(page, '.cx-auth .ant-segmented-item', '注册', '页签');
+      await sleep(900);
+      await fill(page, '.cx-auth-form input[autocomplete="username"]', name);
+      await page.type('.cx-auth-form input[type="password"]', 'password123');
+      await tap(page, '.cx-auth-submit');
+      await authed(page);
+      await sleep(1500);
+    };
+    await ensureUser(A, NAME_A);
+    await ensureUser(B, NAME_B);
+    await ensureUncovered(A);
+    const BOOK = '三体';
+    // 假的章节字体：浏览器真会去下载这条 @font-face。把假的字体地址拦下来，用程序自己带的一款字体文件顶上（不碰外网）
+    const FONT_FILE = path.join(REPO, 'web', 'next', 'assets', fs.readdirSync(path.join(REPO, 'web', 'next', 'assets')).find(f => f.endsWith('.woff2')) || '');
+    const serveFakeFont = async page => {
+      await page.setRequestInterception(true);
+      page.on('request', r => {
+        if (r.url().endsWith('fake-chapter.woff2')) {
+          try {
+            r.respond({ status: 200, contentType: 'font/woff2', headers: { 'Access-Control-Allow-Origin': '*' }, body: fs.readFileSync(FONT_FILE) });
+          } catch {
+            r.respond({ status: 404, body: '' });
+          }
+        } else r.continue();
+      });
+    };
+    await serveFakeFont(A);
+    const readPanel = async () =>
+      (await A.evaluate(() => (document.querySelector('[data-shot="plugin-panel"]')?.innerText ?? '').replace(/\n+/g, ' | ')));
+    /** 假章节：和真扩展同一个协议（url/title/text/fontURL/paragraphs；catalog 给 chapters）。正文全是假的，不碰任何小说网站 */
+    const CHAPTERS = {
+      '1001': { title: '第一章 疯狂年代', paras: ['清晨的光从窗棂间漏进来，落在摊开的书页上，字迹被照得发亮。这是第一章的第一段，讲的是故事开始之前的那个春天，一切都还没有发生。', '院子里安静得很，只有远处偶尔传来几声鸟叫。她站在天文台的台阶上，望着山下渐渐亮起来的城市，心里想着白天没有做完的事情。这是第一章的第二段。', '风从西边吹过来，带着一点凉意。她把手拢进袖子里，想起白天读过的那封信，信纸的边角已经被手指磨得起了毛。这是第一章的第三段，也是这一章最后的一段。'] },
+      '1002': { title: '第二章 寂静的春天', paras: ['第二章的第一段：台里的设备又要检修了，名单上多了一个她没有见过的名字。走廊尽头的灯忽明忽暗，像是在替谁犹豫。她把工作证攥在手里，指节有些发白，一直到走进机房才慢慢松开。', '第二章的第二段：她把这一页读完，合上笔记本，窗外的杨树叶子哗啦啦地响成一片，像一阵潮水漫过堤岸又退了回去。值夜班的同事端着搪瓷缸子从走廊那头走过来，和她点了点头。'] },
+      '1003': { title: '第三章 红岸之一', paras: ['第三章的第一段：雷达峰的早晨比山下冷得多，露水在栏杆上凝成一层白霜，太阳还没有翻过山脊，山谷里铺着一层薄薄的雾。她踩着湿漉漉的石阶往上走，军大衣的下摆很快就被露水打湿了，鞋底也沾了一层黄泥。门口站岗的战士见过她，抬手放了行，只是多看了一眼她怀里那只装满记录纸的牛皮纸袋。'] },
+    };
+    // 播放探针：这一段有没有走过「思考中」和逐字输出
+    await A.evaluate(() => {
+      window.__readerSeen = { thinking: false, typing: false };
+      window.__seenTimer = setInterval(() => {
+        if (document.querySelector('.cx-msg-thinking')) window.__readerSeen.thinking = true;
+        if (document.querySelector('.cx-msg-ai.is-typing')) window.__readerSeen.typing = true;
+      }, 120);
+    });
+
+    // 1. 插件目录里有「阅读」，详情页有「添加书目」按钮；点它弹出窗口
+    await tap(A, '[data-shot="nav-plugins"]');
+    await until(A, () => !!document.querySelector('[data-shot="plugins-page"]'), '插件页');
+    await sleep(600);
+    const cardText = await A.evaluate(() => document.querySelector('[data-shot="plugin-novel-reader"]')?.innerText ?? '');
+    check(cardText.includes('阅读') && cardText.includes('浏览器扩展'), '插件目录里有「阅读」，卡片上注明要浏览器扩展', cardText.slice(0, 80).replace(/\n/g, ' '));
+    await tap(A, '[data-shot="plugin-action-novel-reader"]');
+    await until(A, () => !!document.querySelector('.cx-picker'), '添加书目的窗口');
+    await fill(A, '.cx-picker input[aria-label="书名"]', BOOK);
+    await fill(A, '.cx-picker input[aria-label="来源链接"]', 'https://fanqienovel.com/reader/1001');
+    await shot(A, '90a-reader-add-book');
+    await tap(A, '.cx-picker .novel-btn.is-primary');
+    // 添加成功：窗口关掉，和它的私聊自动打开，侧栏「机器人」分区里带「阅读」标签
+    await until(A, () => !document.querySelector('.cx-picker'), '添加书目的窗口关掉', 15000);
+    const rowSel = `[data-shot="${await waitRow(A, BOOK, '侧栏里出现这本书')}"]`;
+    const rowText = await A.evaluate(sel => document.querySelector(sel)?.textContent ?? '', rowSel);
+    check(rowText.includes(BOOK) && rowText.includes('阅读'), '侧栏「机器人」分区里有这本书，名字旁带中性的「阅读」标签', rowText.slice(0, 40));
+    await until(A, () => !!document.querySelector('[data-shot="bot-avatar"]'), '和书的私聊自动打开');
+    await shot(A, '90b-reader-sidebar-tag');
+    const speakerID = (await apiAs(A, 'GET', '/api/speakers')).json.speakers?.[0]?.id;
+    check(!!speakerID, '服务端有了这本书的对话方', speakerID || '（没有）');
+
+    // 2. 没连扩展时发一句：回的是一条清楚的提示（怎么装扩展、要打开章节页）
+    await send(A, '继续');
+    await waitText(A, '.cx-stage-body', '「连接 / 刷新」', '没连扩展时的提示念完了（出现在聊天里）', 30000);
+    const stageText0 = await A.evaluate(() => document.querySelector('.cx-stage-body')?.innerText ?? '');
+    check(stageText0.includes('还没有连上浏览器扩展') && stageText0.includes('插件详情页') && stageText0.includes('章节页'), '提示里说清了去哪装扩展、要打开章节页');
+    // 3. 右侧面板：书名、来源、扩展状态、进度；没连扩展时给安装提示
+    await until(A, () => !!document.querySelector('[data-shot="plugin-panel"]'), '书的右侧面板自动挂上');
+    const panel0 = await readPanel();
+    check(panel0.includes(BOOK) && panel0.includes('来源') && panel0.includes('未连接') && panel0.includes('还没有连上浏览器扩展'), '面板：书名、来源、扩展状态和安装提示都在', panel0.slice(0, 160));
+    await shot(A, '90c-reader-panel-before');
+
+    // 4. 装上「扩展」（脚本扮演，同一个 postMessage 协议）：面板变「已连接」，再发一句念出第一段（走播放）
+    await A.evaluate(chapters => {
+      document.documentElement.dataset.cngpReaderBridge = 'ready';
+      document.documentElement.dataset.cngpReaderBridgeVersion = '0.3.8-fake';
+      window.postMessage({ channel: 'cngp-reader-ready', version: '0.3.8-fake' }, location.origin);
+      const joinText = ch => ch.paras.join('\n\n');
+      window.__fakeReader = { chapters, order: Object.keys(chapters), current: '1001' };
+      window.addEventListener('message', event => {
+        if (event.source !== window || event.origin !== location.origin) return;
+        const data = event.data;
+        if (!data || data.channel !== 'cngp-reader-request') return;
+        const table = window.__fakeReader.chapters;
+        const pickId = id => (table[id] ? id : window.__fakeReader.current);
+        if (data.op === 'catalog') {
+          window.postMessage({ channel: 'cngp-reader-response', id: data.id, response: { chapters: Object.keys(table).map(id => ({ title: table[id].title, url: 'https://fanqienovel.com/reader/' + id })) } }, location.origin);
+          return;
+        }
+        let id = pickId((data.url || '').match(/reader\/(\d+)$/)?.[1] || '');
+        if (data.op === 'next') id = window.__fakeReader.order[Math.min(window.__fakeReader.order.indexOf(id) + 1, window.__fakeReader.order.length - 1)];
+        if (data.op === 'previous') id = window.__fakeReader.order[Math.max(window.__fakeReader.order.indexOf(id) - 1, 0)];
+        if (data.op === 'jump') id = pickId((data.target || '').match(/reader\/(\d+)$/)?.[1] || '');
+        window.__fakeReader.current = id;
+        const ch = table[id];
+        window.postMessage({ channel: 'cngp-reader-response', id: data.id, response: { url: 'https://fanqienovel.com/reader/' + id, title: ch.title, text: joinText(ch), fontURL: 'https://lf3-awef.bytetos.com/obj/fake-chapter.woff2', paragraphs: ch.paras.length } }, location.origin);
+      });
+    }, CHAPTERS);
+    await A.evaluate(() => window.CNGP.drawer.refresh());
+    await sleep(600);
+    const panel1 = await readPanel();
+    check(panel1.includes('已连接'), '面板：装上扩展后显示「已连接」', panel1.slice(0, 160));
+    await tap(A, '[data-shot="head-plugin"]'); // 收起面板，别挡着聊天区
+    await sleep(400);
+
+    await send(A, '继续');
+    await waitText(A, '.cx-stage-body', '清晨的光从窗棂间漏进来', '念出第一段', 30000);
+    const seen = await A.evaluate(() => window.__readerSeen);
+    check(seen.thinking && seen.typing, '这一段是播放出来的：有「思考中」也有逐字输出', JSON.stringify(seen));
+    const fontOf = await A.evaluate(() => {
+      const el = [...document.querySelectorAll('.cx-msg-ai .cx-text')].find(e => (e.textContent ?? '').includes('清晨的光'));
+      return el ? getComputedStyle(el).fontFamily : '';
+    });
+    check(fontOf.includes('cngp-font-'), '这一段用章节带来的网络字体显示（番茄的混淆字体）', fontOf.slice(0, 60));
+
+    // 5. 再发一句是第二段；进度存在书自己的档案里（换设备能接着读）
+    await send(A, '继续');
+    await waitText(A, '.cx-stage-body', '院子里安静得很', '念出第二段', 30000);
+    const modelRow = (await apiAs(A, 'GET', '/api/plugins/novel-reader/models')).json.models?.find(m => m.name === BOOK);
+    check(!!modelRow && (modelRow.chapter_id || '').endsWith('1001') && Number(modelRow.chapter_offset) === 2, '服务端记着进度：第一章第 2 段（下一段的下标）', JSON.stringify({ chapter_id: modelRow?.chapter_id, offset: modelRow?.chapter_offset }));
+    await tap(A, '[data-shot="head-plugin"]');
+    await sleep(500);
+    const panel2 = await readPanel();
+    check(panel2.includes('第一章') && panel2.includes('已连接') && panel2.includes('第 3 段 / 共 3 段'), '面板：当前章节是第一章，进度是第 3 段 / 共 3 段', panel2.slice(0, 160));
+    await shot(A, '90f-reader-panel-progress');
+    await tap(A, '[data-shot="head-plugin"]'); // 收起面板
+    await sleep(400);
+
+    // 6. 念完最后一段（第三段）再发一句：提示翻章；「下一章」念出新章节的第一段
+    await send(A, '继续');
+    await waitText(A, '.cx-stage-body', '风从西边吹过来', '念出第三段（本章最后一段）', 30000);
+    await send(A, '继续');
+    await waitText(A, '.cx-stage-body', '本章已读完', '本章念完提示翻章', 30000);
+    await send(A, '下一章');
+    await waitText(A, '.cx-stage-body', '第二章的第一段', '「下一章」念出第二章第一段', 30000);
+    const modelRow2 = (await apiAs(A, 'GET', '/api/plugins/novel-reader/models')).json.models?.find(m => m.name === BOOK);
+    check(!!modelRow2 && (modelRow2.chapter_id || '').endsWith('1002') && Number(modelRow2.chapter_offset) === 1, '服务端的进度跟着到了第二章第 1 段', JSON.stringify({ chapter_id: modelRow2?.chapter_id, offset: modelRow2?.chapter_offset }));
+
+    // 7. 最高档下它念的段落是密文，圆孔里才是原文
+    await openTool(A, 'tool-effort');
+    await clickReal(A, '.ant-segmented-item', '最高', '思考强度');
+    await A.mouse.click(700, 150);
+    await sleep(500);
+    await send(A, '继续');
+    await until(
+      A,
+      () => [...document.querySelectorAll('.cx-msg-ai .cx-real')].some(e => (e.textContent ?? '').includes('第二章的第二段')),
+      '最高档下念出下一段（原文藏在伪装层里）',
+      30000,
+    );
+    const covered = await A.evaluate(() => {
+      const el = [...document.querySelectorAll('.cx-msg-ai')].find(e => (e.querySelector('.cx-real')?.textContent ?? '').includes('第二章的第二段'));
+      if (!el) return { found: false };
+      const stack = el.querySelector('.cx-stack');
+      return { found: true, covered: !!stack?.classList.contains('is-covered'), realHidden: getComputedStyle(stack.querySelector('.cx-real')).visibility === 'hidden' };
+    });
+    check(covered.found && covered.covered && covered.realHidden, '最高档下这段是密文（原文层藏住、悬停圆孔才露）', JSON.stringify(covered));
+    await shot(A, '90d-reader-covered');
+    await openTool(A, 'tool-effort');
+    await clickReal(A, '.ant-segmented-item', '关闭', '思考强度');
+    await A.mouse.click(700, 150);
+    await sleep(500);
+
+    // 8. 面板上的目录：点一章跳过去，念出那一章的第一段
+    await tap(A, '[data-shot="head-plugin"]');
+    await sleep(500);
+    await clickReal(A, '[data-shot="plugin-panel"] button', '目录', '面板上的目录按钮');
+    await until(A, () => !!document.querySelector('.cx-picker .novel-catalog-item'), '目录窗口', 15000);
+    const catalogCount = await A.evaluate(() => document.querySelectorAll('.cx-picker .novel-catalog-item').length);
+    check(catalogCount === 3, '目录里列出来源网站的 3 章', String(catalogCount));
+    await shot(A, '90e-reader-catalog');
+    await clickReal(A, '.cx-picker .novel-catalog-item', '第三章 红岸之一', '目录里的第三章');
+    await until(A, () => !document.querySelector('.cx-picker'), '目录窗口关掉', 15000);
+    await waitText(A, '.cx-stage-body', '第三章的第一段', '跳章后念出第三章第一段', 30000);
+
+    // 9. 乙：名册、成员搜索里没有这本书；替它发话 403
+    const tokenB = await B.evaluate(() => localStorage.getItem('cngp_token'));
+    const sayAsBob = await fetch(`${BASE}/api/speakers/${speakerID}/say`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + tokenB },
+      body: JSON.stringify({ segments: ['乙的话'] }),
+    });
+    check(sayAsBob.status === 403, '乙替这本书发话：403', String(sayAsBob.status));
+    const botsOfBob = (await (await fetch(`${BASE}/api/bots`, { headers: { Authorization: 'Bearer ' + tokenB } })).json()).bots ?? [];
+    const modelsOfBob = (await (await fetch(`${BASE}/api/models`, { headers: { Authorization: 'Bearer ' + tokenB } })).json()).models ?? [];
+    const usersOfBob = (await (await fetch(`${BASE}/api/users?q=${encodeURIComponent(BOOK)}`, { headers: { Authorization: 'Bearer ' + tokenB } })).json()).users ?? [];
+    check(!botsOfBob.some(b => b.id === speakerID) && !modelsOfBob.some(m => m.id === speakerID) && usersOfBob.length === 0,
+      '乙的名册和成员搜索里都没有这本书', `bots=${botsOfBob.length} models=${modelsOfBob.length} users=${usersOfBob.length}`);
+
+    // 10. 桌面端（照约定模拟标记）：目录里没有「阅读」，侧栏里没有这本书
+    const tokenA = await A.evaluate(() => localStorage.getItem('cngp_token'));
+    const DK = await newPage('阅');
+    await serveFakeFont(DK);
+    await DK.goto(`${BASE}/?desktop=none`, { waitUntil: 'domcontentloaded' });
+    await DK.evaluate(t => localStorage.setItem('cngp_token', t), tokenA);
+    await DK.reload({ waitUntil: 'domcontentloaded' });
+    await authed(DK);
+    await sleep(1500);
+    check(await DK.evaluate(() => document.documentElement.classList.contains('is-desktop')), '桌面端标记打上了（is-desktop）');
+    await tap(DK, '[data-shot="nav-plugins"]');
+    await until(DK, () => !!document.querySelector('[data-shot="plugins-page"]'), '桌面端的插件页');
+    await sleep(600);
+    const desktopPlugins = await DK.evaluate(() => [...document.querySelectorAll('.cx-plugin-card')].map(e => e.getAttribute('data-shot')));
+    check(!desktopPlugins.includes('plugin-novel-reader'), '桌面端的插件目录里没有「阅读」', desktopPlugins.join(' / '));
+    const desktopRows = await DK.evaluate(() => [...document.querySelectorAll('.cx-conv-label')].map(e => e.textContent));
+    check(!desktopRows.some(t => t.includes(BOOK)), '桌面端的侧栏里没有这本书的会话（数据在服务器上不动）', desktopRows.join(' / ').slice(0, 80));
+    await DK.close();
+
+    // 收尾：关掉播放探针；思考伪装回到关闭
+    await A.evaluate(() => clearInterval(window.__seenTimer));
+    await ensureUncovered(A);
+  });
+
   // ================= 手机 =================
   await run('手机：登录页、侧栏、对话、图标按钮、面板', async () => {
     const P = await newPage('机', true);

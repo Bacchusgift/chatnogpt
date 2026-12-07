@@ -49,7 +49,8 @@ function BotCard({ botId }: { botId: string }) {
         </Tooltip>
         {!mine ? <span className="cx-bot-card-owner">{owner} 创建</span> : null}
       </span>
-      {mine ? (
+      {mine && bot.kind !== 'speaker' ? (
+        // 对话方（插件的）没有基座这一套「机器人设置」：它的资料在插件那边
         <Tooltip title="机器人设置">
           <Button
             type="text"

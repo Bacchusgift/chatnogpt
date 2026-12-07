@@ -314,7 +314,8 @@ func (s *fileStore) SearchUsers(q, excludeUserID string) []UserBrief {
 		brief := UserBrief{ID: u.ID, Nickname: u.Nickname}
 		if u.IsBot {
 			b := s.botLiveLocked(u.ID)
-			if b == nil || !botUsableBy(b, excludeUserID) {
+			if b == nil || !botUsableBy(b, excludeUserID) || isSpeaker(b) {
+				// 对话方不进搜索结果（建群候选就是从这里来的）：它只有和创建者的那一段私聊
 				continue
 			}
 			brief.IsBot, brief.Emoji, brief.Bio = true, b.Emoji, b.Bio
@@ -706,7 +707,8 @@ func (s *fileStore) ConvWith(aID, bID string) (convBrief, error) {
 }
 
 // botPickAllowedLocked 能不能把 peer 选进会话：真人总是可以；机器人必须是
-// 未删除的，并且是自己创建的或公开的（需持锁）。
+// 未删除的，并且是自己创建的或公开的（需持锁）。对话方不在这里挡——它的私聊
+// 由 say 接口建，别处一律选不到它（名册、搜索里都不出现，群聊的邀请名单另有检查）。
 func (s *fileStore) botPickAllowedLocked(actorID, peerID string) error {
 	u := s.d.Users[peerID]
 	if u == nil {
@@ -839,7 +841,8 @@ func (s *fileStore) ListModels(exceptUserID string) []modelInfo {
 		mi := modelInfo{ID: u.ID, Name: u.Nickname}
 		if u.IsBot {
 			b := s.botLiveLocked(u.ID)
-			if b == nil || !botUsableBy(b, exceptUserID) {
+			if b == nil || !botUsableBy(b, exceptUserID) || isSpeaker(b) {
+				// 已删除的不出现；别人创建的私有机器人也不出现；对话方（插件的）谁的名册里都不出现
 				continue
 			}
 			mi.IsBot, mi.Emoji, mi.Bio = true, b.Emoji, b.Bio
@@ -854,10 +857,10 @@ func (s *fileStore) ListModels(exceptUserID string) []modelInfo {
 // ---- messages ----
 
 func (s *fileStore) AddMessage(convID, senderID, nickname, content, clientMsgID string) (*Message, error) {
-	return s.AddMessageWithImage(convID, senderID, nickname, content, clientMsgID, "", "")
+	return s.AddMessageWithImage(convID, senderID, nickname, content, clientMsgID, "", "", "")
 }
 
-func (s *fileStore) AddMessageWithImage(convID, senderID, nickname, content, clientMsgID, imageID, replyTo string) (*Message, error) {
+func (s *fileStore) AddMessageWithImage(convID, senderID, nickname, content, clientMsgID, imageID, replyTo, fontURL string) (*Message, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.purgeExpiredArchivesLocked()
@@ -890,7 +893,7 @@ func (s *fileStore) AddMessageWithImage(convID, senderID, nickname, content, cli
 	}
 	m := &Message{
 		ID: newID(), SenderID: senderID, Nickname: nickname, Content: content, TS: now(),
-		ClientMsgID: clientMsgID, ImageID: imageID, ReplyTo: replyTo,
+		ClientMsgID: clientMsgID, ImageID: imageID, ReplyTo: replyTo, FontURL: fontURL,
 	}
 	if clientMsgID != "" {
 		for _, prev := range c.Messages {
@@ -1038,6 +1041,11 @@ func (s *fileStore) CreateRoom(ownerID, title string, inviteNames []string) (con
 			missing = append(missing, strings.TrimSpace(raw))
 			continue
 		}
+		if b := s.botLiveLocked(id); isSpeaker(b) {
+			// 对话方不进群聊（谁邀请都一样，创建者也不行）
+			missing = append(missing, strings.TrimSpace(raw))
+			continue
+		}
 		invited[id] = true
 		members = append(members, id)
 	}
@@ -1076,6 +1084,10 @@ func (s *fileStore) AddRoomMember(convID, actorID, name string) error {
 		id = s.d.ByName[name]
 	}
 	if id == "" || s.botPickAllowedLocked(actorID, id) != nil {
+		return ErrNotFound
+	}
+	if b := s.botLiveLocked(id); isSpeaker(b) {
+		// 对话方不进群聊：它只对创建者念它自己的那一段
 		return ErrNotFound
 	}
 	if m := c.Members[id]; m != nil && m.DeletedAt == 0 {
@@ -1316,6 +1328,9 @@ func (s *fileStore) CreateBot(ownerID, name string, p BotProfile) (*Bot, error) 
 	if err := validateBotProfile(&p); err != nil {
 		return nil, err
 	}
+	if err := validateBotKind(&p); err != nil {
+		return nil, err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	owner := s.d.Users[ownerID]
@@ -1332,7 +1347,7 @@ func (s *fileStore) CreateBot(ownerID, name string, p BotProfile) (*Bot, error) 
 	u.Hash = base64.StdEncoding.EncodeToString(randomBytes(32))
 	b := &Bot{ID: id, OwnerID: ownerID, Emoji: p.Emoji, Bio: p.Bio, Persona: p.Persona,
 		Public: p.Public, AvatarPreset: p.AvatarPreset, AvatarImage: p.AvatarImage, CreatedAt: u.CreatedAt,
-		ProviderID: p.ProviderID, Model: p.Model}
+		ProviderID: p.ProviderID, Model: p.Model, Kind: p.Kind, Plugin: p.Plugin, Ref: p.Ref}
 	s.d.Users[id] = u
 	s.d.ByName[u.Username] = id
 	s.d.ByNick[strings.ToLower(name)] = id
@@ -1491,6 +1506,18 @@ func (s *fileStore) BotByName(name string) (*Bot, bool) {
 		return nil, false
 	}
 	return s.withName(b), true
+}
+
+// SpeakerByRef 找 kind=speaker、属于 plugin、对应插件对象 ref 的对话方（需持锁逐个看）。
+func (s *fileStore) SpeakerByRef(plugin, ref string) (*Bot, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, b := range s.d.Bots {
+		if b.DeletedAt == 0 && isSpeaker(b) && b.Plugin == plugin && b.Ref == ref {
+			return s.withName(b), true
+		}
+	}
+	return nil, false
 }
 
 func (s *fileStore) ConversationBots(convID string) []Bot {
