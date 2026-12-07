@@ -144,7 +144,7 @@ if (APP_ORIGIN && location.origin === APP_ORIGIN) {
   // ---- 5. 不让数字出现在任务栏和程序坞上 ----
   // 网页自己调用的“应用角标”接口（navigator.setAppBadge）本来是给装成应用的网站用的，
   // 在这里是生效的：任务栏图标上会出现数字。产品上不要数字，未读只通过 setUnread 传，只有“有 / 没有”。
-  // 所以把这个接口换成什么都不做（现在线上的界面没有调过 setUnread，壳是靠标题里的计数认出它有未读的，见 INTEGRATION.md 第 4 节）。
+  // 所以把这个接口换成什么都不做（见 INTEGRATION.md 第 4 节）。
   webFrame.executeJavaScript(`(${function badgeHook() {
     const nothing = () => Promise.resolve(undefined);
     for (const name of ['setAppBadge', 'clearAppBadge']) {

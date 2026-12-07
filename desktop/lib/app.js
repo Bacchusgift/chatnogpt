@@ -78,9 +78,13 @@ function boot({ url = resolveURL(), material = process.env.CHATNOGPT_MATERIAL ||
   // ---- 主窗口 ----
   function ensureMainWindow() {
     if (state.win && !state.win.isDestroyed()) return state.win;
-    const win = createMainWindow({ url: appURL, shell, brand: BRAND, preload: paths.preload, icon, onTitle: indicator.fromTitle });
+    const win = createMainWindow({ url: appURL, shell, brand: BRAND, preload: paths.preload, icon });
     state.win = win;
     indicator.attachWindow(win);
+    // 页面换了（重新加载、跳到别的页面）以后，之前的未读状态就不作数了，等新页面自己再报
+    win.webContents.on('did-start-navigation', event => {
+      if (event.isMainFrame && !event.isSameDocument) indicator.resetForNavigation();
+    });
     // 关闭窗口 = 缩到托盘，后台继续收消息；真正退出走托盘菜单
     win.on('close', event => {
       if (state.quitting) return;
