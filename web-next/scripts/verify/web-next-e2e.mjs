@@ -1805,7 +1805,7 @@ try {
     await fill(A, '.cx-bot-form input[placeholder^="名字"]', BOT);
     await fill(A, '.cx-bot-form input[placeholder^="显示在名册"]', '验收用的机器人');
     const shown = await textOf(A, '[data-shot="bot-model"]');
-    check(shown === `站点默认（${MODEL_NAME}）` && (await A.$('.cx-bot-form .ant-select')).length === 1, '新建机器人：「模型」是一个下拉，不选就是「站点默认（后端给的 model_name）」', shown);
+    check(shown === `站点默认（${MODEL_NAME}）` && (await A.$$('.cx-bot-form .ant-select')).length === 1, '新建机器人：「模型」是一个下拉，不选就是「站点默认（后端给的 model_name）」', `${shown}，${(await A.$$('.cx-bot-form .ant-select')).length} 个下拉`);
     const note = await A.evaluate(() => [...document.querySelectorAll('.cx-bot-form .cx-form-note')].map(e => e.textContent.trim()).join('/'));
     check(note === '在群里被 @ 或被引用时，它会回应。', '群聊说明只有一句', note);
     await shot(A, '31-a-bot-new');
@@ -4425,7 +4425,12 @@ try {
       out.ctx = { me: ctx.me.nickname, kind: ctx.conv?.kind, members: ctx.conv?.members?.length, creator: ctx.conv?.creator_id === ctx.me.id, cover: ctx.coverMode };
       out.api = (await window.CNGP.api('/api/me')).user?.nickname ?? null;
       const blk = window.CNGP.secureBlock('门面自测的谜底', { tag: '自测', key: 'fx-secure' });
-      out.secure = { real: blk.querySelector('.cx-real')?.textContent, cipher: (blk.querySelector('.cx-cover')?.textContent ?? '').length > 20, covered: blk.classList.contains('is-covered') };
+      // 密文和原文一样长：短的秘密内容（一个词、一句话）不再拿整段文稿当密文，块不被撑高，圆孔里看得到字
+      out.secure = {
+        real: blk.querySelector('.cx-real')?.textContent,
+        cipher: Array.from(blk.querySelector('.cx-cover')?.textContent ?? '').length === Array.from('门面自测的谜底').length,
+        covered: blk.classList.contains('is-covered'),
+      };
       let got = null;
       window.CNGP.on('fx-ping', d => (got = d));
       window.dispatchEvent(new CustomEvent('cngp:fx-ping', { detail: { ok: 1 } }));
@@ -4443,7 +4448,7 @@ try {
     check(panelShown.open && panelShown.title === '门面自测', 'drawer.setPanel / isOpen / refresh：登记面板、右侧的抽屉展开、标题是插件给的；让它重画，它重画了一遍');
     check(fx.ctx.me === NAME_A && fx.ctx.kind === 1 && fx.ctx.members === 3 && fx.ctx.creator && fx.ctx.cover === false, 'context()：我、眼前这段会话（接口给的原样：群、三个人、我是群主）、有没有开伪装', JSON.stringify(fx.ctx));
     check(fx.api === NAME_A, 'api()：带着登录头，返回接口给的数据', String(fx.api));
-    check(fx.secure.real === '门面自测的谜底' && fx.secure.cipher && !fx.secure.covered, 'secureBlock()：一块真实的 DOM 节点，现在是明文，里面带着一段密文（开最高档就盖上去，上一段海龟汤里试过）', JSON.stringify(fx.secure));
+    check(fx.secure.real === '门面自测的谜底' && fx.secure.cipher && !fx.secure.covered, 'secureBlock()：一块真实的 DOM 节点，现在是明文，里面带着一段和原文一样长的密文（开最高档就盖上去，上一段海龟汤里试过）', JSON.stringify(fx.secure));
     check(fx.event?.ok === 1, 'on()：订阅 cngp: 事件');
     await shot(A, '89-a-facade-panel');
     // 收起以后，插件再登记也不替他展开；他自己点「展开插件面板」才展开
