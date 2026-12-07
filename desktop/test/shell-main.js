@@ -596,6 +596,8 @@ async function scenarioTray(t) {
   result.info.trayMenu = info;
   check('菜单能正常显示出来', info.found, JSON.stringify(info));
   if (info.found && info.printed) save('06-tray-menu.png', nativeImage.createFromPath(raw), 'PrintWindow 抓菜单窗口');
+  // 临时目录里那张原图用完就删（之前每跑一次留一张）
+  fs.rmSync(raw, { force: true });
   check('菜单收得回去', (await ps({ Mode: 'menu', OwnerPid: process.pid, Timeout: 400 })).found === false);
 
   // ---- 托盘图标 ----
