@@ -52,6 +52,11 @@ const freshState = (): AppState => ({
   typingIn: [],
   drafts: {},
   botsEnabled: false,
+  isAdmin: false,
+  hasDefaultModel: false,
+  providers: [],
+  providerDefault: null,
+  builtinModel: null,
 });
 
 export const app = createStore<AppState>(freshState());

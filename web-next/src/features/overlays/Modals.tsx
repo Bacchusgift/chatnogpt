@@ -5,6 +5,7 @@ import { MembersDrawer } from './MembersDrawer';
 import { NewBotModal } from './NewBotModal';
 import { SearchModal } from './SearchModal';
 import { ConfirmHost, RenameModal, SettingsModal } from './SmallModals';
+import { ProvidersDrawer } from '../settings/ProvidersDrawer';
 
 export function Modals() {
   return (
@@ -16,6 +17,7 @@ export function Modals() {
       <SearchModal />
       <RenameModal />
       <SettingsModal />
+      <ProvidersDrawer />
       <ConfirmHost />
     </>
   );

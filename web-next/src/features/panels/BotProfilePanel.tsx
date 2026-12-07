@@ -11,13 +11,14 @@ import { BOT_VISIBILITY } from '../../store/types';
 import { app, deleteBot, saveBot, toggleBotPanel } from '../../store/app';
 import { botAvatarTint } from '../../assets/avatars';
 import {
-  BotFormFields, BOT_GROUP_NOTE, BOT_PRIVACY_NOTE, botFormOf, emptyBotForm, normalizeBotForm, type BotFormValue,
+  BotFormFields, BOT_GROUP_NOTE, BOT_PRIVACY_NOTE, botFormOf, botModelError, emptyBotForm, normalizeBotForm, type BotFormValue,
 } from '../ui/BotFields';
 import { BotAvatar } from '../ui/BotAvatar';
 import { BotTag } from '../ui/BotTag';
 
 const sameForm = (a: BotFormValue, b: BotFormValue) =>
-  a.avatar === b.avatar && a.name === b.name && a.bio === b.bio && a.persona === b.persona && a.model === b.model && a.isPublic === b.isPublic;
+  a.avatar === b.avatar && a.name === b.name && a.bio === b.bio && a.persona === b.persona && a.model === b.model &&
+  a.modelPick === b.modelPick && a.isPublic === b.isPublic;
 
 export function BotProfilePanel({ isMobile }: { isMobile: boolean }) {
   const open = app.use(s => s.botPanelOpen);
@@ -33,7 +34,10 @@ export function BotProfilePanel({ isMobile }: { isMobile: boolean }) {
 
   const [value, setValue] = useState<BotFormValue>(botForm);
   const [nameError, setNameError] = useState('');
+  const [modelError, setModelError] = useState('');
+  const [repickAt, setRepickAt] = useState(0);
   const [busy, setBusy] = useState(false);
+  const hasDefaultModel = app.use(s => s.hasDefaultModel);
 
   // 每次打开（或换了一个机器人）都从它当前的资料读起；保存后不重置，免得把正在编辑的内容冲掉。
   // 所以只盯着「是否打开」和「是哪个机器人」，不盯着机器人对象本身。
@@ -41,6 +45,7 @@ export function BotProfilePanel({ isMobile }: { isMobile: boolean }) {
     if (!open) return;
     setValue(botFormOf(bot));
     setNameError('');
+    setModelError('');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, botId]);
 
@@ -53,6 +58,11 @@ export function BotProfilePanel({ isMobile }: { isMobile: boolean }) {
     const form = normalizeBotForm(value);
     if (!form.name) {
       setNameError('请先给机器人起个名字');
+      return;
+    }
+    const badModel = botModelError(form);
+    if (badModel) {
+      setModelError(badModel);
       return;
     }
     if (!botId) return;
@@ -68,6 +78,8 @@ export function BotProfilePanel({ isMobile }: { isMobile: boolean }) {
   };
 
   const owner = bot ? who(bot.ownerId)?.nickname ?? '其他人' : '';
+  // 它自带的那个模型已经不在供应商的名单里了（被移出、供应商没了）：创建者在这里看到一句提示和「重新选择」
+  const modelMissing = editable && bot.modelOk === false;
 
   return (
     <Drawer
@@ -122,14 +134,28 @@ export function BotProfilePanel({ isMobile }: { isMobile: boolean }) {
           {bot.deleted ? (
             <div className="cx-privacy-note">这个机器人已被创建者删除，不会再回应。这段对话只读。</div>
           ) : editable ? (
-            <BotFormFields
-              value={value}
-              onChange={patch => {
-                setValue(v => ({ ...v, ...patch }));
-                if (patch.name !== undefined) setNameError('');
-              }}
-              nameError={nameError}
-            />
+            <>
+              {modelMissing ? (
+                <div className="cx-bot-model-warning" data-shot="bot-model-warning">
+                  <span className="cx-bot-model-warning-text">
+                    这个机器人选的模型已经不在供应商的名单里了。
+                    {hasDefaultModel ? '它现在用的是站点默认模型。' : '站点现在也没有默认模型，它不会回复。'}
+                  </span>
+                  <Button size="small" data-shot="bot-model-repick" onClick={() => setRepickAt(Date.now())}>重新选择</Button>
+                </div>
+              ) : null}
+              <BotFormFields
+                value={value}
+                onChange={patch => {
+                  setValue(v => ({ ...v, ...patch }));
+                  if (patch.name !== undefined) setNameError('');
+                  if (patch.modelPick !== undefined) setModelError('');
+                }}
+                nameError={nameError}
+                modelError={modelError}
+                repickModelAt={repickAt}
+              />
+            </>
           ) : (
             <div className="cx-bot-facts">
               <div className="cx-bot-fact">

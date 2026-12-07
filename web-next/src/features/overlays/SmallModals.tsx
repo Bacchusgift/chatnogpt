@@ -109,9 +109,18 @@ export function ConfirmHost() {
   return null;
 }
 
-/** 个人设置：系统通知、提示音、思考伪装、归档列表、安装到桌面。 */
+/** 「模型供应商」那一行下面的小字：有几句供应商、站点有没有默认模型。 */
+function providersDesc(count: number, hasDefaultModel: boolean) {
+  if (!count) return '还没有配置。添加一个 OpenAI 兼容的接口，机器人就有模型可用';
+  return `${count} 个供应商；${hasDefaultModel ? '站点已经有默认模型' : '站点还没有默认模型，建机器人时要自己选'}`;
+}
+
+/** 个人设置：系统通知、提示音、思考伪装、模型供应商（只有管理员）、归档列表、安装到桌面。 */
 export function SettingsModal() {
   const open = useModal('settings');
+  const isAdmin = app.use(s => s.isAdmin);
+  const providers = app.use(s => s.providers);
+  const hasDefaultModel = app.use(s => s.hasDefaultModel);
   const { message } = AntApp.useApp();
   const sound = app.use(s => s.sound);
   const effort = app.use(s => s.effort);
@@ -218,6 +227,20 @@ export function SettingsModal() {
             options={(Object.keys(ACCENTS) as AccentId[]).map(id => ({ label: ACCENTS[id].label, value: id }))}
           />
         </div>
+
+        {/* 模型供应商：只有管理员看得到。普通用户那边连这一行都没有（更不会引导谁去配置） */}
+        {isAdmin ? (
+          <>
+            <Divider className="cx-form-divider" />
+            <div className="cx-setting-row" data-shot="setting-providers">
+              <span className="cx-setting-main">
+                <span className="cx-setting-name">模型供应商</span>
+                <span className="cx-setting-desc" data-shot="setting-providers-desc">{providersDesc(providers.length, hasDefaultModel)}</span>
+              </span>
+              <Button onClick={() => app.set({ modal: { kind: 'providers' } })} data-shot="setting-providers-open">管理</Button>
+            </div>
+          </>
+        ) : null}
 
         <Divider className="cx-form-divider" />
 

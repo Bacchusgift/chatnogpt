@@ -2,15 +2,19 @@ import { useEffect, useState } from 'react';
 import { App as AntApp, Button, Modal } from 'antd';
 import { app, saveBot } from '../../store/app';
 import { ModalTitle, useModal } from '../ui/ModalTitle';
-import { BotFormFields, botFormOf, emptyBotForm, normalizeBotForm, type BotFormValue } from '../ui/BotFields';
+import { BotFormFields, botFormOf, botModelError, emptyBotForm, normalizeBotForm, type BotFormValue } from '../ui/BotFields';
 
-/** 新建机器人。只填名字就能用；默认是「私人」的，想让别人也用得到，再改成「团队」。 */
+/**
+ * 新建机器人。只填名字就能用；默认是「私人」的，想让别人也用得到，再改成「团队」。
+ * 模型：站点有默认模型时可以先不选；没有就必须选一个。
+ */
 export function NewBotModal() {
   const open = useModal('botNew');
   const draft = app.use(s => (s.modal?.kind === 'botNew' ? s.modal.draft : undefined));
   const { message } = AntApp.useApp();
   const [value, setValue] = useState<BotFormValue>(emptyBotForm);
   const [nameError, setNameError] = useState('');
+  const [modelError, setModelError] = useState('');
   const [busy, setBusy] = useState(false);
 
   // 每次打开都从空白（或预填内容）开始
@@ -18,6 +22,7 @@ export function NewBotModal() {
     if (!open) return;
     setValue(botFormOf(draft));
     setNameError('');
+    setModelError('');
   }, [open, draft]);
 
   const close = () => app.set({ modal: null });
@@ -27,6 +32,11 @@ export function NewBotModal() {
     const form = normalizeBotForm(value);
     if (!form.name) {
       setNameError('请先给机器人起个名字');
+      return;
+    }
+    const badModel = botModelError(form);
+    if (badModel) {
+      setModelError(badModel);
       return;
     }
     setBusy(true);
@@ -64,8 +74,10 @@ export function NewBotModal() {
         onChange={patch => {
           setValue(v => ({ ...v, ...patch }));
           if (patch.name !== undefined) setNameError('');
+          if (patch.modelPick !== undefined) setModelError('');
         }}
         nameError={nameError}
+        modelError={modelError}
         autoFocusName
       />
     </Modal>

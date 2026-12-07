@@ -60,6 +60,11 @@ const initialState: AppState = {
   typingIn: [],
   drafts: {},
   botsEnabled: true,
+  isAdmin: false,
+  hasDefaultModel: true,
+  providers: [],
+  providerDefault: null,
+  builtinModel: '本地模型',
 };
 
 export const app = createStore<AppState>(initialState);

@@ -148,8 +148,9 @@ export function SidebarBody({ inDrawer = false }: { inDrawer?: boolean }) {
   const accent = app.use(s => s.accent);
   const me = app.use(s => s.me);
   const bots = app.use(s => s.bots);
-  // 这个站点没开机器人（没配模型）：侧栏里就不放「机器人」这个入口
-  const botsEnabled = app.use(s => s.botsEnabled);
+  // 这个站点没有能用的模型：侧栏里不放「机器人」这个入口。管理员例外——他要从那一页看到「还没有配置模型」和「去配置」；
+  // 别人看到的说法是中性的，所以干脆不给入口，机器人入口的样子和以前一样
+  const botsEnabled = app.use(s => s.botsEnabled || s.isAdmin);
   // 和机器人的对话里有没读的：底部「机器人」图标上点一个小圆点
   const botUnread = app.use(s => s.convs.some(c => !c.archived && c.unread && isBotChat(c)));
 

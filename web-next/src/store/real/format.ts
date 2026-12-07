@@ -5,7 +5,7 @@
 
 import { imageSize } from '../../api/images';
 import { app } from './state';
-import type { Bot, Msg, Project } from '../types';
+import type { Bot, Msg, Project, Provider, ProviderModel } from '../types';
 
 // ---------- 接口的形状 ----------
 
@@ -76,6 +76,47 @@ export interface ApiBot {
   model_name?: string;
   persona?: string;
   created_at?: number;
+  /** 以下三项只给创建者：自带的模型，和它还在不在供应商的名单里 */
+  provider_id?: string;
+  model?: string;
+  model_ok?: boolean;
+}
+
+/** 模型供应商里的一个模型（接口的形状）。 */
+export interface ApiProviderModel {
+  id: string;
+  alias?: string;
+  is_default?: boolean;
+}
+
+/** 给管理员的供应商（全部字段，密钥只有末四位）。 */
+export interface ApiProvider {
+  id: string;
+  name: string;
+  base_url: string;
+  api_key_hint?: string;
+  has_key?: boolean;
+  shared: boolean;
+  models: ApiProviderModel[];
+  options: { concurrency: number; timeout_sec: number; extra_body?: Record<string, unknown> };
+  bots_using?: number;
+  created_at?: number;
+  updated_at?: number;
+}
+
+/** 给普通用户的供应商：只有 id、名字、模型。 */
+export interface ApiProviderShared {
+  id: string;
+  name: string;
+  models: ApiProviderModel[];
+}
+
+/** GET /api/providers 给管理员的全貌。 */
+export interface ApiProviderAdmin {
+  providers: ApiProvider[];
+  default: { provider_id: string; model: string } | null;
+  builtin: { name: string } | null;
+  has_default: boolean;
 }
 
 export interface ApiModel {
@@ -156,7 +197,32 @@ export function toBot(b: ApiBot): Bot {
     isPublic: !!b.public,
     model: b.model_name || '本地模型',
     ownerId: b.owner_id,
+    // 供应商 id 和真正的模型名只有创建者拿得到（别人拿到的资料里没有这两项）
+    providerId: b.provider_id || undefined,
+    modelId: b.model || undefined,
+    modelOk: b.model_ok,
   };
+}
+
+/** 模型在界面上叫什么：显示名，没填就是模型名。 */
+export const modelLabel = (m: { id: string; alias?: string }) => m.alias || m.id;
+
+export const toProviderModel = (m: ApiProviderModel): ProviderModel => ({ id: m.id, alias: m.alias ?? '', isDefault: !!m.is_default });
+
+export function toProvider(p: ApiProvider | ApiProviderShared): Provider {
+  const base: Provider = { id: p.id, name: p.name, models: (p.models ?? []).map(toProviderModel) };
+  if ('base_url' in p) {
+    return {
+      ...base,
+      baseUrl: p.base_url,
+      keyHint: p.api_key_hint ?? '',
+      hasKey: !!p.has_key,
+      shared: !!p.shared,
+      options: { concurrency: p.options.concurrency, timeoutSec: p.options.timeout_sec, extraBody: p.options.extra_body ?? {} },
+      botsUsing: p.bots_using ?? 0,
+    };
+  }
+  return base;
 }
 
 export const toProject = (p: { id: string; name: string }): Project => ({ id: p.id, name: p.name });

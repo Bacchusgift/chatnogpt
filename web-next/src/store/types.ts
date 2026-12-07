@@ -47,11 +47,62 @@ export interface Bot {
    * true = 团队（本站的其他成员都能看到它、和它私聊、把它拉进群聊）。
    */
   isPublic: boolean;
-  /** 它背后用的模型叫什么。地址和密钥都留在服务端，界面只拿得到名字。 */
+  /**
+   * 它背后用的模型叫什么（显示名，没填显示名就是模型名）。地址和密钥都留在服务端，界面只拿得到名字；
+   * 供应商 id 和真正的模型名只给创建者自己（下面两项），和人设一样。
+   */
   model: string;
   ownerId: string;
   deleted?: boolean;
+  /** 真实数据、只给创建者：它自带的模型是哪个供应商的哪个模型。都为空 = 跟着站点默认 */
+  providerId?: string;
+  modelId?: string;
+  /**
+   * 真实数据、只给创建者：自带的那个模型还在供应商的名单里吗。false = 已经不在了，现在退而用站点默认
+   * （站点也没有默认时它回复不了），设置面板里提示「重新选择」。
+   */
+  modelOk?: boolean;
+  /** 表单里选中的是哪一个：'' = 跟着站点默认；否则是「供应商 id::模型名」（见 modelPickOf / parseModelPick） */
+  modelPick?: string;
 }
+
+/** 模型供应商里的一个模型。alias 是给别人看的显示名，没填就显示模型名。 */
+export interface ProviderModel {
+  id: string;
+  alias: string;
+  /** 是站点默认模型（没带模型的机器人用它） */
+  isDefault: boolean;
+}
+
+/**
+ * 一个模型供应商：管理员在「个人设置」里添加的一处 OpenAI 兼容接口。
+ * 别人（不是管理员的）只拿得到 id、name、models；下面注着「管理员」的几项只有管理员拿得到。
+ * 密钥永远不在这里面：接口只回末四位（keyHint）。
+ */
+export interface Provider {
+  id: string;
+  name: string;
+  models: ProviderModel[];
+  /** 管理员：接口地址 */
+  baseUrl?: string;
+  /** 管理员：密钥的末四位（太短的密钥是空的） */
+  keyHint?: string;
+  /** 管理员：存没存着密钥 */
+  hasKey?: boolean;
+  /** 管理员：是不是共享给所有人（别人建机器人时也能选它的模型） */
+  shared?: boolean;
+  /** 管理员：这个供应商自己的生成参数 */
+  options?: { concurrency: number; timeoutSec: number; extraBody: Record<string, unknown> };
+  /** 管理员：有几个机器人在用它（自带它的模型的，加上靠站点默认的） */
+  botsUsing?: number;
+}
+
+/** 「模型」下拉里一项的值：'' = 跟着站点默认；否则是「供应商 id::模型名」。 */
+export const modelPickOf = (providerId: string, modelId: string) => providerId + '::' + modelId;
+export const parseModelPick = (pick: string | undefined): { providerId: string; modelId: string } | null => {
+  const at = (pick ?? '').indexOf('::');
+  return at > 0 ? { providerId: pick!.slice(0, at), modelId: pick!.slice(at + 2) } : null;
+};
 
 /** 两个可见范围选项，界面上的文案只写在这里。 */
 export const BOT_VISIBILITY = {
@@ -173,6 +224,8 @@ export type ModalState =
   | { kind: 'delete'; convId: string }
   | { kind: 'search'; scope: 'all' | 'conv' }
   | { kind: 'settings' }
+  /** 模型供应商（只有管理员会打开）：edit 为空是列表，'new' 是添加，否则是要改的那个供应商的 id */
+  | { kind: 'providers'; edit?: string }
   | { kind: 'logout' }
   | null;
 
@@ -277,8 +330,18 @@ export interface AppState {
   drafts: Record<string, string>;
   /** 这个站点开了机器人吗（没配模型就没开） */
   botsEnabled: boolean;
-  /** 这个站点的机器人用的是哪个模型（只有显示名，后端给的 model_name） */
+  /** 这个站点默认模型在界面上叫什么（只有显示名，后端给的 model_name） */
   modelName?: string;
+  /** 是不是管理员（/api/me 的 is_admin）：只有管理员看得到「模型供应商」 */
+  isAdmin: boolean;
+  /** 站点有没有默认模型。没有的话建机器人时「模型」就得选 */
+  hasDefaultModel: boolean;
+  /** 我能选的模型供应商：管理员是全部，别人只有被共享的（只有 id、名字、模型） */
+  providers: Provider[];
+  /** 管理员才有的：站点默认模型是哪个供应商的哪个模型（空 = 内置来源，或者还没有） */
+  providerDefault: { providerId: string; model: string } | null;
+  /** 管理员才有的：llm.json 这个内置来源叫什么（不在就是空） */
+  builtinModel: string | null;
 }
 
 /**

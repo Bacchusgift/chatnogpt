@@ -15,6 +15,7 @@ import { loadProjects, openConversation, startPolling, stopPolling } from './con
 import { listenWake, teardownMessages } from './messages';
 import { bindNotifOpen, initDesktopBridge, notifBannerWanted } from './notify';
 import { refreshBots } from './bots';
+import { refreshProviders } from './providers';
 import { loadPlugins } from './plugins';
 
 /** 登录页要知道的两件事：是不是正拿着已有的令牌在试；上次是不是因为网络不好没连上。 */
@@ -23,7 +24,7 @@ export const sessionInfo = createStore({ trying: false, offline: false });
 /** 登录以后要做的事：认下这个人，然后让各块各管各的。 */
 async function enter(): Promise<void> {
   const my = newSession();
-  const d = await api<{ user: { id: string; username: string; nickname: string } }>('/api/me');
+  const d = await api<{ user: { id: string; username: string; nickname: string }; is_admin?: boolean }>('/api/me');
   if (my !== sessionId()) return;
   teardownMessages();
   app.set({
@@ -32,6 +33,8 @@ async function enter(): Promise<void> {
     authed: true,
     // 还没开系统通知、也没点过「暂不」：消息流末尾放一行引导（MIGRATION.md 4.3）
     notifBanner: notifBannerWanted(),
+    // 是不是管理员：决定「个人设置」里给不给「模型供应商」
+    isAdmin: !!d.is_admin,
   });
   listenWake();
   // 点了通知要切到对应的会话
@@ -41,6 +44,8 @@ async function enter(): Promise<void> {
   // 不着急的几样：取不到也不影响聊天
   void loadProjects().catch(() => undefined);
   void refreshBots();
+  // 建机器人时「模型」下拉里的供应商（管理员是全部，别人只有被共享的）
+  void refreshProviders();
   void loadPlugins();
   void api<{ lines: string[] }>('/api/cover-lines')
     .then(r => setCoverLines(r.lines))

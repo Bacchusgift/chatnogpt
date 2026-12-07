@@ -92,6 +92,37 @@ export function BotsPanel() {
   const isMobile = Object.keys(screens).length > 0 && !screens.md;
   const bots = app.use(s => s.bots);
   const me = app.use(s => s.me.id);
+  const botsEnabled = app.use(s => s.botsEnabled);
+  const isAdmin = app.use(s => s.isAdmin);
+
+  // 这个站点还没有能用的模型：管理员看到「还没有配置模型」和「去配置」；
+  // 别人（其实到不了这一页，入口也不给）只看到一句中性的话，不引导任何人去配置
+  if (!botsEnabled) {
+    return (
+      <div className="cx-page cx-roster-page" data-shot="bots-page">
+        <header className="cx-page-head" data-app-drag>
+          <Button type="text" shape="circle" icon={<ArrowLeftOutlined />} aria-label="返回聊天" onClick={() => openView('chat')} />
+          <div className="cx-page-title">
+            <h1>机器人</h1>
+          </div>
+        </header>
+        <div className="cx-page-body cngp-scroll">
+          {isAdmin ? (
+            <div className="cx-roster-notice" data-shot="bots-no-model">
+              <div className="cx-roster-notice-title">还没有配置模型</div>
+              <p>机器人需要一个能用的模型。添加一个模型供应商（一处接口地址和密钥），机器人就能回复了。</p>
+              <Button type="primary" data-shot="bots-configure" onClick={() => app.set({ modal: { kind: 'providers' } })}>去配置</Button>
+            </div>
+          ) : (
+            <div className="cx-roster-notice is-quiet" data-shot="bots-unavailable">
+              <div className="cx-roster-notice-title">这里还没有机器人</div>
+              <p>机器人一有了，就会出现在这里。</p>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
   // 我能用的：自己创建的 + 团队可见的；别人设成「私人」的不会出现在这里
   const usable = bots.filter(b => !b.deleted && (b.ownerId === me || b.isPublic));
   const mine = usable.filter(b => b.ownerId === me).map(b => b.id);
