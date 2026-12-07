@@ -5,7 +5,7 @@
 ChatGPT 的样子——左侧平铺 + 昵称标签 + 打字机逐字输出 + "正在输入…"。
 
 **单一 Go 二进制**（WebSocket 是标准库实现的，MySQL 访问用纯 Go 驱动
-`go-sql-driver/mysql`），前端全部通过 `go:embed` 内嵌，编译出来一个 exe，双击即用。当前版本 **v2.7.1**（「个人设置」里「关于」那一行显示的也是它）。
+`go-sql-driver/mysql`），前端全部通过 `go:embed` 内嵌，编译出来一个 exe，双击即用。当前版本 **v2.7.2**（「个人设置」里「关于」那一行显示的也是它）。
 
 **存储双模式**：默认把数据持久化到数据目录的 `data.json`（零配置即可运行）；
 配置数据库后切换到 MariaDB/MySQL，并解锁依赖数据库的能力（如跨会话消息搜索）：
@@ -275,7 +275,7 @@ npm run build:web        # 先做类型检查，再打包到 web/next/
   并把 `web/next/` 整个目录一起提交。`go test` 会照着 `web/next/_build-manifest.json` 核对源码和产物是否一致，不一致就失败。
 - `web/next/` 里的文件只能由这条命令生成，不要手改。改了前端要重新 `go build`（或重新 `go run .`）才会生效，光刷新页面没有用。
 - 只调样式、不连后端：`npm run dev`，打开 `http://127.0.0.1:5173/?demo`（假数据）。
-- 版本号在 `web-next/package.json` 的 `version` 里，和发布版本是同一个（现在是 2.7.1），「个人设置」的「关于」那一行显示的就是它。
+- 版本号在 `web-next/package.json` 的 `version` 里，和发布版本是同一个（现在是 2.7.2），「个人设置」的「关于」那一行显示的就是它。
 - 浏览器验收：`npm run verify:next`（十四五分钟上下，要本机有 Chrome 或 Edge），见下面的[测试](#测试)。
 
 从旧界面迁过来的过程留在 [web-next/MIGRATION.md](web-next/MIGRATION.md)，界面本身的设计说明在 [web-next/DESIGN.md](web-next/DESIGN.md)。

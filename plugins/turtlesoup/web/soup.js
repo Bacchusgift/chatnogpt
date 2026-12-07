@@ -35,6 +35,8 @@
 .cx-plugin-body .cx-soup-q-btns .ts-verdict:disabled { opacity: 0.5; cursor: default; }
 /* 待回答里的原文用基座的伪装块（ts-q-secure 是它在这一行里的占位） */
 .cx-plugin-body .ts-q-secure { flex: 1; min-width: 0; margin: 0; }
+/* 圆孔的用法提示只在伪装真的盖着的时候才有意义：伪装块没盖住（没开最高档）就不显示，开关一变它跟着走 */
+.cx-plugin-body .cx-secure:not(.is-covered) + .cx-soup-hint { display: none; }
 /* 面板顶上的一行状态（进行中 / 已揭晓） */
 .cx-plugin-body .ts-phase { align-self: flex-start; margin: 0 0 2px; padding: 2px 10px; border-radius: 999px;
   font-size: 12px; color: var(--cngp-t3); background: rgba(255, 255, 255, 0.07); }
