@@ -35,6 +35,21 @@ type fileData struct {
 	Projects     map[string]*Project     `json:"projects,omitempty"`
 	CustomModels map[string]*CustomModel `json:"custom_models,omitempty"`
 	Bots         map[string]*Bot         `json:"bots,omitempty"` // 键 = 机器人账号的 user id
+	// ---- v2.9.0 后台管理（admin_store_file.go）：设置、素材清单、操作记录、插件用量，都跟着别的数据进 data.json ----
+	Settings    map[string]string    `json:"settings,omitempty"`
+	Assets      map[string]*AssetRec `json:"assets,omitempty"` // 键 = 素材 id；图片文件在数据目录 assets/<插件>/ 下
+	AdminOps    []AdminOp            `json:"admin_ops,omitempty"`
+	PluginPlays []filePluginPlay     `json:"plugin_plays,omitempty"`
+	NextOpID    int64                `json:"next_op_id,omitempty"` // 操作记录的自增号（数据库模式交给 AUTO_INCREMENT）
+}
+
+// filePluginPlay 插件记下的一局（文件模式）；数据库模式里是 plugin_plays 表的一行。
+type filePluginPlay struct {
+	Plugin    string `json:"plugin"`
+	UserID    string `json:"user_id"`
+	ConvID    string `json:"conv_id,omitempty"`
+	Day       string `json:"day"`
+	CreatedAt int64  `json:"created_at"`
 }
 
 type fileConv struct {
@@ -79,8 +94,18 @@ func newFileStore(dir string) (*fileStore, error) {
 		if v.IsBot && fs.botLiveLocked(v.ID) == nil {
 			continue
 		}
+		// 注销了的账号同样不占用名字
+		if v.DeactivatedAt != 0 {
+			continue
+		}
 		fs.d.ByName[strings.ToLower(v.Username)] = v.ID
 		fs.d.ByNick[strings.ToLower(v.Nickname)] = v.ID
+	}
+	if fs.d.Settings == nil {
+		fs.d.Settings = map[string]string{}
+	}
+	if fs.d.Assets == nil {
+		fs.d.Assets = map[string]*AssetRec{}
 	}
 	if fs.d.Users == nil {
 		fs.d.Users = map[string]*User{}
@@ -122,6 +147,7 @@ func (s *fileStore) Fresh() error {
 		Tokens: map[string]string{}, ConvByCode: map[string]string{}, Convs: map[string]*fileConv{},
 		Images: map[string]imageRecord{}, CustomModels: map[string]*CustomModel{},
 		Projects: map[string]*Project{}, Bots: map[string]*Bot{},
+		Settings: map[string]string{}, Assets: map[string]*AssetRec{},
 	}
 	s.saveLocked()
 	// 供应商和站点默认模型一起清掉；文件也删掉（里面是密钥）
@@ -311,6 +337,9 @@ func (s *fileStore) SearchUsers(q, excludeUserID string) []UserBrief {
 		if u.ID == excludeUserID {
 			continue
 		}
+		if !u.IsBot && hiddenAccount(u) {
+			continue // 封禁、注销的账号不在建群候选里
+		}
 		brief := UserBrief{ID: u.ID, Nickname: u.Nickname}
 		if u.IsBot {
 			b := s.botLiveLocked(u.ID)
@@ -403,6 +432,13 @@ func (s *fileStore) Login(name, password string) (*User, string, error) {
 		id, ok = s.d.ByName[key]
 	}
 	if !ok {
+		// 名字对上了注销的账号：说「已注销」，不当成普通的密码错误（注销的查重键已换成占位，这里按原名找）
+		for _, u := range s.d.Users {
+			if u != nil && u.DeactivatedAt != 0 &&
+				(strings.ToLower(u.Nickname) == key || strings.ToLower(u.Username) == key) {
+				return nil, "", ErrDeactivated
+			}
+		}
 		return nil, "", ErrBadAccount
 	}
 	u := s.d.Users[id]
@@ -414,6 +450,13 @@ func (s *fileStore) Login(name, password string) (*User, string, error) {
 	}
 	if !verifyPassword(password, u.Salt, u.Hash) {
 		return nil, "", ErrBadAccount
+	}
+	// 密码对了才说账号的状态：封禁、注销各有一句（不让拿密码试账号状态的人探出来）
+	switch {
+	case u.DeactivatedAt != 0:
+		return nil, "", ErrDeactivated
+	case u.BannedAt != 0:
+		return nil, "", ErrBanned
 	}
 	token := newToken()
 	s.d.Tokens[token] = u.ID
@@ -429,8 +472,8 @@ func (s *fileStore) UserByToken(token string) *User {
 		return nil
 	}
 	u := s.d.Users[id]
-	if u == nil || u.IsBot {
-		return nil // 机器人没有会话：即使库里被手工塞了 token 也一律视为未登录
+	if u == nil || u.IsBot || hiddenAccount(u) {
+		return nil // 机器人没有会话；封禁、注销的账号令牌一律作废：即使库里还留着也视为未登录
 	}
 	return u
 }
@@ -533,10 +576,17 @@ func (s *fileStore) ListConvs(userID string) []convSummary {
 			peerNick = s.d.Users[peerID].Nickname
 		}
 		_, peerBotDeleted := s.peerBotFlagsLocked(peerID)
+		peerDeactivated := false
+		if peerID != "" {
+			if pu := s.d.Users[peerID]; pu != nil && !pu.IsBot && pu.DeactivatedAt != 0 {
+				peerDeactivated = true
+			}
+		}
 		row := convSummary{
 			ID: c.ID, Title: m.Title, Code: c.Code, Kind: c.Kind,
 			MemberCount: len(c.Members), CreatedAt: c.CreatedAt, UnreadCount: m.UnreadCount, ArchivedAt: m.ArchivedAt,
-			PeerID: peerID, PeerNickname: peerNick, ProjectID: m.ProjectID, PeerBotDeleted: peerBotDeleted, PinnedAt: m.PinnedAt,
+			PeerID: peerID, PeerNickname: peerNick, ProjectID: m.ProjectID, PeerBotDeleted: peerBotDeleted,
+			PeerDeactivated: peerDeactivated, PinnedAt: m.PinnedAt,
 			TitleCustom: m.Title != c.Title,
 		}
 		if lastMsg != nil {
@@ -687,11 +737,17 @@ func (s *fileStore) ConvDetail(convID, userID string) (convOut, error) {
 		peerNick = s.d.Users[peerID].Nickname
 	}
 	peerBot, peerBotDeleted := s.peerBotFlagsLocked(peerID)
+	peerDeactivated := false
+	if peerID != "" {
+		if pu := s.d.Users[peerID]; pu != nil && !pu.IsBot && pu.DeactivatedAt != 0 {
+			peerDeactivated = true
+		}
+	}
 	return convOut{
 		ID: c.ID, Title: m.Title, Code: c.Code, Kind: c.Kind, CreatorID: c.CreatorID,
 		CreatedAt: c.CreatedAt, MemberCount: len(c.Members),
 		PeerID: peerID, PeerNickname: peerNick, Members: members,
-		PeerBot: peerBot, PeerBotDeleted: peerBotDeleted,
+		PeerBot: peerBot, PeerBotDeleted: peerBotDeleted, PeerDeactivated: peerDeactivated,
 	}, nil
 }
 
@@ -726,6 +782,10 @@ func (s *fileStore) convWith(aID, bID string, createNew bool) (convBrief, error)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.d.Users[aID] == nil || s.d.Users[bID] == nil {
+		return convBrief{}, ErrUserNotFound
+	}
+	// 注销、封禁的真人当它不存在：跟它开不了新对话（老对话按 peer_deactivated / 名册不出现各自处理）
+	if !s.d.Users[bID].IsBot && hiddenAccount(s.d.Users[bID]) {
 		return convBrief{}, ErrUserNotFound
 	}
 	if aID == bID {
@@ -836,6 +896,9 @@ func (s *fileStore) ListModels(exceptUserID string) []modelInfo {
 		if u.ID == exceptUserID {
 			continue
 		}
+		if !u.IsBot && hiddenAccount(u) {
+			continue // 封禁、注销的账号不在名册里
+		}
 		mi := modelInfo{ID: u.ID, Name: u.Nickname}
 		if u.IsBot {
 			b := s.botLiveLocked(u.ID)
@@ -867,6 +930,16 @@ func (s *fileStore) AddMessageWithImage(convID, senderID, nickname, content, cli
 	}
 	if member, ok := c.Members[senderID]; !ok || member.DeletedAt != 0 {
 		return nil, ErrForbidden
+	}
+	// 一对一的会话对方注销了：这段对话只读（消息保留）
+	if c.Kind == 0 && len(c.Members) == 2 {
+		for pid := range c.Members {
+			if pid != senderID {
+				if u := s.d.Users[pid]; u != nil && !u.IsBot && u.DeactivatedAt != 0 {
+					return nil, ErrConvReadOnly
+				}
+			}
+		}
 	}
 	if imageID != "" {
 		if s.d.Images[imageID].OwnerID != senderID {
@@ -1001,6 +1074,10 @@ func (s *fileStore) HistoryMessages(convID, userID string, afterTS, beforeTS int
 	for i, m := range msgs {
 		cp := *m
 		cp.Reactions = nil
+		// 发送者后来注销了：带上标记，前端把发送者显示成「已注销的模型」
+		if u := s.d.Users[m.SenderID]; u != nil && !u.IsBot && u.DeactivatedAt != 0 {
+			cp.SenderDeactivated = true
+		}
 		out[i] = &cp
 	}
 	// 拼上表情回应（和数据库后端一样）。以前文件后端读历史时不带这个，刷新以后已点的表情就没了
@@ -1034,7 +1111,8 @@ func (s *fileStore) CreateRoom(ownerID, title string, inviteNames []string) (con
 		if !ok {
 			id, ok = s.d.ByName[name]
 		}
-		if !ok || invited[id] || s.botPickAllowedLocked(ownerID, id) != nil {
+		// 封禁、注销的真人当它不存在：名字进 missing，拉不进群
+		if u := s.d.Users[id]; !ok || invited[id] || (u != nil && !u.IsBot && hiddenAccount(u)) || s.botPickAllowedLocked(ownerID, id) != nil {
 			missing = append(missing, strings.TrimSpace(raw))
 			continue
 		}
@@ -1075,7 +1153,8 @@ func (s *fileStore) AddRoomMember(convID, actorID, name string) error {
 	if id == "" {
 		id = s.d.ByName[name]
 	}
-	if id == "" || s.botPickAllowedLocked(actorID, id) != nil {
+	// 封禁、注销的真人当它不存在
+	if u := s.d.Users[id]; id == "" || (u != nil && !u.IsBot && hiddenAccount(u)) || s.botPickAllowedLocked(actorID, id) != nil {
 		return ErrNotFound
 	}
 	if m := c.Members[id]; m != nil && m.DeletedAt == 0 {

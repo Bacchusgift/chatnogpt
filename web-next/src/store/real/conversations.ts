@@ -43,6 +43,7 @@ function toConv(c: ApiConvSummary): Conv {
     projectId: c.project_id || undefined,
     unread: c.unread_count || 0,
     peerBotDeleted: !!c.peer_bot_deleted,
+    peerDeactivated: !!c.peer_deactivated,
     titleCustom: !!c.title_custom,
     memberCount: c.member_count,
     typingIds: c.typing_ids?.length ? [...c.typing_ids] : [],
@@ -164,6 +165,7 @@ export function applyDetail(c: ApiConvDetail) {
     ownerId: c.creator_id,
     memberCount: c.member_count,
     peerBotDeleted: conv.peerBotDeleted || !!c.peer_bot_deleted,
+    peerDeactivated: conv.peerDeactivated || !!c.peer_deactivated,
   }));
 }
 
@@ -285,7 +287,8 @@ export async function openConversation(id: string, opts: { botPanel?: boolean } 
     newborn.add(id);
     putConv({
       id, kind: detail.kind === 1 ? 'room' : 'dm', title: detail.title, peerId: detail.peer_id || undefined,
-      peerNickname: detail.peer_nickname || undefined, peerBotDeleted: !!detail.peer_bot_deleted, memberCount: detail.member_count,
+      peerNickname: detail.peer_nickname || undefined, peerBotDeleted: !!detail.peer_bot_deleted,
+      peerDeactivated: !!detail.peer_deactivated, memberCount: detail.member_count,
     });
   }
   if (detail.peer_id && app.get().activeId === id) app.set({ targetId: detail.peer_id });

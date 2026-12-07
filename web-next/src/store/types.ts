@@ -137,6 +137,8 @@ export interface Msg {
   typing?: boolean;
   /** 自己撤回过的消息 */
   recalled?: boolean;
+  /** 发送者已经注销：名字显示成「已注销的模型」 */
+  senderDeactivated?: boolean;
   /** 真实数据：自己发的那条还没被服务端确认时，手里只有这个本地的编号 */
   clientMsgId?: string;
 }
@@ -162,6 +164,8 @@ export interface Conv {
   unread?: number;
   /** 私聊对方是已删除的机器人：只读 */
   peerBotDeleted?: boolean;
+  /** 私聊对方已注销（管理员在后台设的）：照只读处理 */
+  peerDeactivated?: boolean;
   /** 这个人给会话改过标题。没改过的私聊显示对方的名字（见 features/chat/display.ts） */
   titleCustom?: boolean;
   /** 群里几个人（列表接口给的；成员名单还没取到时先用它） */

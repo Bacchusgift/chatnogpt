@@ -120,6 +120,8 @@ type server struct {
 	llm    *llmSettings // llm.json 这个内置来源的配置；没有它机器人照样可以用界面里配的模型供应商（provider.go）
 	bots   *botEngine
 	typing *typingRegistry // 谁正在哪个会话里输入（会话列表用），只在内存里
+	// startedAt 程序（这个服务端实例）的启动时刻：后台概览里显示
+	startedAt time.Time
 
 	// 模型供应商：改动它们的几处「读了再改」用 provMu 排队；名册的缓存归 provCacheMu 管（见 provider.go）
 	provMu      sync.Mutex
@@ -139,8 +141,9 @@ func newServerWithLLM(st Store, llm *llmSettings) *server {
 		llm = &llmSettings{}
 	}
 	s := &server{store: st, hub: newHub(), cover: &coverStore{lines: builtinCoverLines}, llm: llm,
-		typing: newTypingRegistry()}
+		typing: newTypingRegistry(), startedAt: time.Now()}
 	s.bots = newBotEngine(s)
+	s.wirePluginHooks() // 后台管理的插件回调（读设置、列素材、记用量）接到这家服务端的存储上
 	return s
 }
 
@@ -369,6 +372,11 @@ func (s *server) buildRoutes(mux *http.ServeMux) {
 					writeErr(w, http.StatusUnauthorized, ErrUnauthorized)
 					return
 				}
+				// 全站停用（后台管理设的）：谁的目录里都没有它，接口一律 403
+				if s.pluginSiteDisabled(meta.Name) {
+					writeErr(w, http.StatusForbidden, errors.New("插件已被管理员全站停用"))
+					return
+				}
 				for _, name := range u.DisabledPlugins {
 					if name == meta.Name {
 						writeErr(w, http.StatusForbidden, errors.New("插件未启用，可在侧栏「插件」页中开启"))
@@ -379,6 +387,7 @@ func (s *server) buildRoutes(mux *http.ServeMux) {
 			}
 		})
 	}
+	s.buildAdminRoutes(mux)
 	mux.HandleFunc("/api/plugins", s.handlePlugins)
 	mux.HandleFunc("/downloads/fanqie-extension.zip", s.handleExtensionZip)
 	mux.HandleFunc("/api/projects", s.handleProjects)

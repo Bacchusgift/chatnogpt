@@ -126,7 +126,8 @@ func adminList() (names, ids map[string]bool) {
 	return names, ids
 }
 
-// isAdmin 这个人是不是管理员：CHATNOGPT_ADMINS 列了的账号；没配这个变量时，最早注册的账号是管理员。
+// isAdmin 这个人是不是管理员：CHATNOGPT_ADMINS 列了的账号、后台里设了管理员标记的账号；
+// 没配变量也没人被标过时，最早注册的账号是管理员。
 // 每次现算，不在启动时定死。机器人的 owner 和管理员是两回事：谁建的机器人归谁改，管理员不因此能改别人的机器人。
 //
 // 「登录时填的名字」是界面上注册时起的那个模型名称（Nickname）：中文名（「测试甲」）在内部另有一个 slug 当 Username
@@ -134,6 +135,9 @@ func adminList() (names, ids map[string]bool) {
 func (s *server) isAdmin(u *User) bool {
 	if u == nil || u.IsBot {
 		return false
+	}
+	if u.IsAdmin {
+		return true
 	}
 	names, ids := adminList()
 	if len(names) > 0 {

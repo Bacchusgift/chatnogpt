@@ -25,6 +25,12 @@ var (
 	ErrBotNameTaken = errors.New("这个名字已被使用")
 	ErrNotBotOwner  = errors.New("只有创建者可以修改这个机器人")
 	ErrIsBot        = errors.New("机器人不能登录")
+
+	// ---- 后台管理（v2.9.0，见 admin.go）----
+	ErrBanned         = errors.New("该账号已被封禁，如有疑问请联系管理员")
+	ErrDeactivated    = errors.New("该账号已注销")
+	ErrRegisterClosed = errors.New("站点已关闭注册")
+	ErrConvReadOnly   = errors.New("对方已注销，这段对话只读")
 )
 
 type User struct {
@@ -42,7 +48,18 @@ type User struct {
 	// 「最早注册的账号是管理员」靠它定：注册时间只记到秒，同一秒里注册的两个按时间分不出先后。
 	// 只加不减：老程序不认识这个字段，照样读写。
 	SignupSeq int64 `json:"signup_seq,omitempty"`
+	// IsAdmin 后台里「设为管理员」记下的标记（v2.9.0 起）。和 CHATNOGPT_ADMINS、
+	// 最早注册两条是并集，见 provider.go 的 isAdmin。只加不减。
+	IsAdmin bool `json:"is_admin,omitempty"`
+	// BannedAt 封禁的时刻（非 0 = 封禁中）：不能登录、令牌全部作废、名册和搜索里不出现；随时可以解封。
+	BannedAt int64 `json:"banned_at,omitempty"`
+	// DeactivatedAt 注销的时刻（非 0 = 已注销）：不能登录、名册里消失；消息保留，别人和它的私聊只读。
+	// 昵称查重用的列换成占位（数据库 nickname_lc / 文件 ByNick），名字可以让新账号再用。
+	DeactivatedAt int64 `json:"deactivated_at,omitempty"`
 }
+
+// hiddenAccount 封禁或注销了的账号：登录、令牌、名册、搜索、建群一律当它不存在。
+func hiddenAccount(u *User) bool { return u == nil || u.BannedAt != 0 || u.DeactivatedAt != 0 }
 
 // signUpBefore a 是不是比 b 注册得早：先看注册时间（秒），同一秒里看第几个注册的，都一样才比 id。
 func signUpBefore(a, b *User) bool {
@@ -151,6 +168,8 @@ type Message struct {
 	ImageID     string        `json:"image_id,omitempty"`
 	ReplyTo     string        `json:"reply_to,omitempty"`  // 引用回复的目标消息 id
 	Reactions   []MsgReaction `json:"reactions,omitempty"` // 聚合的表情回应（读取时拼装）
+	// SenderDeactivated 发送者已经注销（读取时现查，不落库）：前端把发送者显示成「已注销的模型」
+	SenderDeactivated bool `json:"sender_deactivated,omitempty"`
 }
 
 // MsgReaction 单条表情回应（Nickname 为回应者昵称快照）。
@@ -193,6 +212,8 @@ type convSummary struct {
 	ProjectID    string `json:"project_id,omitempty"`
 	// PeerBotDeleted 一对一会话的对方是已删除的机器人（前端在名字旁标「已删除」）
 	PeerBotDeleted bool `json:"peer_bot_deleted,omitempty"`
+	// PeerDeactivated 一对一会话的对方已注销（前端照「只读」处理）
+	PeerDeactivated bool `json:"peer_deactivated,omitempty"`
 	// PinnedAt 非 0 = 我置顶了它。置顶的排在列表最前面，其余按最后一条消息的时间倒序
 	PinnedAt int64 `json:"pinned_at,omitempty"`
 	// 最后一条消息：id、是谁发的、一行预览（见 messagePreview）、带的图片。会话里还没有消息时这四项都没有
@@ -272,18 +293,19 @@ type publicMember struct {
 }
 
 type convOut struct {
-	ID             string         `json:"id"`
-	Title          string         `json:"title"`
-	Code           string         `json:"code"`
-	Kind           int            `json:"kind"`
-	CreatorID      string         `json:"creator_id"`
-	CreatedAt      int64          `json:"created_at"`
-	MemberCount    int            `json:"member_count"`
-	PeerID         string         `json:"peer_id,omitempty"`
-	PeerNickname   string         `json:"peer_nickname,omitempty"`
-	PeerBot        bool           `json:"peer_bot,omitempty"`
-	PeerBotDeleted bool           `json:"peer_bot_deleted,omitempty"`
-	Members        []publicMember `json:"members"`
+	ID              string         `json:"id"`
+	Title           string         `json:"title"`
+	Code            string         `json:"code"`
+	Kind            int            `json:"kind"`
+	CreatorID       string         `json:"creator_id"`
+	CreatedAt       int64          `json:"created_at"`
+	MemberCount     int            `json:"member_count"`
+	PeerID          string         `json:"peer_id,omitempty"`
+	PeerNickname    string         `json:"peer_nickname,omitempty"`
+	PeerBot         bool           `json:"peer_bot,omitempty"`
+	PeerBotDeleted  bool           `json:"peer_bot_deleted,omitempty"`
+	PeerDeactivated bool           `json:"peer_deactivated,omitempty"`
+	Members         []publicMember `json:"members"`
 }
 
 type modelInfo struct {
@@ -318,6 +340,47 @@ type SearchHit struct {
 	ConvID  string  `json:"conv_id"`
 	Title   string  `json:"title"`
 	Message Message `json:"message"`
+}
+
+// ---- 后台管理（v2.9.0，见 admin.go）----
+
+// AdminUserRow 后台账号列表的一行（只有真人账号；机器人归「概览」的计数）。
+type AdminUserRow struct {
+	ID            string `json:"id"`
+	Username      string `json:"username"`
+	Nickname      string `json:"nickname"`
+	CreatedAt     int64  `json:"created_at"`
+	LastSeenAt    int64  `json:"last_seen_at,omitempty"` // 最近发言时间（全部会话里自己发的最后一条；没发过为 0）
+	IsAdmin       bool   `json:"is_admin,omitempty"`
+	BannedAt      int64  `json:"banned_at,omitempty"`
+	DeactivatedAt int64  `json:"deactivated_at,omitempty"`
+}
+
+// AdminOp 操作记录的一条：管理员做过的每个操作（含失败的）。
+type AdminOp struct {
+	ID        int64  `json:"id"`
+	AdminID   string `json:"admin_id"`
+	AdminName string `json:"admin_name"`
+	Action    string `json:"action"`
+	Target    string `json:"target,omitempty"`
+	Detail    string `json:"detail,omitempty"`
+	OK        bool   `json:"ok"`
+	CreatedAt int64  `json:"created_at"`
+}
+
+// AssetRec 一条素材的清单记录。图片文件在数据目录 assets/<插件>/<id>.<ext>，
+// 数据库（或 data.json）里只记这份清单；仓库里不放任何图片。
+type AssetRec struct {
+	ID        string `json:"id"`
+	Plugin    string `json:"plugin"`
+	Slot      string `json:"slot"`
+	Ext       string `json:"ext"`
+	Note      string `json:"note,omitempty"`
+	Source    string `json:"source,omitempty"` // 出处 / 授权
+	Size      int64  `json:"size"`
+	Sort      int64  `json:"sort"`
+	CreatedBy string `json:"created_by,omitempty"`
+	CreatedAt int64  `json:"created_at"`
 }
 
 // Store abstracts persistence: MariaDB/MySQL when configured, otherwise a
@@ -409,6 +472,39 @@ type Store interface {
 
 	// EarliestUser 最早注册的真人账号（没配 CHATNOGPT_ADMINS 时管理员就是它）；同一个账号都没有时返回 nil。
 	EarliestUser() *User
+
+	// ---- 后台管理（v2.9.0，admin.go）----
+	// AdminListUsers 后台的账号列表（只有真人，封禁和注销的也在里头），按注册时间倒序；
+	// q 按昵称 / 用户名模糊过滤，空串 = 全部。LastSeenAt 由实现顺带查好。
+	AdminListUsers(q string, limit int) []AdminUserRow
+	// SetUserBanned 封禁 / 解封。封禁应当让已登录的掉线：调用方随后调 DropUserTokens 并把 WS 踢下线。
+	SetUserBanned(id string, banned bool) error
+	// DeactivateUser 注销：昵称查重的键换成占位（名字可以再用），令牌全部作废。
+	DeactivateUser(id string) error
+	// SetUserAdmin 设为 / 取消管理员（users 上的标记；最后一名的保护在接口层）。
+	SetUserAdmin(id string, admin bool) error
+	// DropUserTokens 删掉一个账号的全部令牌（封禁、注销后立刻掉线用）。
+	DropUserTokens(userID string) error
+	// GetSetting / SetSetting 站点设置：一个名字一个值（文本）。注册开关、公告、
+	// 插件全站停用名单、插件排序、插件自己的设置都放在这里。
+	GetSetting(name string) (string, bool)
+	SetSetting(name, value string) error
+	// CountAccounts 概览计数：账号数（真人、不含已注销，封禁的照算）和机器人数量（不含已删除）。
+	CountAccounts() (accounts, bots int)
+	// MessagesSince 某一时刻以来的消息数和发过消息的真人个数（概览的「今天」两样）。
+	MessagesSince(ts int64) (count, senders int)
+	// AddAdminOp / ListAdminOps 操作记录：追加一条；ListAdminOps 按时间倒序最多 limit 条。
+	AddAdminOp(op AdminOp) error
+	ListAdminOps(limit int) []AdminOp
+	// AddPluginPlay 插件一局开始记一次；PluginPlaysOnDay 数某一天（本地日期 "2006-01-02"）各插件几局。
+	AddPluginPlay(plugin, userID, convID string) error
+	PluginPlaysOnDay(day string) map[string]int
+	// ListAssets 列一个插件的全部素材（含各槽位），按槽位、Sort 排；SaveAsset 新建或整体替换一条；
+	// DeleteAsset 删清单记录（文件由调用方删）；SetAssetsOrder 按给定的 id 顺序重排一个槽位。
+	ListAssets(plugin string) []AssetRec
+	SaveAsset(a *AssetRec) error
+	DeleteAsset(id string) error
+	SetAssetsOrder(plugin, slot string, ids []string) error
 }
 
 // now 当前时间（秒）。测试会替换它，给消息排出确定的先后顺序。

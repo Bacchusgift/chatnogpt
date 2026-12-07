@@ -44,6 +44,54 @@ type Plugin interface {
   `CREATE TABLE IF NOT EXISTS` + 容错迁移）；文件模式用 `Config.Dir` 下自有 JSON。
 - **注册**：`pluginbase.Register(impl)` 同名替换（以最新实例为准）。
 
+## 后台管理：设置与素材（v2.9.0 起）
+
+后台管理（`/admin/`，只有管理员能进）照插件自己的声明自动生成设置表单和素材界面，
+**基座里不写任何插件专用的界面；新插件不用改后台**。声明写在 `Meta()` 里（类型见
+`plugins/pluginbase/sitedef.go`）：
+
+```go
+pluginbase.Meta{
+    // …原有字段…
+    Settings: []pluginbase.SettingItem{
+        {Key: "show_public_stories", Label: "选故事本时显示别人上传的故事本", Type: "switch", Default: false, Desc: "关上就只看到自己的"},
+        {Key: "style", Label: "界面风格", Type: "select", Default: "classic",
+         Options: []pluginbase.SelectOption{{Value: "classic", Label: "经典"}, {Value: "compact", Label: "紧凑"}}},
+    },
+    AssetSlots: []pluginbase.AssetSlot{
+        {Key: "deck", Label: "牌库", Kind: "image", Max: 60, Desc: "牌号对应的图；没传的牌照旧用矢量卡面"},
+    },
+}
+```
+
+- **设置项**：`Type` 取 `switch`（开关）/ `number`（数字）/ `text`（单行）/ `textarea`（多行）/
+  `select`（单选，选项在 `Options`）。管理员在后台改设置时后台按类型校验；没设置过的键用 `Default`。
+- **素材槽位**：第一版只收图片（png / jpg / webp / gif，单张 1.5MB 以内；后台页面在上传前把大图缩到长边 1600）。
+  `Max` 是最多几张，0 = 不限；槽位里的素材有顺序（管理员拖动排序）。图片文件在数据目录
+  `assets/<插件名>/<素材id>.<扩展名>`，清单在两种存储里；**仓库里不放任何图片**。
+- **全站停用**：管理员可以在后台把一个插件全站停用（所有人的目录里都没有它、脚本不注入、它的接口一律 403）。
+  目录顺序也是后台排的。
+- **记用量**：一局开始时调一次 `pluginbase.CurrentHooks().RecordPlay(Name, userID, convID)`，
+  后台概览里就有「各插件今天被玩了几局」。同一局多调几次算几局，插件自己掐好。
+
+### 基座给插件的三个回调
+
+`pluginbase.CurrentHooks()` 返回的永远可用（没接时是空实现），插件不用判空：
+
+| 回调 | 说明 |
+|---|---|
+| `GetSetting(plugin, key)` | 读本插件的一个设置值。没设置过返回 `ok=false`，插件用自己声明的默认值。开关回 `"1"/"0"`，数字按原样，文字原样 |
+| `ListAssets(plugin, slot)` | 列某个槽位的素材，按后台排好的顺序。给回 `[]AssetBrief{ID, Ext, Note, Source, Sort}`；图片字节不在这里 |
+| `ReadAsset(plugin, id)` | 读一个素材的字节（文件在数据目录里，路径的拼法由基座统一管） |
+| `RecordPlay(plugin, userID, convID)` | 记一局的用量（见上） |
+
+### 素材怎么显示给玩家
+
+图片只有登录以后才取得到：**令牌不能出现在地址里**。插件经自己的 gate 套着的接口或
+`CNGP.api()` 拿到素材（地址 / blob / base64 都行），再显示。范例（v2.9.0 的只言片语）：
+门面 `CNGP.api` 请求插件的素材接口，拿回 base64 塞进 `<img src="data:…">`；
+没有素材时照旧用程序化的矢量卡面，游戏逻辑两边一致。
+
 ## 前端契约
 
 插件脚本是普通 `<script>`（非模块）。**插件只依赖 `window.CNGP` 门面**（稳定契约，

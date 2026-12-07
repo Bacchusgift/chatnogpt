@@ -193,7 +193,7 @@ export function MessageList({ convId }: { convId: string }) {
     const typed = (id: string) => onTyped(convId, id);
     const head = (m: Msg) => (
       <NameRow
-        nickname={m.nickname}
+        nickname={m.senderDeactivated ? '已注销的模型' : m.nickname}
         isBot={m.isBot ?? who(m.senderId)?.isBot}
         stamp={fmtClock(m.ts)}
         thoughtSec={m.thoughtSec}

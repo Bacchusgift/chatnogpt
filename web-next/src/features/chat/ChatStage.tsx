@@ -156,6 +156,7 @@ function ChatHeader({ isMobile }: { isMobile: boolean }) {
         ) : (
           <div className="cx-head-title" data-shot="head-title">
             <span className="cx-head-name cngp-ellipsis">{title}</span>
+            {conv.peerDeactivated ? <Tag variant="outlined" className="cx-bot-tag is-private">已注销</Tag> : null}
           </div>
         )}
         <div className="cx-head-actions">
