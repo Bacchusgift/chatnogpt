@@ -1,11 +1,11 @@
-# ChatNoGPT 新界面设计稿
+# ChatNoGPT 主站前端（web-next/）
 
 React 19 + Ant Design 6 + Ant Design X 2 + Vite 8 + TypeScript。视觉方向是 **C「深空光晕」**：垫在底下的深空壁纸、盖在壁纸上的玻璃侧栏、一团随状态变化的光晕、玻璃的顶栏和输入框、自带的 Inter + 思源黑体。侧栏照「伙伴」列表的样子做：一行是一枚大头像加名字和摘要，机器人有自己的插画形象。
 
 - 设计说明（配色、字体、光晕、组件对应、改版对照表、35 条自查、截图清单）：[DESIGN.md](DESIGN.md)
-- 正式前端怎么迁过来：[MIGRATION.md](MIGRATION.md)
+- 从旧界面迁过来的过程（留作历史）：[MIGRATION.md](MIGRATION.md)
 
-这一步只是**高保真、可点击的设计稿**：数据全是写死的假数据，不连后端，也不代表正式迁移已经完成。
+这里是主站唯一的界面，已经接上后端（v2.7.0 起）。只有地址带 `?demo` 或 `?s=场景` 时，才是设计稿那一套写死的假数据。
 
 ## 怎么跑
 
@@ -14,7 +14,7 @@ React 19 + Ant Design 6 + Ant Design X 2 + Vite 8 + TypeScript。视觉方向是
 ```bash
 cd web-next
 npm install            # 网络不通就换镜像：npm install --registry=https://registry.npmmirror.com
-npm run dev            # 打开 http://127.0.0.1:5173/
+npm run dev            # 打开 http://127.0.0.1:5173/?demo（假数据）。不带参数是接后端的正式模式，开发服务器没有配代理
 ```
 
 字体随依赖一起装（两个 `@fontsource-variable` 包），不引用任何外部字体服务。
@@ -76,6 +76,8 @@ web-next/
 
 ```bash
 npm run typecheck                        # 只做类型检查
+npm run build:web                       # 正式产物到 ../web/next/，要提交（见下面「正式产物」）
+npm run verify:next                     # 主站的浏览器验收，十四五分钟上下，要本机有 Chrome 或 Edge（见 MIGRATION.md 7.1）
 npm run build && npx vite preview        # 构建并预览产物（http://127.0.0.1:4173/）
 npm run size                             # 量 JS 体积（gzip），并和全量引入对比；ALL=1 列出每个包
 npm run fonts                            # 量字体：打进产物多少、首屏实际下载多少（要起预览）
@@ -98,19 +100,19 @@ npm run build:web        # 产物落到 ../web/next/，要提交进仓库
 
 和 `npm run build` 的区别：
 
-- base 是 `/next/`。过渡期两套界面并存：新界面的资源都挂在 `/next/` 下，旧界面的文件（`web/` 根下）一个不动。
-- 图标和 manifest 共用 `web/` 根下的那一份，不重复产出。`public/icons` 和 `public/manifest.json` 要和 `web/` 里的一样，不一样构建会报错。
-- `public/sw.js` 是新界面的 Service Worker。版本号和前缀由构建写进去：版本号 = `package.json` 的版本号 + 产物内容的哈希，每次重新构建都会变，旧缓存随之清掉。
+- base 是 `/next/`：主站的资源都挂在 `/next/` 下，入口页在根路径（Go 在 `/`、`/next/`、`/s/<code>` 上发的都是 `web/next/index.html`）。
+- 图标和 manifest 对外的是 `web/` 根下那一份，产物里不留副本。
+- `public/sw.js` 是主站的 Service Worker（在 `/next/sw.js`，接管整个站点）；`web/` 根下的 `sw.js` 是以前旧界面那个地址上只做清理的最后一版。
 - HTML、JS、CSS、SVG 预压缩成 `.gz` 和 `.br`，Go 按浏览器的 `Accept-Encoding` 直接发；字体本来就是压缩过的，不做。
 - 写出 `web/next/_build-manifest.json`，记着源码和产物各自的哈希。
 
 **改了参与构建的文件就要重新跑 `npm run build:web`，并把 `web/next/` 整个目录一起提交。** 参与构建的是 `src/`、`public/`、`index.html`、`package.json`、`package-lock.json`、`tsconfig.json`、`vite.config.ts` 和 `scripts/build-web.mjs`。`go test` 会照着清单重新算一遍哈希，不一致就失败，不需要 Node。`web/next/` 里的东西只能由这条命令生成，不要手改：预压缩的副本必须和原文件一致。
 
-Go 那边怎么选界面：默认还是旧界面；`-ui=next` 整站换成新界面；`-ui-preview` 打开以后可以用 `?ui=next` / `?ui=legacy` 临时切换（写 Cookie）。五套皮肤不受影响。
+主站只有这一套界面，没有切换的开关：根路径直接出 `web/next/index.html`。`web_ui_test.go` 盯着入口、缓存头、预压缩和两份 Service Worker；五套皮肤（`sites/`）按主机名出，不受影响。
 
 字体是 OFL-1.1，Inter 和思源黑体（Noto Sans SC）的许可声明在 [licenses/](licenses/)，随程序分发时要带上。
 
 ## 说明
 
 - `node_modules/`、`dist/`、`.tmp/` 都不入库。
-- 设计稿本身不连后端，`web/` 和 `sites/` 没有动；后端只多了切换界面的两个启动参数（见上面「正式产物」）。
+- 验收脚本在 `scripts/verify/`：`npm run verify:next` 是主站的浏览器验收（见 MIGRATION.md 7.1），`npm run verify:api` 把后端接口逐条走一遍。
