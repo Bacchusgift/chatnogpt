@@ -13,6 +13,7 @@ import { compressAndUploadImage, warmImage } from '../../api/images';
 import { prefs } from '../../lib/settings';
 import { thoughtsOf } from '../../lib/thought';
 import { flushPlayback, playerFailed, playerSettled, playerTyping, takeReply } from './playback';
+import { notifyIncoming } from './notify';
 import { toast } from '../../lib/toast';
 import { app, listAppend, listPatch, notePeople, patchConv, sessionId, viewing, uniq, OK, FAIL, findMsg } from './state';
 import { RECALLED, toMsg, type ApiMessage } from './format';
@@ -358,6 +359,8 @@ async function syncMissed(convId: string) {
     if (others.length) {
       patchConv(convId, c => ({ ...c, unread: viewing(convId) ? 0 : (c.unread ?? 0) + others.length }));
       if (viewing(convId)) markRead(convId, true);
+      // 人不在眼前的时候补回来的：提醒一下（同一个会话的通知只留一条，所以只报最后那条）
+      else notifyIncoming(convId, others.at(-1)?.id ?? '');
     }
     if (added.length) bumpLast(convId, lastOf(convId));
     // 补进来的别人的消息：谁发的，谁就不算还在输入了；是机器人的回复的话，它这一轮也结束了（思考行收起）
@@ -443,6 +446,8 @@ export function noteArrival(convId: string, m: ApiMessage, extra: { typing?: boo
 function onIncoming(convId: string, m: ApiMessage) {
   if (!m?.id) return;
   const mine = m.sender_id === app.get().me.id;
+  // 别人来的消息（机器人的也算）：到的时候就提醒。正看着这段会话、窗口又有焦点的话不会弹通知，只响一声
+  if (!mine) notifyIncoming(convId, m.id);
   // 机器人的回复交给播放队列（排队、思考、逐字输出，播到的时候才放进界面）。「我」在别处发来的不算
   if (!mine && takeReply(convId, m)) return;
   if (!noteArrival(convId, m)) return;

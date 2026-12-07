@@ -11,8 +11,9 @@ import { createStore } from '../../lib/store';
 import { setCoverLines } from '../../lib/coverLines';
 import { toast } from '../../lib/toast';
 import { app, colorFor, freshState, newSession, sessionId } from './state';
-import { loadProjects, startPolling, stopPolling } from './conversations';
+import { loadProjects, openConversation, startPolling, stopPolling } from './conversations';
 import { listenWake, teardownMessages } from './messages';
+import { bindNotifOpen, initDesktopBridge, notifBannerWanted } from './notify';
 import { refreshBots } from './bots';
 import { loadPlugins } from './plugins';
 
@@ -29,8 +30,14 @@ async function enter(): Promise<void> {
     ...freshState(),
     me: { id: d.user.id, username: d.user.username, nickname: d.user.nickname, color: colorFor(d.user.id), desc: '' },
     authed: true,
+    // 还没开系统通知、也没点过「暂不」：消息流末尾放一行引导（MIGRATION.md 4.3）
+    notifBanner: notifBannerWanted(),
   });
   listenWake();
+  // 点了通知要切到对应的会话
+  bindNotifOpen(id => {
+    void openConversation(id);
+  });
   // 不着急的几样：取不到也不影响聊天
   void loadProjects().catch(() => undefined);
   void refreshBots();
@@ -41,6 +48,8 @@ async function enter(): Promise<void> {
   // 列表开始轮询；第一次拿到的名字并进名单，选模型的几个地方才画得出头像
   await startPolling();
   if (my !== sessionId()) return;
+  // 在桌面壳里的话，把有没有没看的消息告诉壳。列表读出来了才开始：不然会先说「没有」、紧接着又改口
+  initDesktopBridge();
 }
 
 /**

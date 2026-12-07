@@ -11,6 +11,8 @@ const KEY = {
   sound: 'cngp_sound',
   reveal: 'cngp_reveal_opacity',
   accent: 'cngp_accent',
+  /** 「开启系统通知」那一行点过「暂不」：和旧界面同一个键 */
+  notifBanner: 'cngp_notif_banner',
 };
 
 const read = (key: string) => {
@@ -48,4 +50,7 @@ export const prefs = {
   setRevealOpacity: (value: number) => write(KEY.reveal, String(value)),
   accent: (): AccentId => (read(KEY.accent) === 'violet' ? 'violet' : 'electric'),
   setAccent: (accent: AccentId) => write(KEY.accent, accent),
+  /** 「开启系统通知」的引导点过「暂不」以后就不再出来（只存 '0' 才算点过，和旧界面一致） */
+  notifDismissed: () => read(KEY.notifBanner) === '0',
+  setNotifDismissed: (dismissed: boolean) => (dismissed ? write(KEY.notifBanner, '0') : remove(KEY.notifBanner)),
 };

@@ -11,6 +11,7 @@ import { avatarOf, type ApiConvDetail, type ApiConvSummary } from './format';
 import { bindOpenFresh, closeSocket, loadOlder, markRead, openInMessages, pruneStale } from './messages';
 import { refreshBots } from './bots';
 import { emitConvOpened } from '../../compat/cngp';
+import { notifyIncoming } from './notify';
 import type { Bot, Conv, Gate, Project } from '../types';
 
 const POLL_MS = 5000;
@@ -24,6 +25,8 @@ let pollTimer: number | undefined;
 let ticks = 0;
 let refreshing: Promise<void> | null = null;
 let openGen = 0;
+/** 登录以后列表已经取到过一次。在那之前来的消息都是以前的消息，不提醒 */
+let listedOnce = false;
 
 // ---------- 列表 ----------
 
@@ -95,6 +98,17 @@ export function refreshConvs(): Promise<void> {
       // 眼前这个会话不在列表里了（被移出群、或者在别处删掉了）：回到没有选中任何会话的状态
       const activeGone =
         !!s.activeId && !newborn.has(s.activeId) && s.convs.some(c => c.id === s.activeId) && !listed.some(c => c.id === s.activeId);
+      // 别的会话里来了新消息：提醒一下（响一声、不在眼前的话弹通知）。眼前这段会话里的消息是 WebSocket 送来的，
+      // 到的时候已经提醒过了：同一条只提醒一次。
+      // 列表里原来就有的会话：最后一条换了就是来了新的。原来没有的会话（别人的第一句话建起来的）：第一次出现也算。
+      // 登录后的第一轮列表不算：那是以前的消息
+      for (const c of listed) {
+        const before = s.convs.find(x => x.id === c.id);
+        const last = c.lastMsg;
+        if (!last?.id || last.senderId === s.me.id) continue;
+        if (before ? before.lastMsg?.id !== last.id : listedOnce) notifyIncoming(c.id, last.id);
+      }
+      listedOnce = true;
       app.set({ convs, bots: withStubs(convs, s.bots) });
       // 人正看着的会话，列表里却带着未读（打开的时候漏记了，或者在别处也记着）：现在就记成已读，
       // 不然圆点会在人正看着的会话上亮着，一直到下一次切回这个页面
@@ -191,6 +205,7 @@ export function stopPolling() {
   window.clearInterval(pollTimer);
   pollTimer = undefined;
   ticks = 0;
+  listedOnce = false;
   document.removeEventListener('visibilitychange', onVisible);
   details.clear();
   newborn.clear();
@@ -243,8 +258,9 @@ export async function openConversation(id: string, opts: { botPanel?: boolean } 
     // 私聊：输入框里的模型就是对方
     targetId: conv?.kind === 'dm' ? conv.peerId ?? null : s.targetId,
   });
-  // 界面上先清成已读；服务端那边等消息读出来、人确实在看着它的时候再记（见下面）
-  if (conv?.unread) patchConv(id, c => ({ ...c, unread: 0 }));
+  // 界面上先清成已读——人在看着它的时候。页面在后台、或者手机上抽屉还盖着的时候不算看过：未读留着，
+  // 桌面端的「有没有没看的」也要靠它（notify.ts）。服务端那边等消息读出来、人确实在看着它的时候再记（见下面）
+  if (conv?.unread && viewing(id)) patchConv(id, c => ({ ...c, unread: 0 }));
   // 成员名单、对方是不是已删除的机器人，都在会话详情里；和机器人的私聊第一次打开时，也是这一次请求让它先开口
   const [detail, loaded] = await Promise.all([fetchDetail(id), openInMessages(id).catch(() => false)]);
   if (my !== openGen) return;

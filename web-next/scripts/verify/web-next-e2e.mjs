@@ -105,7 +105,8 @@ const watch = (page, who) => {
     problems[who].push(`[${stepName}] 控制台错误：${text.slice(0, process.env.DEBUG ? 6000 : 300)}`);
   });
   page.on('response', r => {
-    const url = r.url().replace(BASE, '');
+    // 去掉协议和主机：「通知和未读」那一段里有几个窗口是用别的名字（localhost 的子域名）打开同一个服务端的
+    const url = r.url().replace(/^https?:\/\/[^/]+/i, '');
     // 登录之前那一次 /api/me 的 401、登录打错密码那一次 401、搜索全部会话在文件后端上的那一次都是正常的
     const expected = url === '/api/me' || url === '/api/login' || url === '/api/search';
     if (r.status() >= 400 && !expected) problems[who].push(`[${stepName}] HTTP ${r.status()} ${r.request().method()} ${url.slice(0, 120)}`);
@@ -243,6 +244,9 @@ async function newPage(who, mobile = false) {
   await page.evaluateOnNewDocument(TRACE_SCROLL);
   await page.evaluateOnNewDocument(COVER_GUARD);
   if (process.env.DEBUG) await page.evaluateOnNewDocument(TRACE_NET);
+  // 「开启系统通知」那一行只在专门试它的窗口里留着（见「通知和未读」那一段）；这里的窗口都当作点过「暂不」，
+  // 别处的断言和截图里不带着它
+  await page.evaluateOnNewDocument(() => { try { localStorage.setItem('cngp_notif_banner', '0'); } catch { /* 隐私模式写不进去 */ } });
   livePages.set(who, page);
   page.on('close', () => livePages.delete(who));
   return page;
@@ -408,6 +412,32 @@ async function openTool(page, shot) {
     }
   }
   throw new Error(`点不开「${shot}」的面板`);
+}
+/**
+ * 把点开的那一小块（思考强度、项目、权限）关掉：在顶栏中间空着的地方点一下。
+ * 不用写死的坐标：以前点的是侧栏那一列的 (150, 650)，侧栏里的会话一多，那个点就落在某段会话上，一点就把会话切走了
+ * （插件的抽屉跟着没了）。这里每回现找一块确实空着的地方。
+ */
+async function dismissTool(page) {
+  for (let i = 0; i < 20; i++) {
+    const pt = await page.evaluate(() => {
+      const head = [...document.querySelectorAll(".cx-head-inner, .cx-head")].find(e => e.getClientRects().length > 0);
+      if (!head) return null;
+      const r = head.getBoundingClientRect();
+      const x = r.left + r.width * 0.55;
+      const y = r.top + r.height / 2;
+      const el = document.elementsFromPoint(x, y)[0];
+      // 这一点上不能是按钮、链接、输入框、图片、插件画的东西
+      return el && !el.closest("button, a, input, textarea, img, [role=button], .cx-plugin-body") ? { x, y } : null;
+    });
+    if (pt) {
+      await page.mouse.click(pt.x, pt.y);
+      await sleep(300);
+      return;
+    }
+    await sleep(150);
+  }
+  throw new Error("找不到一块空地方来关掉点开的那一小块");
 }
 /** 现在开着的那个下拉菜单里的各项文字（正在淡出的那个不算） */
 const menuItems = page =>
@@ -662,10 +692,17 @@ async function run(title, fn) {
     for (const [who, page] of livePages) {
       if (!page || page.isClosed()) continue;
       try {
-        const name = `99-fail-${String(++failNo).padStart(2, '0')}-${who}`;
-        await page.screenshot({ path: path.join(SHOTS, name + '.png') });
+        // 先读侧栏，再截图：后台的标签页截不了图，侧栏上的字还读得到
         const side = await page.evaluate(() => [...document.querySelectorAll('.cx-conv-label')].map(e => e.innerText.replace(/\n/g, ' ')).join(' ｜ '));
-        say(`  （出错时的画面：${name}.png；${who} 的侧栏：${side || '（空的）'}）`);
+        const name = `99-fail-${String(++failNo).padStart(2, '0')}-${who}`;
+        let saved = false;
+        try {
+          await page.screenshot({ path: path.join(SHOTS, name + '.png') });
+          saved = true;
+        } catch {
+          /* 后台的标签页截不了图 */
+        }
+        say(`  （出错时的画面：${saved ? name + '.png' : '这个窗口在后台，没截到图'}；${who} 的侧栏：${side || '（空的）'}）`);
         if (process.env.DEBUG) {
           const net = await page.evaluate(() => (window.__net ?? []).slice(-45).map(e => e.join(' '))).catch(() => []);
           if (net.length) say(`  （${who} 的连接记录：${net.join('  ')}）`);
@@ -2015,7 +2052,7 @@ try {
       check(opacity.stored === '40' && opacity.label === '40%', '圆孔光圈的可见度可调，也存在本机（cngp_reveal_opacity）', JSON.stringify(opacity));
     }
     // 侧栏的空处点一下，收起那一块
-    await A.mouse.click(150, 650);
+    await dismissTool(A);
     await sleep(500);
     // 悬停：圆孔里是原文，光圈按设定的可见度亮；这块的位置和大小不变
     const mark = await lastStack('ai');
@@ -2049,7 +2086,7 @@ try {
       await A.mouse.click(t.x + t.w - 2, t.y + t.h / 2);
       await sleep(400);
     }
-    await A.mouse.click(150, 650);
+    await dismissTool(A);
     await sleep(500);
 
     // 图片：自己发的（带一句话）外面是 [image]，悬停才展开；别人发来的盖着，只能用圆孔看，点不开放大
@@ -2389,6 +2426,344 @@ try {
     }
   });
   // ================= 桌面端（照约定模拟） =================
+
+
+
+
+
+
+  // ================= 通知和未读（第 6 步） =================
+  // 装在页面里的探针（每个新文档一打开就装，赶在页面自己的脚本前面）：记下创建过的每一条系统通知、
+  // 应用角标的调用、提示音的每一个振荡器。函数在页面里跑，用不了脚本这边的变量。
+  function NOTIF_PROBE() {
+    const rec = (window.__notif = { made: [], badges: 0, tones: [] });
+    if (typeof Notification === 'function') {
+      const Orig = Notification;
+      window.Notification = new Proxy(Orig, {
+        construct(target, args) {
+          const n = new target(...args);
+          const [title, options = {}] = args;
+          rec.made.push({ title, body: options.body, tag: options.tag, icon: options.icon, silent: options.silent, requireInteraction: options.requireInteraction, n });
+          return n;
+        },
+      });
+    }
+    for (const name of ['setAppBadge', 'clearAppBadge']) {
+      try {
+        const orig = typeof navigator[name] === 'function' ? navigator[name].bind(navigator) : null;
+        Object.defineProperty(navigator, name, {
+          configurable: true,
+          value: (...a) => {
+            rec.badges++;
+            return orig ? orig(...a) : Promise.resolve();
+          },
+        });
+      } catch {
+        /* 定义不了就算了 */
+      }
+    }
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (AC && AC.prototype.createOscillator) {
+      const orig = AC.prototype.createOscillator;
+      AC.prototype.createOscillator = function () {
+        const osc = orig.call(this);
+        const freqs = [];
+        const set = osc.frequency.setValueAtTime.bind(osc.frequency);
+        osc.frequency.setValueAtTime = (v, t) => {
+          freqs.push(v);
+          return set(v, t);
+        };
+        osc.addEventListener('ended', () => rec.tones.push(freqs));
+        return osc;
+      };
+    }
+  }
+  // 模拟桌面壳挂在页面上的那个对象（约定见 desktop/INTEGRATION.md 第 4、5 节）：记下传过来的「有 / 没有」，留下通知被点击时的回调
+  function DESKTOP_FAKE() {
+    const desk = (window.__desk = { unread: [], click: null, off: false });
+    window.chatnogptDesktop = {
+      isDesktop: true,
+      platform: 'win32',
+      setUnread(has) {
+        desk.unread.push(has);
+      },
+      onNotificationClick(cb) {
+        desk.click = cb;
+        return () => {
+          desk.off = true;
+        };
+      },
+    };
+  }
+
+  await run('通知和未读：系统通知只写「你有一条新消息」、点了切到会话、标题不带数字、桌面端的未读', async () => {
+    const served = new URL(BASE);
+    /**
+     * 「在不在眼前」得是真的：这几个窗口都开在同一个浏览器上下文里（像同一个窗口里的几个标签页），
+     * 一个放到最前面，其余的就真的成了后台（页面不可见、没有焦点）。
+     * 可登录态存在本机的 localStorage 里，同一个地址只能登一个账号——所以每个窗口用不同的名字打开同一个服务端：
+     * 127.0.0.1、localhost、localhost 的子域名（浏览器把它们都解析到本机）。存储各是各的，服务端是同一个。
+     */
+    const at = host => (host === '127.0.0.1' ? `${served.protocol}//${served.host}` : `${served.protocol}//${host}:${served.port}`);
+    const shared = await browser.createBrowserContext();
+    /** 开一个装了探针的窗口。host：用哪个名字打开；grant：给这个名字的通知权限；desktop：模拟桌面壳；sound：提示音开着 */
+    const newProbe = async (who, host, { grant = false, desktop = false, sound = false } = {}) => {
+      const page = await shared.newPage();
+      await page.setViewport({ width: 1440, height: 900 });
+      watch(page, who);
+      await page.evaluateOnNewDocument(COVER_GUARD);
+      await page.evaluateOnNewDocument(NOTIF_PROBE);
+      if (desktop) await page.evaluateOnNewDocument(DESKTOP_FAKE);
+      livePages.set(who, page);
+      page.on('close', () => livePages.delete(who));
+      const origin = at(host);
+      if (grant) await shared.overridePermissions(origin, ['notifications']);
+      await page.goto(origin + '/', { waitUntil: 'domcontentloaded' });
+      if (sound) {
+        await page.evaluate(() => localStorage.setItem('cngp_sound', '1'));
+        await page.reload({ waitUntil: 'domcontentloaded' });
+      }
+      await until(page, () => !!document.querySelector('.cx-auth-form'), `${who}的登录页`);
+      return page;
+    };
+    const registerOn = async (page, name) => {
+      await clickReal(page, '.cx-auth .ant-segmented-item', '注册', '页签');
+      await sleep(900);
+      await fill(page, '.cx-auth-form input[autocomplete="username"]', name);
+      await page.type('.cx-auth-form input[type="password"]', 'password123');
+      await tap(page, '.cx-auth-submit');
+      await authed(page);
+      await sleep(1200);
+    };
+    /** 在「模型」里选中一个人，发一句（第一句发出去会话就建起来了） */
+    const sayTo = async (page, nick, text) => {
+      await tap(page, '[data-shot="model-trigger"]');
+      await until(page, () => !!document.querySelector('[data-shot="popup-model"]'), '模型面板');
+      await sleep(500); // 面板是弹出来的：等它停稳再点，不然会点到隔壁那一行
+      await clickReal(page, '.ant-dropdown-menu-item', nick, `选${nick}`, false);
+      // 点完认一下：欢迎页上写的就是「给某某发第一条消息」（面板没停稳就点会点到隔壁那一行，点错了在这里报出来）
+      await until(page, n => (document.querySelector('.cx-welcome')?.innerText ?? '').includes(`给 ${n} 发第一条消息`), `选中的是${nick}`, 5000, nick);
+      await until(page, () => !!document.querySelector('[data-shot="sender"] textarea'), '选好了');
+      await sleep(300);
+      await send(page, text);
+    };
+    const probeOf = page =>
+      page.evaluate(() => ({
+        made: window.__notif.made.map(({ n, ...rest }) => rest),
+        badges: window.__notif.badges,
+        tones: window.__notif.tones.slice(),
+        permission: typeof Notification === 'undefined' ? 'none' : Notification.permission,
+        title: document.title,
+        hidden: document.hidden,
+        focus: document.hasFocus(),
+      }));
+    /**
+     * 在页面里等一个条件成立。从脚本这边一遍遍地问：后台的标签页里不跑动画帧，
+     * 页面自己那种等法（靠动画帧）在后台不会醒
+     */
+    const waitIn = async (page, fn, what, timeout = 20000, ...args) => {
+      for (let i = 0; i < timeout / 250; i++) {
+        if (await page.evaluate(fn, ...args).catch(() => false)) return;
+        await sleep(250);
+      }
+      throw new Error(`等不到：${what}`);
+    };
+    /** 把这个窗口放到最前面（别的窗口就让开：不是被挡住，就是成了后台） */
+    const front = async page => {
+      await page.bringToFront();
+      await sleep(500);
+    };
+
+    // 先注册收消息的人，再注册发消息的人：发消息的人登录时拿到的名单里才有他们
+    const NN = '铃甲';
+    const NS = '铃乙';
+    const NT = '铃丙';
+    const NK = '壳甲';
+    const N = await newProbe('铃', '127.0.0.1', { grant: true, sound: true });
+    await registerOn(N, NN);
+    const K = await newProbe('壳', 'k.localhost', { grant: true, desktop: true });
+    await registerOn(K, NK);
+    const S = await newProbe('声', 'localhost');
+    await registerOn(S, NS);
+    const T = await newProbe('声二', 't.localhost');
+    await registerOn(T, NT);
+
+    // ---- 浏览器里：系统通知 ----
+    await front(N);
+    const n0 = await probeOf(N);
+    check(
+      n0.permission === 'granted' && n0.title === 'ChatNoGPT' && !(await N.evaluate(() => !!document.querySelector('[data-shot="notif-row"]'))),
+      '给了通知权限的窗口：登录那一下不用再问，欢迎页上没有「开启系统通知」那一行；标签页标题就是站名',
+      `${n0.permission}｜${n0.title}`,
+    );
+    await sayTo(S, NN, '先说一句');
+    await waitRow(N, NS);
+    await openConv(N, NS);
+    await waitCount(N, '先说一句', 1, '铃甲收到第一句');
+    await front(N);
+    const here = await N.evaluate(() => ({ hidden: document.hidden, focus: document.hasFocus() }));
+    const before1 = await probeOf(N);
+    await send(S, '眼前的这一条');
+    await waitCount(N, '眼前的这一条', 1, '铃甲收到（正看着）');
+    await sleep(800);
+    const n1 = await probeOf(N);
+    check(
+      !here.hidden && here.focus && n1.made.length === before1.made.length && n1.tones.length === before1.tones.length + 1,
+      '正看着这段会话、窗口有焦点：不弹通知，只响一声提示音',
+      `可见 ${!here.hidden}｜有焦点 ${here.focus}｜通知多了 ${n1.made.length - before1.made.length} 条｜提示音多了 ${n1.tones.length - before1.tones.length} 声`,
+    );
+    check(n1.tones.at(-1)?.join(',') === '880,660', '提示音是两声：880Hz → 660Hz', JSON.stringify(n1.tones.at(-1)));
+    const convNS = (await rowOf(N, NS)).replace('conv-', '');
+
+    // 人不在眼前（另一个窗口在最前面）：再来的消息要弹通知
+    await front(S);
+    const away = await N.evaluate(() => ({ hidden: document.hidden, focus: document.hasFocus() }));
+    await send(S, '不在眼前的一条');
+    await waitCount(N, '不在眼前的一条', 1, '铃甲收到（不在眼前）');
+    await sleep(800);
+    const n2 = await probeOf(N);
+    const last = n2.made.at(-1);
+    check(
+      away.hidden && n2.made.length === n1.made.length + 1 && last?.title === 'ChatNoGPT' && last?.body === '你有一条新消息' && last?.tag === `cngp-${convNS}` && last?.requireInteraction === true && last?.icon === '/icons/icon-192.png',
+      '人不在眼前时来了消息：弹一条系统通知——标题固定写 ChatNoGPT，正文固定写「你有一条新消息」，带着这个会话的 tag，常驻到点它为止',
+      JSON.stringify(last),
+    );
+    check(!JSON.stringify(n2.made).includes('不在眼前') && !JSON.stringify(n2.made).includes(NS), '通知里没有对方的名字，也没有那句话', JSON.stringify(n2.made.map(m => m.body)));
+    check(
+      n2.title === 'ChatNoGPT' && n2.badges === 0 && n2.tones.length === n1.tones.length + 1,
+      '标签页标题还是站名，前面不加「(1)」；没有去动浏览器的应用角标；提示音响了一声',
+      `${n2.title}｜角标 ${n2.badges} 次｜提示音多了 ${n2.tones.length - n1.tones.length} 声`,
+    );
+    await send(S, '又一条');
+    await waitCount(N, '又一条', 1, '铃甲收到第二条');
+    await sleep(600);
+    const n3 = await probeOf(N);
+    check(
+      n3.made.length === n2.made.length + 1 && n3.made.at(-1)?.tag === n3.made.at(-2)?.tag && n3.title === 'ChatNoGPT',
+      '同一个会话连着来两条：两条通知是同一个 tag，通知中心里只留一条；标题还是站名',
+      JSON.stringify(n3.made.slice(-2).map(m => m.tag)),
+    );
+
+    // 别的会话里来的消息（靠列表轮询发现：页面在后台时 15 秒一轮）：也弹，tag 是那个会话的
+    await front(T);
+    await sayTo(T, NN, '另一个会话的一句');
+    await waitIn(N, n => window.__notif.made.length >= n, '别的会话里来的消息也弹了通知', 30000, n3.made.length + 1);
+    const n4 = await probeOf(N);
+    check(
+      n4.made.at(-1)?.tag !== `cngp-${convNS}` && n4.made.at(-1)?.body === '你有一条新消息' && n4.made.at(-1)?.title === 'ChatNoGPT',
+      '别的会话里来了消息（页面在后台，靠列表轮询发现）：也弹通知，tag 是那个会话的',
+      JSON.stringify(n4.made.at(-1)),
+    );
+    // 点了通知：切到发通知的那个会话
+    const wasOn = (await textOf(N, '[data-shot="head-title"]')).trim();
+    await N.evaluate(() => {
+      window.__notif.made.at(-1).n.onclick();
+    });
+    await waitIn(N, name => document.querySelector('[data-shot="head-title"]')?.textContent.trim() === name, '点了通知以后切到了对应的会话', 10000, NT);
+    check(wasOn === NS, `点了通知：从「${wasOn}」切到「${NT}」，就是发通知的那个会话`);
+    await front(N);
+    await sleep(400);
+    await shot(N, '76c-a-notif-opened');
+
+    // ---- 开启通知的引导 ----
+    const G = await newProbe('引', 'g.localhost');
+    await registerOn(G, '引甲');
+    await front(G);
+    const g0 = await probeOf(G);
+    const row0 = await G.evaluate(() => (document.querySelector('[data-shot="notif-row"]')?.innerText ?? '').replace(/\s+/g, ' ').trim());
+    check(g0.permission !== 'granted' && row0.includes('开启系统通知'), '还没给通知权限、也没点过「暂不」：欢迎页的开场白下面有一行「开启系统通知」', `权限 ${g0.permission}｜${row0}`);
+    await shot(G, '76-a-notif-row');
+    await tap(G, '[data-shot="notif-enable"]');
+    await sleep(1200);
+    const g1 = await probeOf(G);
+    if (g1.permission === 'granted') {
+      check(!(await G.evaluate(() => !!document.querySelector('[data-shot="notif-row"]'))), '点「开启」、给了权限：那一行收起');
+    } else {
+      // 无头浏览器里问不出来：点「开启」等于被拒。装成应用的要去系统设置里开，浏览器里在地址栏左边
+      check(await G.evaluate(() => !!document.querySelector('[data-shot="notif-row"]')), '点「开启」但没给权限：那一行留着，等下次再开', `权限 ${g1.permission}`);
+      await waitToast(G, '通知已被', '被拒以后怎么说', 5000);
+      const deniedToast = await toastText(G);
+      check(/被浏览器拒绝|被拒绝/.test(deniedToast), '被拒了会提示怎么开（浏览器里：地址栏左侧的站点设置）', deniedToast);
+    }
+    await tap(G, '[data-shot="notif-later"]');
+    await until(G, () => !document.querySelector('[data-shot="notif-row"]'), '点「暂不」以后那一行收起', 5000);
+    check((await G.evaluate(() => localStorage.getItem('cngp_notif_banner'))) === '0', '点「暂不」：那一行收起，记在本机（cngp_notif_banner = 0）');
+    await G.reload({ waitUntil: 'domcontentloaded' });
+    await authed(G);
+    await sleep(1500);
+    check(!(await G.evaluate(() => !!document.querySelector('[data-shot="notif-row"]'))), '刷新以后那一行不再出来');
+    // 「个人设置」里那一行：写着现在的状态；给了权限以后写「已开启」
+    await G.click('[data-shot="account"]');
+    await clickText(G, '.ant-dropdown-menu-item', '个人设置', '账号菜单');
+    await until(G, () => !!document.querySelector('[data-shot="setting-notif"]'), '个人设置里的「系统通知」', 8000);
+    await sleep(500);
+    const rowNotif0 = await G.evaluate(() => (document.querySelector('[data-shot="setting-notif"]')?.innerText ?? '').replace(/\s+/g, ' ').trim());
+    check(/还没开启|被.*拒绝|不支持/.test(rowNotif0), '「个人设置」里有一行「系统通知」，没开的时候写着原因', rowNotif0.slice(0, 70));
+    await shot(G, '76b-a-notif-settings');
+    await G.keyboard.press('Escape');
+    await sleep(500);
+    await shared.overridePermissions(at('g.localhost'), ['notifications']);
+    await G.reload({ waitUntil: 'domcontentloaded' });
+    await authed(G);
+    await sleep(1200);
+    await G.click('[data-shot="account"]');
+    await clickText(G, '.ant-dropdown-menu-item', '个人设置', '账号菜单');
+    await until(G, () => !!document.querySelector('[data-shot="setting-notif"]'), '个人设置里的「系统通知」', 8000);
+    await sleep(500);
+    const grantedRow = await G.evaluate(() => (document.querySelector('[data-shot="setting-notif"]')?.innerText ?? '').replace(/\s+/g, ' ').trim());
+    check(grantedRow.includes('已开启') && grantedRow.includes('你有一条新消息'), '给了权限以后：「个人设置」里这一行写「已开启」，并说明通知里只写「你有一条新消息」', grantedRow.slice(0, 80));
+
+    // ---- 桌面端：照约定模拟 window.chatnogptDesktop ----
+    await front(K);
+    const desk0 = await K.evaluate(() => ({ calls: window.__desk.unread.slice(), click: typeof window.__desk.click }));
+    check(desk0.calls.length === 1 && desk0.calls[0] === false && desk0.click === 'function', '桌面端里：一进来先告诉壳「没有没看的」，并登记「通知被点击」的回调', JSON.stringify(desk0));
+    await front(S);
+    await sayTo(S, NK, '给壳的一句');
+    await waitIn(K, () => window.__desk.unread.length >= 2, '壳收到「有没看的」', 30000);
+    const desk1 = await K.evaluate(() => window.__desk.unread.slice());
+    check(desk1.at(-1) === true && desk1.every(v => typeof v === 'boolean'), '窗口不在眼前时来了消息：告诉壳「有没看的」。只传 true / false，不带数字', JSON.stringify(desk1));
+    await front(K);
+    await openConv(K, NS);
+    await waitCount(K, '给壳的一句', 1, '壳甲看到那句');
+    await waitIn(K, () => window.__desk.unread.at(-1) === false && window.__desk.unread.length >= 3, '看到以后传 false', 12000);
+    check(true, '人回到窗口、看到了：告诉壳「没有没看的」');
+    await front(S);
+    await send(S, '壳没看见的一句');
+    await waitCount(K, '壳没看见的一句', 1, '壳又收到一句');
+    await waitIn(K, () => window.__desk.unread.at(-1) === true, '又有没看的：传 true', 12000);
+    // 页面重新加载以后壳那边的状态是清零的：还有没看的，要再传一次
+    await K.reload({ waitUntil: 'domcontentloaded' });
+    await waitIn(K, () => !!document.querySelector('.cx-shell'), '壳的窗口重新加载以后进了主界面', 20000);
+    await sleep(2000);
+    const deskReload = await K.evaluate(() => window.__desk.unread.slice());
+    check(deskReload.length === 1 && deskReload[0] === true, '页面重新加载以后：还有没看的，一进来又传了一次 true', JSON.stringify(deskReload));
+    // 通知被点击：壳带着 tag 回来，页面打开对应的会话
+    await front(K);
+    await openConv(K, NS);
+    await waitCount(K, '壳没看见的一句', 1, '壳甲看到那句');
+    await waitIn(K, () => window.__desk.unread.at(-1) === false, '看到了：传 false', 12000);
+    await sayTo(T, NK, '壳的第二段会话');
+    await waitRow(K, NT);
+    await openConv(K, NT);
+    await waitCount(K, '壳的第二段会话', 1, '壳甲看到另一段会话里的消息');
+    const convKE = (await rowOf(K, NS)).replace('conv-', '');
+    await K.evaluate(tag => window.__desk.click({ title: 'ChatNoGPT', tag }), `cngp-${convKE}`);
+    await waitIn(K, name => document.querySelector('[data-shot="head-title"]')?.textContent.trim() === name, '壳的通知被点击：切到对应的会话', 10000, NS);
+    check(true, '通知被点击（壳带着 tag 回来）：页面切到对应的会话');
+    const kEnd = await probeOf(K);
+    const callsK = await K.evaluate(() => window.__desk.unread.slice());
+    check(
+      kEnd.tones.length === 0 && kEnd.badges === 0 && callsK.every((v, i) => i === 0 || v !== callsK[i - 1]),
+      '桌面端的窗口里：提示音关着就不出声；没去动应用角标；「有 / 没有」只在变的时候才传',
+      `提示音 ${kEnd.tones.length} 声｜角标 ${kEnd.badges} 次｜传了 ${callsK.length} 次：${callsK.join(',')}`,
+    );
+    for (const [who, page] of [['铃', N], ['声', S], ['声二', T], ['引', G]]) {
+      const p = await probeOf(page);
+      check(p.badges === 0 && p.title === 'ChatNoGPT', `${who}的窗口：没去动应用角标，标题一直是站名`, `${p.title}｜角标 ${p.badges} 次`);
+    }
+    for (const page of [N, K, S, T, G]) await page.close();
+  });
+
   await run('桌面端（照约定模拟标记）：真玻璃、拖动区、给系统按钮让位', async () => {
     const tokenA = await A.evaluate(() => localStorage.getItem('cngp_token'));
     const openDesktop = async query => {
@@ -2936,7 +3311,7 @@ try {
     await openTool(A, 'tool-effort');
     await clickReal(A, '.ant-segmented-item', '最高', '思考强度');
     await until(A, () => document.querySelector('.cx-work')?.getAttribute('data-effort') === 'max', '最高档', 8000);
-    await A.mouse.click(150, 650);
+    await dismissTool(A);
     await sleep(600);
     const cover = await A.evaluate(() => {
       const s = document.querySelector('.cx-plugin-body .cx-secure');
@@ -2966,7 +3341,7 @@ try {
     await openTool(A, 'tool-effort');
     await clickReal(A, '.ant-segmented-item', '关闭', '思考强度');
     await until(A, () => document.querySelector('.cx-work')?.getAttribute('data-effort') === 'off', '关掉', 8000);
-    await A.mouse.click(150, 650);
+    await dismissTool(A);
     await sleep(500);
     const plainAgain = await A.evaluate(() => {
       const s = document.querySelector('.cx-plugin-body .cx-secure');
@@ -3180,7 +3555,7 @@ try {
     await openTool(A, 'tool-effort');
     await clickReal(A, '.ant-segmented-item', '最高', '思考强度');
     await until(A, () => document.querySelector('.cx-work')?.getAttribute('data-effort') === 'max', '最高档', 8000);
-    await A.mouse.click(150, 650);
+    await dismissTool(A);
     await sleep(600);
     const wordCover = await A.evaluate(() => {
       const body = document.querySelector('.cx-plugin-body');
@@ -3213,7 +3588,7 @@ try {
     await openTool(A, 'tool-effort');
     await clickReal(A, '.ant-segmented-item', '关闭', '思考强度');
     await until(A, () => document.querySelector('.cx-work')?.getAttribute('data-effort') === 'off', '关掉', 8000);
-    await A.mouse.click(150, 650);
+    await dismissTool(A);
     await sleep(500);
     const wordPlain = await A.evaluate(() => {
       const s = document.querySelector('.cx-plugin-body .uc-word');

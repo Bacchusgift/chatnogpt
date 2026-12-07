@@ -8,6 +8,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { App as AntApp, Button, Input, Segmented, Spin, Tooltip } from 'antd';
 import { LockOutlined, RobotOutlined, SyncOutlined } from '@ant-design/icons';
 import { login, register, retryEnter, sessionInfo, signOut, suggestName } from '../../store/real/session';
+import { askNotifPermission } from '../../store/real/notify';
 
 type Tab = 'login' | 'register';
 
@@ -50,6 +51,8 @@ export function AuthPage() {
     if (password.length > 64) return setError('密码最多 64 位');
     setError('');
     setBusy(true);
+    // 趁着这一次点击（浏览器只认用户手势里的请求）顺便问一句要不要系统通知；已经问过、或者已经给了权限就不会再问
+    askNotifPermission();
     try {
       if (tab === 'login') {
         await login(filled, password);

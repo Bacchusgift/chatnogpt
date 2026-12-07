@@ -7,6 +7,7 @@ import {
 import { ACCENTS, type AccentId } from '../../theme/tokens';
 import { ModalTitle, useModal } from '../ui/ModalTitle';
 import { signOut } from '../../store/real/session';
+import { notifDeniedText, notifState, requestNotif, type NotifState } from '../../store/real/notify';
 import { convName } from '../chat/display';
 
 /** 修改会话标题：只影响自己看到的标题。 */
@@ -107,15 +108,36 @@ export function ConfirmHost() {
   return null;
 }
 
-/** 个人设置：通知、提示音、思考伪装、归档列表、安装到桌面。 */
+/** 个人设置：系统通知、提示音、思考伪装、归档列表、安装到桌面。 */
 export function SettingsModal() {
   const open = useModal('settings');
+  const { message } = AntApp.useApp();
   const sound = app.use(s => s.sound);
   const effort = app.use(s => s.effort);
   const revealOpacity = app.use(s => s.revealOpacity);
   const accent = app.use(s => s.accent);
   const convs = app.use(s => s.convs);
   const archived = convs.filter(c => c.archived);
+  // 系统通知现在是什么状态：给浏览器要过权限以后会变，所以记在组件里
+  const [notif, setNotif] = useState<NotifState>(() => notifState());
+  const notifDesc =
+    notif === 'granted'
+      ? '已开启。不在窗口前时来的消息会提醒你，通知里只写「你有一条新消息」。'
+      : notif === 'denied'
+        ? notifDeniedText()
+        : notif === 'unsupported'
+          ? '当前浏览器不支持系统通知'
+          : '还没开启。开启以后，不在窗口前时来的消息会提醒你。';
+  const enableNotif = async () => {
+    const res = await requestNotif();
+    setNotif(notifState());
+    if (res.ok) {
+      app.set({ notifBanner: false });
+      message.success('系统通知已开启');
+    } else {
+      message.warning(res.text ?? notifDeniedText());
+    }
+  };
 
   return (
     <Modal
@@ -129,6 +151,17 @@ export function SettingsModal() {
       className="cx-modal"
     >
       <div className="cx-settings">
+        <div className="cx-setting-row" data-shot="setting-notif">
+          <span className="cx-setting-main">
+            <span className="cx-setting-name">系统通知</span>
+            <span className="cx-setting-desc">{notifDesc}</span>
+          </span>
+          {notif === 'granted' ? (
+            <Tag variant="filled" className="cx-mini-tag">已开启</Tag>
+          ) : notif === 'default' ? (
+            <Button onClick={() => void enableNotif()} data-shot="setting-notif-enable">开启</Button>
+          ) : null}
+        </div>
         <div className="cx-setting-row">
           <span className="cx-setting-main">
             <span className="cx-setting-name">新消息提示音</span>

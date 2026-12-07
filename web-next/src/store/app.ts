@@ -60,3 +60,5 @@ export const setPrefill = impl.setPrefill;
 
 // 只有真实数据才用得到的几样：登录、往上翻更早的消息、输入时告诉别人、搜群成员
 export { session, loadOlderMessages, sendTyping, searchUsers, refreshBots };
+// 系统通知：现在是什么状态、怎么去要权限、被拒了怎么说（MIGRATION.md 4.3）
+export { notifState, requestNotif, notifDeniedText, askNotifPermission } from './real/notify';

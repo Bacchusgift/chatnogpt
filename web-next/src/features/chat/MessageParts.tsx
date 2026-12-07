@@ -14,7 +14,9 @@ import {
 import type { Msg } from '../../store/types';
 import {
   app, editMessage, recallMessage, sendQuoteReply, setVote, startReply, toggleReaction,
+  requestNotif, notifDeniedText,
 } from '../../store/app';
+import { prefs } from '../../lib/settings';
 import { typingRateFor } from '../../lib/typing';
 import { imageSize, useImageUrl } from '../../api/images';
 import { coverTextFor, ownCoverText } from '../../lib/coverLines';
@@ -453,36 +455,38 @@ export function OwnEditBox({ msg, convId }: { msg: Msg; convId: string }) {
 // ---------- 开启系统通知的引导 ----------
 
 /**
- * 第一次进来时，在消息流末尾（或欢迎页的开场白下面）放一行小字。
+ * 第一次进来时（还没开系统通知、也没点过「暂不」），在消息流末尾（或欢迎页的开场白下面）放一行小字。
  * 不再做成一条横幅压在输入框正上方——那是视线落点。
  */
 export function NotifRow() {
   const { message } = App.useApp();
   const enable = async () => {
-    if (!('Notification' in window)) {
-      message.warning('当前浏览器不支持系统通知');
-      return;
-    }
-    const permission = await Notification.requestPermission();
-    if (permission === 'granted') {
+    const res = await requestNotif();
+    if (res.ok) {
       app.set({ notifBanner: false });
       message.success('系统通知已开启');
     } else {
-      message.warning('通知已被浏览器拒绝：请在地址栏左侧站点设置里允许通知后刷新');
+      // 装成应用的要去系统设置里开；浏览器里在地址栏左边
+      message.warning(res.text ?? notifDeniedText());
     }
   };
   return (
     <div className="cx-sysrow" data-shot="notif-row">
       <BellOutlined />
       <span>开启系统通知，新消息第一时间提醒你</span>
-      <Button type="link" size="small" onClick={enable} data-shot="notif-enable">开启</Button>
+      <Button type="link" size="small" onClick={() => void enable()} data-shot="notif-enable">开启</Button>
       <Button
         type="text"
         size="small"
         shape="circle"
         icon={<CloseOutlined />}
         aria-label="暂不开启"
-        onClick={() => app.set({ notifBanner: false })}
+        data-shot="notif-later"
+        onClick={() => {
+          // 点过「暂不」以后不再出来（存在本机，和旧界面同一个键）
+          prefs.setNotifDismissed(true);
+          app.set({ notifBanner: false });
+        }}
       />
     </div>
   );
