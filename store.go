@@ -38,6 +38,21 @@ type User struct {
 	DisabledPlugins []string `json:"disabled_plugins,omitempty"`
 	// IsBot 机器人账号：没有口令、拿不到 token，由服务端的回复器代为发言
 	IsBot bool `json:"is_bot,omitempty"`
+	// SignupSeq 第几个注册的（从 1 起；升级以前的老账号在文件里是 0，在数据库里是升级那一刻补上的编号）。
+	// 「最早注册的账号是管理员」靠它定：注册时间只记到秒，同一秒里注册的两个按时间分不出先后。
+	// 只加不减：老程序不认识这个字段，照样读写。
+	SignupSeq int64 `json:"signup_seq,omitempty"`
+}
+
+// signUpBefore a 是不是比 b 注册得早：先看注册时间（秒），同一秒里看第几个注册的，都一样才比 id。
+func signUpBefore(a, b *User) bool {
+	if a.CreatedAt != b.CreatedAt {
+		return a.CreatedAt < b.CreatedAt
+	}
+	if a.SignupSeq != b.SignupSeq {
+		return a.SignupSeq < b.SignupSeq
+	}
+	return a.ID < b.ID
 }
 
 // Bot 是机器人的档案。机器人同时是一个 IsBot 的 User：名字、会话、成员、消息、

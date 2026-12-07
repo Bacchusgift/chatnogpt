@@ -51,6 +51,10 @@ type fileConv struct {
 }
 
 func newFileStore(dir string) (*fileStore, error) {
+	// 数据目录不在就建出来（只给运行程序的那个人读写）：不然 data.json 是悄悄写不进去的，providers.json 直接保存不了
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
 	fs := &fileStore{dir: dir, d: &fileData{
 		Users: map[string]*User{}, ByName: map[string]string{}, ByNick: map[string]string{},
 		Tokens: map[string]string{}, ConvByCode: map[string]string{}, Convs: map[string]*fileConv{},
@@ -184,6 +188,17 @@ func (s *fileStore) nicknameTaken(name string) bool {
 
 // ---- users & auth ----
 
+// nextSignupSeqLocked 下一个注册序号：到目前为止最大的那个加一（需持锁）。老账号没有序号（0），不碍事。
+func (s *fileStore) nextSignupSeqLocked() int64 {
+	maxSeq := int64(0)
+	for _, u := range s.d.Users {
+		if u != nil && u.SignupSeq > maxSeq {
+			maxSeq = u.SignupSeq
+		}
+	}
+	return maxSeq + 1
+}
+
 func (s *fileStore) CreateUser(username, nickname, password string) (*User, string, error) {
 	username = strings.ToLower(strings.TrimSpace(username))
 	nickname = strings.TrimSpace(nickname)
@@ -198,7 +213,7 @@ func (s *fileStore) CreateUser(username, nickname, password string) (*User, stri
 	if s.nicknameTaken(nickname) {
 		return nil, "", ErrNickTaken
 	}
-	u := &User{ID: newID(), Username: username, Nickname: nickname, CreatedAt: now()}
+	u := &User{ID: newID(), Username: username, Nickname: nickname, CreatedAt: now(), SignupSeq: s.nextSignupSeqLocked()}
 	u.Salt, u.Hash = hashPassword(password)
 	s.d.Users[u.ID] = u
 	s.d.ByName[username] = u.ID
@@ -368,7 +383,7 @@ func (s *fileStore) Register(name, password string) (*User, string, error) {
 		}
 		slug = slug[:cut] + "-" + randSuffix(4)
 	}
-	u := &User{ID: newID(), Username: slug, Nickname: name, CreatedAt: now()}
+	u := &User{ID: newID(), Username: slug, Nickname: name, CreatedAt: now(), SignupSeq: s.nextSignupSeqLocked()}
 	u.Salt, u.Hash = hashPassword(password)
 	s.d.Users[u.ID] = u
 	s.d.ByName[slug] = u.ID

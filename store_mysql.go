@@ -157,6 +157,8 @@ var dbMigrations = []struct{ what, sql string }{
 	// v2.8.0：机器人自带哪个供应商的哪个模型（provider.go）
 	{"机器人用的供应商", "ALTER TABLE bots ADD COLUMN provider_id CHAR(12) NOT NULL DEFAULT ''"},
 	{"机器人用的模型", "ALTER TABLE bots ADD COLUMN model VARCHAR(200) NOT NULL DEFAULT ''"},
+	// v2.8.0：第几个注册的。「最早注册的账号是管理员」靠它定（注册时间只记到秒）。自增：老程序插账号不点这一列，照样写
+	{"注册顺序", "ALTER TABLE users ADD COLUMN signup_seq BIGINT NOT NULL AUTO_INCREMENT UNIQUE"},
 }
 
 // OpenStore connects to MariaDB and makes sure the schema exists.

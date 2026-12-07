@@ -373,27 +373,32 @@ func TestProviderAdmins(t *testing.T) {
 	}
 }
 
-// 注册时间只记到秒：同一秒里注册的两个账号，id 排在前面的算早。
-// （单独一个测试：数据库模式下 testStore 开的是同一个库，Fresh 会清表，不能放在正用着那个库的测试里）
+// 注册时间只记到秒：同一秒里连着注册一串账号，最早的一定是头一个注册的，和 id 的先后无关
+// （没配 CHATNOGPT_ADMINS 时管理员就是它）。单独一个测试：数据库模式下 testStore 开的是同一个库，Fresh 会清表。
 func TestEarliestUserSameSecond(t *testing.T) {
 	fresh := testStore(t)
-	ux, _, err := fresh.Register("same-a", "password123")
-	if err != nil {
-		t.Fatal(err)
+	const n = 12
+	ids := make([]string, 0, n)
+	for i := 0; i < n; i++ {
+		u, _, err := fresh.Register(fmt.Sprintf("same-%02d", i), "password123")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, u.ID)
 	}
-	uy, _, err := fresh.Register("same-b", "password123")
-	if err != nil {
-		t.Fatal(err)
+	sortedDesc := true
+	for i := 1; i < len(ids); i++ {
+		if ids[i] > ids[i-1] {
+			sortedDesc = false
+		}
 	}
-	want := ux.ID
-	if uy.ID < ux.ID {
-		want = uy.ID
+	if sortedDesc {
+		t.Log("这一回 id 正好是倒着排的：换一个角度也成立——按 id 排最先的不是头一个注册的，而 EarliestUser 还是它")
 	}
-	if e := fresh.EarliestUser(); e == nil || e.ID != want {
-		t.Fatalf("同一秒里注册的：%s、%s，最早的是 %v，要的是 %s", ux.ID, uy.ID, e, want)
+	if e := fresh.EarliestUser(); e == nil || e.ID != ids[0] {
+		t.Fatalf("同一秒里连着注册 %d 个，最早注册的是 %s（头一个），EarliestUser 给的是 %v", n, ids[0], e)
 	}
-	// 机器人账号不算（它的 owner 才算）
-	// 没有任何真人账号时返回 nil，不慌
+	// 机器人账号不算（它比 owner 晚注册，本来也排不到前面）；一个人都没有时返回 nil，不慌
 	empty := testStore(t)
 	if e := empty.EarliestUser(); e != nil {
 		t.Fatalf("一个人都没有的时候 EarliestUser = %v", e)

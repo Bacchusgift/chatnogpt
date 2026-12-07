@@ -163,7 +163,7 @@ func (s *fileStore) SetDefaultModel(d *DefaultModel) error {
 	return s.saveProvidersLocked()
 }
 
-// EarliestUser 最早注册的真人账号。注册时间只记到秒：同一秒里注册的两个按 id 的先后定。
+// EarliestUser 最早注册的真人账号（先后的定法见 signUpBefore）。
 func (s *fileStore) EarliestUser() *User {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -172,7 +172,7 @@ func (s *fileStore) EarliestUser() *User {
 		if u == nil || u.IsBot {
 			continue
 		}
-		if first == nil || u.CreatedAt < first.CreatedAt || (u.CreatedAt == first.CreatedAt && u.ID < first.ID) {
+		if first == nil || signUpBefore(u, first) {
 			first = u
 		}
 	}

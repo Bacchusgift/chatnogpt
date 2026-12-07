@@ -134,12 +134,13 @@ func (s *dbStore) SetDefaultModel(d *DefaultModel) error {
 	return err
 }
 
-// EarliestUser 最早注册的真人账号。注册时间只记到秒：同一秒里注册的两个按 id 的先后定。
+// EarliestUser 最早注册的真人账号：先看注册时间（秒），同一秒里看第几个注册的（signup_seq），都一样才比 id。
+// 升级以前的老账号：升级那一刻数据库给它们按行序补了编号——同一秒里注册的老账号，先后只能按那个编号算。
 func (s *dbStore) EarliestUser() *User {
 	var u User
 	var disabled sql.NullString
 	err := s.db.QueryRow(`SELECT id, username, nickname, salt, hash, created_at, COALESCE(disabled_plugins,''), COALESCE(is_bot,0)
-		FROM users WHERE COALESCE(is_bot,0)=0 ORDER BY created_at, id LIMIT 1`).
+		FROM users WHERE COALESCE(is_bot,0)=0 ORDER BY created_at, signup_seq, id LIMIT 1`).
 		Scan(&u.ID, &u.Username, &u.Nickname, &u.Salt, &u.Hash, &u.CreatedAt, &disabled, &u.IsBot)
 	if err != nil {
 		return nil
