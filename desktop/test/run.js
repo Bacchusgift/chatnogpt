@@ -60,7 +60,9 @@ function runScenario(name) {
       let summary = { ok: false, checks: [], shots: [], error: `进程退出码 ${code}` };
       if (fs.existsSync(file)) summary = JSON.parse(fs.readFileSync(file, 'utf8'));
       const failed = summary.checks.filter(c => !c.ok);
-      console.log(`\n[${name}] ${summary.ok ? '通过' : '未通过'}：${summary.checks.length - failed.length}/${summary.checks.length} 项`);
+      const skipped = summary.info && summary.info.skipped;
+      console.log(`\n[${name}] ${skipped ? '跳过' : summary.ok ? '通过' : '未通过'}：${summary.checks.length - failed.length}/${summary.checks.length} 项`);
+      if (skipped) console.log(`  跳过的原因：${skipped}`);
       for (const c of summary.checks) console.log(`  ${c.ok ? 'PASS' : 'FAIL'}  ${c.name}${c.ok ? '' : `  ← ${c.detail}`}`);
       for (const shot of summary.shots || []) console.log(`  截图  ${shot}`);
       if (summary.error) console.log(`  ERROR ${summary.error}`);
