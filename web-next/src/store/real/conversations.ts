@@ -5,7 +5,7 @@
 
 import { api, errMsg } from '../../api/http';
 import { toast } from '../../lib/toast';
-import { app, activeConv, notePeople, patchConv, putConv, sessionId, settle, viewing, OK, FAIL } from './state';
+import { app, activeConv, listEditsNow, noteListEdit, notePeople, patchConv, putConv, sessionId, settle, viewing, OK, FAIL } from './state';
 import { loadModels } from './directory';
 import { avatarOf, type ApiConvDetail, type ApiConvSummary } from './format';
 import { bindOpenFresh, closeSocket, loadOlder, markRead, openInMessages, pruneStale } from './messages';
@@ -83,8 +83,16 @@ export function refreshConvs(): Promise<void> {
   const my = sessionId();
   refreshing = (async () => {
     try {
-      const d = await api<{ conversations: ApiConvSummary[] }>('/api/conversations');
-      if (my !== sessionId()) return;
+      // 取列表的这段时间里本地改过列表（置顶、归档、删除、记已读……）的话，回来的这一份是改动以前的：
+      // 不拿它盖掉刚做的改动，马上再取一次（最多三次）。
+      // 不这样的话，刚归档的那一行会被晚到的旧列表放回来，一直到下一轮（最多 5 秒）才又收起来
+      let d: { conversations: ApiConvSummary[] };
+      for (let attempt = 0; ; attempt++) {
+        const edits = listEditsNow();
+        d = await api<{ conversations: ApiConvSummary[] }>('/api/conversations');
+        if (my !== sessionId()) return;
+        if (edits === listEditsNow() || attempt >= 3) break;
+      }
       const s = app.get();
       const listed = (d.conversations ?? []).map(toConv);
       for (const c of listed) newborn.delete(c.id);
@@ -380,6 +388,7 @@ export async function togglePin(id: string): Promise<Gate> {
   const conv = app.get().convs.find(c => c.id === id);
   if (!conv) return FAIL('');
   const next = !conv.pinned;
+  noteListEdit();
   patchConv(id, c => ({ ...c, pinned: next }));
   try {
     await api(`/api/conversations/${encodeURIComponent(id)}/pin`, { method: next ? 'PUT' : 'DELETE' });
@@ -393,6 +402,7 @@ export async function togglePin(id: string): Promise<Gate> {
 }
 
 export async function setArchived(id: string, archived: boolean): Promise<Gate> {
+  noteListEdit();
   patchConv(id, c => ({ ...c, archived }));
   try {
     await api(`/api/conversations/${encodeURIComponent(id)}/archive`, { method: archived ? 'PUT' : 'DELETE' });
@@ -409,6 +419,7 @@ export async function setArchived(id: string, archived: boolean): Promise<Gate> 
 export async function deleteConversation(id: string): Promise<Gate> {
   try {
     await api(`/api/conversations/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    noteListEdit();
     app.set(s => ({
       convs: s.convs.filter(c => c.id !== id),
       modal: null,
@@ -428,6 +439,7 @@ export async function renameConversation(id: string, title: string): Promise<Gat
   try {
     await api(`/api/conversations/${encodeURIComponent(id)}`, { method: 'PATCH', body: { title } });
     // 改过标题的私聊从此显示标题，不再显示对方的名字（见 features/chat/display.ts）
+    noteListEdit();
     patchConv(id, c => ({ ...c, title, titleCustom: true }));
     app.set({ modal: null });
     // 万一新标题和默认的一模一样（那等于没改），下一轮列表会把它纠正回来
@@ -442,6 +454,7 @@ export async function renameConversation(id: string, title: string): Promise<Gat
 export async function moveConversation(id: string, projectId: string | undefined): Promise<Gate> {
   try {
     await api(`/api/conversations/${encodeURIComponent(id)}/project`, { method: 'PUT', body: { project_id: projectId ?? '' } });
+    noteListEdit();
     patchConv(id, c => ({ ...c, projectId }));
     return OK;
   } catch (e) {

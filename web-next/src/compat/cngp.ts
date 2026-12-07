@@ -219,7 +219,7 @@ export function secureBlock(text: string, opts: { tag?: string; key?: string; cl
   real.textContent = String(text ?? '');
   const cover = document.createElement('div');
   cover.className = 'cx-cover cx-secure-cover';
-  cover.textContent = coverTextFor(key);
+  cover.textContent = secureCoverText(key, String(text ?? ''));
   wrap.append(real, cover);
   // 插件重画面板会换掉旧的节点。攒多了就把已经不在页面上的丢掉
   if (secureBlocks.size > 200) for (const el of secureBlocks) if (!el.isConnected) secureBlocks.delete(el);
@@ -227,6 +227,26 @@ export function secureBlock(text: string, opts: { tag?: string; key?: string; cl
   wrap.classList.toggle('is-covered', app.get().effort === 'max');
   attachFlashlight(wrap);
   return wrap;
+}
+
+/** 这么短以内的秘密内容（一个词、一句话）密文截成和它一样长；更长的（一段谜面）照旧用整段文稿 */
+const SECURE_SHORT_RUNES = 80;
+
+/**
+ * 伪装块用的密文。短的秘密内容——谁是卧底里自己的词就一两个词——密文按原文一行一行截成一样长：
+ * 不然整段文稿有七八行、词只有一行，块被撑得很高，鼠标停上去圆孔里多半是空的。
+ * 还是只由 key 决定：同一个块每次画出来密文都一样。
+ */
+function secureCoverText(key: string, text: string): string {
+  const lengths = text.split('\n').map(line => Array.from(line).length);
+  if (lengths.reduce((a, b) => a + b, 0) > SECURE_SHORT_RUNES) return coverTextFor(key);
+  const source = Array.from(coverTextFor(key) + coverTextFor(key + '-') + coverTextFor(key + '--'));
+  let at = 0;
+  return lengths.map(n => {
+    const out = source.slice(at, at + n).join('');
+    at += n;
+    return out;
+  }).join('\n');
 }
 
 /** 开关变了：所有还挂在页面上的伪装块跟着盖住 / 露出 */

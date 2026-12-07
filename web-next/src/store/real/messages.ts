@@ -15,7 +15,7 @@ import { thoughtsOf } from '../../lib/thought';
 import { flushPlayback, playerFailed, playerSettled, playerTyping, takeReply } from './playback';
 import { notifyIncoming } from './notify';
 import { toast } from '../../lib/toast';
-import { app, listAppend, listPatch, notePeople, patchConv, sessionId, viewing, uniq, OK, FAIL, findMsg } from './state';
+import { app, listAppend, listPatch, noteListEdit, notePeople, patchConv, sessionId, viewing, uniq, OK, FAIL, findMsg } from './state';
 import { RECALLED, toMsg, type ApiMessage } from './format';
 import type { Conv, Gate, HistoryState, Msg } from '../types';
 
@@ -661,6 +661,7 @@ export function sendTyping(text: string) {
 /** 把一段会话记成已读（界面上已经先清成 0 了，这里只是告诉服务端）。半秒内的合并成一次。 */
 export function markRead(convId: string, force = false) {
   if (!force && !app.get().convs.some(c => c.id === convId && c.unread)) return;
+  noteListEdit(); // 刚记成已读：正在路上的那一轮列表带着旧的未读数，回来时不该把圆点带回来
   readConv = convId;
   if (readTimer) return;
   readTimer = window.setTimeout(() => {

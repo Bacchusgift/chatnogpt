@@ -154,16 +154,20 @@ export function SidebarBody({ inDrawer = false }: { inDrawer?: boolean }) {
   // 和机器人的对话里有没读的：底部「机器人」图标上点一个小圆点
   const botUnread = app.use(s => s.convs.some(c => !c.archived && c.unread && isBotChat(c)));
 
-  // 和机器人的对话单独成一组，排在最上面；其余分组里不再出现它们
+  // 和机器人的对话单独成一组，排在最上面；其余分组里不再出现它们。
+  // 每一组里面按最后一条消息的时间排（和服务端同一个规矩：新的在前；一样新的保持服务端给的先后）。
+  // 顺序只照服务端给的话，页面 5 秒才取一次列表：新会话刚发了第一句，那一行要等下一轮才从底下跳到最上面，
+  // 跳的那一下还会把它右边的菜单带走。现在自己消息的回声一到（那一行就有了「上一条」），它马上排上去。
   const groups = useMemo(() => {
     const live = convs.filter(c => !c.archived);
+    const byRecency = (list: Conv[]) => [...list].sort((a, b) => (b.lastMsg?.ts ?? 0) - (a.lastMsg?.ts ?? 0));
     return {
-      botChats: live.filter(c => isBotChat(c)),
-      pinned: live.filter(c => c.pinned && !isBotChat(c)),
-      rooms: live.filter(c => c.kind === 'room' && !c.pinned),
-      loose: live.filter(c => c.kind !== 'room' && !c.pinned && !c.projectId && !isBotChat(c)),
+      botChats: byRecency(live.filter(c => isBotChat(c))),
+      pinned: byRecency(live.filter(c => c.pinned && !isBotChat(c))),
+      rooms: byRecency(live.filter(c => c.kind === 'room' && !c.pinned)),
+      loose: byRecency(live.filter(c => c.kind !== 'room' && !c.pinned && !c.projectId && !isBotChat(c))),
       // 置顶了的不再在它的项目里重复出现（一段会话在列表里只出现一次）
-      byProject: Object.fromEntries(projects.map(p => [p.id, live.filter(c => c.projectId === p.id && !c.pinned)])),
+      byProject: Object.fromEntries(projects.map(p => [p.id, byRecency(live.filter(c => c.projectId === p.id && !c.pinned))])),
       archived: convs.filter(c => c.archived),
     };
   }, [convs, projects, bots]);

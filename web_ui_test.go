@@ -384,7 +384,11 @@ func TestMainSiteIsTheOnlyUI(t *testing.T) {
 		}
 	}
 
-	// ?_site= 调试入口照旧只换入口页（它引用的文件不带这个参数，一直是这么出的，见 TestSiteSkinsAreServedWhole）
+	// ?_site= 调试入口有意只换入口页，这一点保持现状。
+	// 皮肤是按主机名出的（frontendForRequest 先认主机名），入口页里写的又是根路径（/style.css、/app.js），不带这个参数，
+	// 所以带 ?_site= 打开时它引用的那几个文件在主站上是 404（TestLegacyUIFilesAreGone 盯着这个），页面加载不完整。
+	// 要补上，得按 Referer 或者路径前缀去认皮肤，那就动到了五套皮肤的出法，收益只是本地调试方便一点——不值得。
+	// 本地要看皮肤：用主机名（sites.example.json 里那几个域名，或者在 hosts 里指到本机），见 TestSiteSkinsAreServedWhole。
 	for _, site := range []string{"play", "mall", "news", "work", "dev"} {
 		if got := uiGet(t, base, "GET", "/?_site="+site, ""); got.status != http.StatusOK || !bytes.Equal(got.body, mustReadSite(t, "sites/"+site+"/index.html")) {
 			t.Errorf("GET /?_site=%s did not serve the %s skin", site, site)

@@ -126,8 +126,20 @@ export function patchConv(id: string, fn: (c: Conv) => Conv) {
   });
 }
 
+/**
+ * 本地改过会话列表就加一：置顶、归档、删除、改标题、归进项目、记已读、刚建出来的会话。
+ * 取列表的请求发出去以后这个数变了，回来的那一份就是改动以前的——会话那一层不拿它盖掉刚做的改动
+ * （见 conversations.ts 的 refreshConvs）。不然刚置顶 / 刚归档的那一行会被晚到的旧列表盖回去，一直到下一轮（最多 5 秒）。
+ */
+let listEdits = 0;
+export const noteListEdit = () => {
+  listEdits++;
+};
+export const listEditsNow = () => listEdits;
+
 /** 把一段会话放进列表（已经在里面就不动）。 */
 export function putConv(conv: Conv) {
+  noteListEdit();
   app.set(s => (s.convs.some(c => c.id === conv.id) ? {} : { convs: [conv, ...s.convs] }));
 }
 
