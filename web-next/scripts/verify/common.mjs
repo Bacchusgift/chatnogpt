@@ -61,16 +61,33 @@ async function waitPort(port) {
  * 也可以返回 { status, content, delay }：status 不是 200 就照那个状态码回（看「模型没回上话」），
  * delay 是这一次「生成」要多久（毫秒）。
  * delay 是默认的「生成」时长，用来看「处理中」这类中间状态。
+ * models 是 GET …/models 回的名单（「模型供应商」那一页的「获取模型」「测试连接」要用；默认只有一个 fake-model-id）。
+ * 请求要带的密钥是 key（默认 sk-test-fake）；带错了回 401，并把它原样写回报错——真的网关有时会这样，看服务端会不会把密钥带回页面。
  */
-export async function startFakeLLM({ delay = 0, reply } = {}) {
+export async function startFakeLLM({ delay = 0, reply, models = ['fake-model-id'], key = 'sk-test-fake' } = {}) {
   let calls = 0;
+  let probes = 0; // …/models 被问了几次（「获取模型」「测试连接」各一次）
+  /** 到目前为止每个 chat/completions 请求用的是哪个模型、带的是哪把密钥 */
+  const seen = [];
   const server = http.createServer((req, res) => {
     let raw = '';
     req.on('data', c => { raw += c; });
     req.on('end', () => {
+      if (req.method === 'GET' && req.url.replace(/\/+$/, '').endsWith('/models')) {
+        probes++;
+        res.setHeader('Content-Type', 'application/json');
+        if (req.headers.authorization !== `Bearer ${key}`) {
+          res.statusCode = 401;
+          res.end(JSON.stringify({ error: { message: `Incorrect API key provided: ${String(req.headers.authorization ?? '').replace(/^Bearer /, '')}` } }));
+          return;
+        }
+        res.end(JSON.stringify({ object: 'list', data: models.map(id => ({ id })) }));
+        return;
+      }
       calls++;
       let body = {};
       try { body = JSON.parse(raw); } catch {}
+      seen.push({ model: body.model, auth: req.headers.authorization ?? '', at: Date.now() });
       let text = '这是假模型的回复';
       let status = 200;
       let wait = typeof delay === 'function' ? delay(calls) : delay;
@@ -97,7 +114,7 @@ export async function startFakeLLM({ delay = 0, reply } = {}) {
   });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   const port = server.address().port;
-  return { baseURL: `http://127.0.0.1:${port}/v1`, calls: () => calls, close: () => server.close() };
+  return { baseURL: `http://127.0.0.1:${port}/v1`, key, calls: () => calls, modelProbes: () => probes, requests: () => seen.slice(), close: () => server.close() };
 }
 
 /**
@@ -131,5 +148,5 @@ export async function startApp({ binary, llm, displayName, extraArgs = [], port 
   };
   process.on('exit', stop);
   await waitPort(port);
-  return { base: `http://127.0.0.1:${port}`, port, dir, stop, exited };
+  return { base: `http://127.0.0.1:${port}`, port, dir, binary, stop, exited };
 }

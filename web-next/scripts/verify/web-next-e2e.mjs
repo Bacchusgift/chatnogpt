@@ -2,7 +2,8 @@
  * 主站的验收：用无头 Chrome 开几个窗口，像真人一样点——注册登录、互发消息、刷新、断网再连、
  * 发送失败、图片、编辑撤回引用回应、翻历史、会话菜单、机器人、群聊；
  * 伪装播放、思考伪装·最高档；插件门面（三个账号，真实加载插件脚本）；通知、个人设置；
- * 旧界面下线以后的收尾（根路径直接是新界面、装过旧界面的浏览器怎么升级上来）；五套皮肤。桌面和手机都截图。
+ * 旧界面下线以后的收尾（根路径直接是新界面、装过旧界面的浏览器怎么升级上来）；五套皮肤；
+ * 模型供应商（在一个没有 llm.json 的站点上走，假网关由脚本自己起）。桌面和手机都截图。
  *
  *   node scripts/verify/web-next-e2e.mjs                 # 自己 go build，再起假模型和临时服务端
  *   BIN=/path/to/chatnogpt node scripts/verify/web-next-e2e.mjs
@@ -14,7 +15,8 @@
  *
  * 也可以让 Go 测试来带着跑（那时服务端和假模型都由测试起，假模型是 httptest 的，还会先铺几段日期不同的会话）：
  *   CHATNOGPT_E2E_NEXT=1 go test -timeout 30m -run TestWebNextEndToEnd .
- * 这种情况下脚本从环境变量里拿已经起好的服务端（BASE），自己不再起。
+ * 这种情况下脚本从环境变量里拿已经起好的服务端（BASE），自己不再起；
+ * 模型供应商那一段还要 BASE_NO_LLM：一个没有 llm.json、和它共用数据的第二个服务端。
  *
  * 需要本机装了 Chrome 或 Edge。每一项都通过、并且几个窗口都没有脚本错误和 4xx/5xx 请求时，退出码是 0。
  */
@@ -60,6 +62,10 @@ const check = (ok, what, detail = '') => {
 // ---------- 自己起服务端（没有现成的时） ----------
 let llm = null;
 let app = null;
+// 「模型供应商」那一段：没有 llm.json 的第二个服务端（Go 测试带着跑时由测试起），和两个假网关（总是脚本自己起）
+let app2 = null;
+let gw = null;
+let gw2 = null;
 if (!GIVEN) {
   // 服务端的输出跟着截图放在一起（app-stderr.log）：它要是中途崩了，崩在哪一行只有这里看得到
   process.env.APP_LOG = process.env.APP_LOG || path.join(SHOTS, 'app-stderr.log');
@@ -424,6 +430,56 @@ async function waitRowOnTop(page, rowSel, what = '这一行排到最上面', tim
   }
   throw new Error(`等不到：${what}`);
 }
+/**
+ * 扣住下一轮会话列表：响应其实已经从服务端回来了，只是先不交给页面（只扣一次，放开以后 fetch 就恢复原样）。
+ * 用来查「列表请求还在路上的时候做的改动，会不会被晚到的旧列表盖回去」。
+ */
+async function holdNextList(page) {
+  await page.evaluate(() => {
+    const orig = window.fetch;
+    const hold = (window.__listHold = { armed: true, held: false, release: null, released: false, stale: null });
+    window.fetch = async function (input, init) {
+      const url = typeof input === 'string' ? input : input.url;
+      const res = await orig.apply(this, arguments);
+      if (hold.armed && typeof url === 'string' && /\/api\/conversations(\?|$)/.test(url)) {
+        hold.armed = false;
+        hold.stale = await res.clone().json().catch(() => null); // 它带回来的是「扣下那一刻」的列表
+        hold.held = true;
+        await new Promise(resolve => {
+          hold.release = resolve;
+        });
+        hold.released = true;
+      }
+      return res;
+    };
+  });
+}
+
+const listHeld = page => until(page, () => !!window.__listHold?.held, '等到一轮被扣着的列表', 9000);
+const releaseList = page => page.evaluate(() => {
+  window.__listHold.release?.();
+});
+
+/**
+ * 放开被扣着的那一轮列表以后，盯一会儿（3 秒）某一行是不是一直在某个组里（或者一直不在列表里：want 为空串）。
+ * 晚到的旧列表要是把本地的改动盖回去了，那一行会挪走 / 回来，一直到下一轮列表（5 秒）才恢复——这里盯得住。
+ */
+async function rowStays(page, rowSel, want) {
+  await releaseList(page);
+  await sleep(400); // 让那份旧列表落下来
+  let bad = '';
+  for (let i = 0; i < 30; i++) {
+    const info = await rowInfo(page, rowSel).catch(() => undefined);
+    const group = info?.group ?? '';
+    if (want ? group !== want : !!info) {
+      bad = want ? `挪去了「${group || '不在了'}」` : '又回来了';
+      break;
+    }
+    await sleep(100);
+  }
+  return bad;
+}
+
 /** 侧栏那一行现在的样子：组名、相对天数、摘要、未读点、处理中 */
 async function rowInfo(page, rowSel) {
   return page.evaluate(sel => {
@@ -524,6 +580,43 @@ async function rowMenu(page, rowSel, itemText) {
   await page.evaluate(sel => document.querySelector(sel)?.closest('.ant-conversations-item')?.querySelector('.ant-conversations-menu-icon')?.click(), rowSel);
   await clickReal(page, '.ant-dropdown-menu-item', itemText, '会话菜单');
 }
+/**
+ * 「鼠标移上去：圆孔里才是原文」真的查一遍，不写死通过。selector 是那个伪装块。
+ *  ① 鼠标停在原文第一行的中间，圆孔亮了；
+ *  ② 这一行竖着整个落在圆孔里（圆心是鼠标，半径见 --cngp-hole）；原文短（一个词）的话横着也落在圆孔里（wholeInside）；
+ *  ③ 悬停前后各截一张「圆孔正中盖到的那一块」：像素真的换了（字从密文换成了原文）。
+ * 比像素时相差不到 60 的不算：光圈那一点淡淡的亮不该被当成字。以前词语块被七八行密文撑得很高、圆孔落在空处，按这个查法就是红的。
+ * 返回 { changed, wholeInside }。
+ */
+async function checkHole(page, selector, what) {
+  const facts = await page.evaluate(s => {
+    const el = document.querySelector(s);
+    const range = document.createRange();
+    range.selectNodeContents(el.querySelector('.cx-real'));
+    const line = [...range.getClientRects()].find(r => r.width > 0 && r.height > 0);
+    const hole = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--cngp-hole')) || 140;
+    return { line: { left: line.left, top: line.top, right: line.right, bottom: line.bottom }, hole };
+  }, selector);
+  const cx = (facts.line.left + facts.line.right) / 2;
+  const cy = (facts.line.top + facts.line.bottom) / 2;
+  const R = facts.hole / 2;
+  // 只截圆孔正中、肯定盖得到的那一块（半径的 0.55 以内），上下比字多出 3 像素
+  const clip = {
+    x: Math.max(0, cx - R * 0.55), y: Math.max(0, facts.line.top - 3), width: R * 1.1, height: facts.line.bottom - facts.line.top + 6,
+  };
+  const dpr = await page.evaluate(() => devicePixelRatio);
+  const before = await page.screenshot({ clip });
+  await page.mouse.move(cx, cy, { steps: 6 });
+  await until(page, s => document.querySelector(s)?.classList.contains('is-reveal'), '圆孔亮了', 5000, selector);
+  const after = await page.screenshot({ clip });
+  const changed = changedRatio(readPNG(before), readPNG(after), { x0: 0, y0: 0, x1: clip.width * dpr, y1: clip.height * dpr }, 60);
+  const line = facts.line;
+  const lineFits = line.top >= cy - R && line.bottom <= cy + R;
+  const wholeInside = lineFits && line.left >= cx - R && line.right <= cx + R;
+  check(lineFits && changed > 0.03, what, `原文那一行${lineFits ? '落在圆孔里' : '没有整个落进圆孔'}，那一块 ${(changed * 100).toFixed(1)}% 的像素换了`);
+  return { changed, wholeInside };
+}
+
 /** 一条消息气泡在屏幕上的位置。role 是 own（自己的）或 ai（别人的） */
 const bubbleRect = (page, role, text) =>
   page.evaluate(
@@ -695,8 +788,8 @@ const confirmOk = async (page, text) => {
   await clickReal(page, '.ant-modal-confirm-btns .ant-btn', text, '确认框');
   await sleep(400);
 };
-async function register(page, name, who) {
-  await page.goto(BASE + '/', { waitUntil: 'domcontentloaded' });
+async function register(page, name, who, base = BASE) {
+  await page.goto(base + '/', { waitUntil: 'domcontentloaded' });
   await until(page, () => !!document.querySelector('.cx-auth-form'), '登录页');
   await clickText(page, '.cx-auth .ant-segmented-item', '注册', '页签');
   await sleep(900); // 切到「注册」时会自动建议一个模型名，等它填完
@@ -1521,11 +1614,22 @@ try {
     await A.mouse.click(700, 300);
     await sleep(500);
     // 置顶：从项目那一组挪到置顶一组，列表里只出现一次
+    // 这一轮列表请求还在路上的时候置顶：晚到的旧列表（那一行还没置顶）不该把它挪回去
+    await holdNextList(A);
+    await listHeld(A);
     await rowMenu(A, row, '置顶');
     await until(A, sel => document.querySelector(sel)?.closest('.ant-conversations')?.previousElementSibling?.querySelector('.cx-side-section-title')?.textContent.trim().startsWith('置顶'), '这一行挪到置顶一组', 5000, row);
     const pinned = await rowInfo(A, row);
     const copies = await A.evaluate(sel => document.querySelectorAll(sel).length, row);
     check(!!pinned && pinned.group === '置顶' && copies === 1, '会话菜单里「置顶」：这一行挪到置顶一组，列表里只出现一次', `${pinned?.group}，出现 ${copies} 次`);
+    // 被扣着的那一份列表是置顶以前取的：放开以后它回来了，那一行不该被它挪回去
+    const pinBad = await rowStays(A, row, '置顶');
+    const staleSaysUnpinned = await A.evaluate(sel => {
+      const key = sel.match(/conv-([^"]+)/)?.[1];
+      const list = window.__listHold?.stale?.conversations ?? [];
+      return !list.some(c => c.id === key && c.pinned_at);
+    }, row);
+    check(!pinBad && staleSaysUnpinned, '置顶的时候有一轮列表正在路上：晚到的旧列表（那时还没置顶）没有把这一行挪回去', pinBad || '这一行一直在「置顶」里');
     check(pinned?.time === '今天', '这一行右上角写的是「今天」，不是几点几分', `${pinned?.time}`);
     // 改标题：私聊没改过标题时显示的是对方的名字；改过以后显示标题
     const beforeRename = await rowInfo(A, row);
@@ -1572,12 +1676,19 @@ try {
     await until(A, sel => document.querySelector(sel)?.querySelector('.cx-conv-name')?.textContent === '上线检查', '侧栏里换成新标题', 8000, row);
     check((await A.$eval('[data-shot="head-title"]', e => e.innerText.trim())) === '上线检查', '「修改标题」：侧栏和顶栏都换成新标题（只有自己看得到）');
     await shot(A, '25-a-sidebar-pinned-renamed');
-    // 归档
-    await sleep(600);
+    // 归档。这一轮列表请求还在路上的时候归档：晚到的旧列表（那一行还在）不该把它放回来
+    await holdNextList(A);
+    await listHeld(A);
     await rowMenu(A, row, '归档');
     // 它从列表里收起来（等到它收起为止，不按固定的时间等）
     await until(A, name => ![...document.querySelectorAll('.cx-conv-label')].some(e => (e.querySelector('.cx-conv-name')?.textContent ?? '').includes(name)), '归档的那一行收起来', 8000, '上线检查');
     check((await rowOf(A, '上线检查')) === null, '「归档」：从列表里收起来');
+    const archiveBad = await rowStays(A, row, '');
+    const staleHasRow = await A.evaluate(sel => {
+      const key = sel.match(/conv-([^"]+)/)?.[1];
+      return (window.__listHold?.stale?.conversations ?? []).some(c => c.id === key && !c.archived_at);
+    }, row);
+    check(!archiveBad && staleHasRow, '归档的时候有一轮列表正在路上：晚到的旧列表（那一行还在）没有把它放回来', archiveBad || '这一行一直没再出现');
     await tap(A, '.cx-archive-toggle');
     await sleep(400);
     check((await rowOf(A, '上线检查')) !== null, '点「归档」能展开，它还在里面');
@@ -1694,7 +1805,7 @@ try {
     await fill(A, '.cx-bot-form input[placeholder^="名字"]', BOT);
     await fill(A, '.cx-bot-form input[placeholder^="显示在名册"]', '验收用的机器人');
     const shown = await textOf(A, '[data-shot="bot-model"]');
-    check(shown === MODEL_NAME && (await A.$$('.cx-bot-form .ant-select')).length === 0, '新建机器人：模型一栏只显示后端给的 model_name，是一个不能选的框', shown);
+    check(shown === `站点默认（${MODEL_NAME}）` && (await A.$('.cx-bot-form .ant-select')).length === 1, '新建机器人：「模型」是一个下拉，不选就是「站点默认（后端给的 model_name）」', shown);
     const note = await A.evaluate(() => [...document.querySelectorAll('.cx-bot-form .cx-form-note')].map(e => e.textContent.trim()).join('/'));
     check(note === '在群里被 @ 或被引用时，它会回应。', '群聊说明只有一句', note);
     await shot(A, '31-a-bot-new');
@@ -1720,7 +1831,7 @@ try {
       selects: (await A.$$('.cx-bot-panel .ant-select')).length,
       title: await textOf(A, '.cx-bot-panel .cx-drawer-title'),
     };
-    check(panel.model === MODEL_NAME && panel.selects === 0 && panel.title === '机器人设置', '创建者看到的是「机器人设置」：能改资料，模型一栏只显示名字', JSON.stringify(panel));
+    check(panel.model === `站点默认（${MODEL_NAME}）` && panel.selects === 1 && panel.title === '机器人设置', '创建者看到的是「机器人设置」：能改资料；「模型」可以换，现在是「站点默认（模型名）」', JSON.stringify(panel));
     await shot(A, '33-a-bot-settings');
   });
 
@@ -3244,6 +3355,7 @@ try {
     await until(A, () => !!document.querySelector('.cx-pick-row'), '「新建会话」的面板');
     await clickText(A, '.cx-pick-row', NAME_B, '候选里的乙', false);
     await until(A, () => /发第一条消息/.test(document.querySelector('.cx-welcome')?.innerText ?? ''), '欢迎页', 20000);
+    const tSent = Date.now();
     await send(A, '设置里归档用的会话');
     await waitCount(A, '设置里归档用的会话', 1, '发出去');
     let archivedID = '';
@@ -3253,7 +3365,16 @@ try {
       if (!archivedID) await sleep(300);
     }
     if (!archivedID) throw new Error('列表里没找到刚建的那段会话');
-    // 刚发了第一句：等下一轮列表把这一行排到最上面（见 waitRowOnTop），再去点它右边的菜单
+    // 刚发了第一句：自己消息的回声一到，这一行就有了「上一条」，马上排到私聊的最上面——不用等下一轮列表（5 秒）。
+    // 只给它 1.5 秒：要是还得等列表，这会儿多半还没排上去
+    let toppedFast = false;
+    try {
+      await waitRowOnTop(A, `[data-shot="conv-${archivedID}"]`, '这一行排到最上面', 1500);
+      toppedFast = true;
+    } catch {
+      /* 下面照实报 */
+    }
+    check(toppedFast && Date.now() - tSent < 4000, '新会话刚发了第一句：那一行马上排到最上面，不用等下一轮列表', `发出去以后 ${Date.now() - tSent} 毫秒`);
     await waitRowOnTop(A, `[data-shot="conv-${archivedID}"]`);
     await rowMenu(A, `[data-shot="conv-${archivedID}"]`, '归档');
     await sleep(700);
@@ -3897,9 +4018,7 @@ try {
     });
     check(cover.covered && cover.realHidden && !cover.answerShown && cover.cipher.length > 20, '最高档：面板里的谜底是密文，原文藏在一层里（旧界面这里是明文）；面板没有重画，跟着开关走', cover.cipher.slice(0, 26));
     await shot(A, '83-a-soup-cover');
-    await A.mouse.move(cover.x, cover.y, { steps: 6 });
-    await until(A, () => document.querySelector('.cx-plugin-body .cx-secure')?.classList.contains('is-reveal'), '圆孔亮了', 5000);
-    check(true, '鼠标移上去：圆孔里才是谜底');
+    await checkHole(A, '.cx-plugin-body .cx-secure', '鼠标移上去：圆孔里才是谜底');
     await shot(A, '84-a-soup-cover-hover');
     await A.mouse.move(700, 832);
     await sleep(300);
@@ -4136,17 +4255,23 @@ try {
         covered: s.classList.contains('is-covered'),
         realHidden: getComputedStyle(real).visibility === 'hidden',
         cipher: s.querySelector('.cx-cover').textContent,
+        word,
+        realH: real.getBoundingClientRect().height,
+        coverH: s.querySelector('.cx-cover').getBoundingClientRect().height,
         wordShown: shown.includes(real.textContent),
         plainNodes: [...body.querySelectorAll('*')].filter(n => n.children.length === 0 && n.textContent.trim() === word).length,
         x: r.left + Math.min(80, r.width / 2),
         y: r.top + r.height / 2,
       };
     });
-    check(wordCover.covered && wordCover.realHidden && !wordCover.wordShown && wordCover.cipher.length > 20 && wordCover.plainNodes === 1, '最高档：面板上的词语是密文，原文藏在一层里，面板别处也没有明文写着这个词', wordCover.cipher.slice(0, 26));
+    check(
+      wordCover.covered && wordCover.realHidden && !wordCover.wordShown && wordCover.plainNodes === 1 && Math.abs(wordCover.coverH - wordCover.realH) <= 2 && wordCover.cipher.length === wordCover.word.length,
+      '最高档：面板上的词语是密文，原文藏在一层里，面板别处也没有明文写着这个词；密文和词一样长，块只有一行那么高',
+      `密文 ${wordCover.cipher.length} 个字、词 ${wordCover.word.length} 个字；密文层高 ${Math.round(wordCover.coverH)}、原文层高 ${Math.round(wordCover.realH)}`,
+    );
     await shot(A, '87a-uc-cover');
-    await A.mouse.move(wordCover.x, wordCover.y, { steps: 6 });
-    await until(A, () => document.querySelector('.cx-plugin-body .uc-word')?.classList.contains('is-reveal'), '圆孔亮了', 5000);
-    check(true, '鼠标移上去：圆孔里才是自己的词');
+    const wordHole = await checkHole(A, '.cx-plugin-body .uc-word', '鼠标移上去：圆孔里才是自己的词');
+    check(wordHole.wholeInside, '块没有被长密文撑高：整个词都落在圆孔里');
     await shot(A, '87a2-uc-cover-hover');
     await A.mouse.move(700, 832);
     await sleep(300);
@@ -4908,6 +5033,885 @@ try {
     }
   });
 
+  // ================= 模型供应商 =================
+  /**
+   * 这一段在一个没有 llm.json 的站点上走——线上现在就是那样（服务器上没有这个文件，机器人一直是关着的）。
+   * 上面各段用的服务端带着 llm.json（-llm 那条老路照常，不能因为它改），所以另起一个：
+   *   - Go 测试带着跑：测试再起一个，和主服务端共用同一份数据（环境变量 BASE_NO_LLM）；
+   *   - 脚本自己起：同一个二进制、新的临时数据目录，不带 -llm。
+   * 假网关由脚本自己起（只在 127.0.0.1 上，密钥都是假的）：一个只返回一个模型——
+   * 添加供应商 → 获取模型（一个）→ 保存 → 它成为站点默认 → 建一个不选模型的机器人 → 它回复，回复来自这个模型。
+   */
+  const KEY = 'sk-test-0001'; // 「演示网关」的（共享，成为站点默认）
+  const KEY2 = 'sk-test-0002'; // 「自用接口」的（不共享）
+  const WRONG = 'sk-test-wrong-0009'; // 故意填错的：对方会把整把密钥回显在报错里
+  const PBOT = '供应商机器人';
+  const PBOT_B = '乙建的机器人';
+  let BASE2 = process.env.BASE_NO_LLM || ''; // 第二个服务端
+  let A2;
+  let B2;
+  let M2;
+  let tokA2 = '';
+  let tokB2 = '';
+  /** 这一段里管理接口回给页面的原文和页面控制台的输出：事后在里面找密钥 */
+  const seen = { bodies: [], console: [] };
+  const KEYS = [KEY, KEY2, WRONG];
+  /** 这段文字里有没有带着哪一把密钥（原样、URL 编码、JSON 转义都算） */
+  const leaksKey = text => KEYS.some(k => [k, encodeURIComponent(k), JSON.stringify(k).slice(1, -1)].some(form => text.includes(form)));
+  /** 哪一份里带着密钥：头一份的开头，报错时给人看 */
+  const leakIn = list => {
+    const hit = list.find(t => leaksKey(t));
+    return hit ? hit.slice(0, 80) : '';
+  };
+  const newProviderPage = async (who, mobile = false) => {
+    const page = await newPage(who, mobile);
+    page.on('console', m => seen.console.push(m.text()));
+    page.on('response', async r => {
+      if (!/\/api\/(providers|bots|me)(\/|\?|$)/.test(r.url())) return;
+      try {
+        seen.bodies.push(await r.text());
+      } catch {
+        /* 正文已经读不到了 */
+      }
+    });
+    return page;
+  };
+  /** 用第二个服务端上的某个账号发一个请求；回包的原文留一份（找密钥用） */
+  const api2 = async (token, method, path, body) => {
+    const res = await fetch(`${BASE2}${path}`, {
+      method,
+      headers: { Authorization: 'Bearer ' + token, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const raw = await res.text();
+    seen.bodies.push(raw);
+    let json = {};
+    try {
+      json = JSON.parse(raw);
+    } catch {
+      /* 不是 JSON */
+    }
+    return { status: res.status, json, raw };
+  };
+  const tokenOf = page => page.evaluate(() => localStorage.getItem('cngp_token'));
+  const loginSecond = async (page, name) => {
+    await page.goto(BASE2 + '/', { waitUntil: 'domcontentloaded' });
+    await until(page, () => !!document.querySelector('.cx-auth-form'), '第二个服务端的登录页');
+    await fillLogin(page, name, 'password123');
+    await page.click('.cx-auth-submit');
+    await authed(page);
+    await sleep(800);
+  };
+  /** 头一回进第二个服务端：Go 测试带着跑时它和主服务端共用数据，账号已经有了，登录；脚本自己起的那个是空的，注册一个（甲最早注册，就是管理员） */
+  const enterSecond = (page, name, who) => (GIVEN ? loginSecond(page, name) : register(page, name, who, BASE2));
+  /** 第二个服务端上，某个机器人在这段对话里说了几句（按消息根节点上的发送者数，同 botSays） */
+  const saysOf = (page, botId) => page.evaluate(id => [...document.querySelectorAll('.cx-msg-ai')].filter(e => e.classList.contains('cx-from-' + id)).length, botId);
+  /** 打开着的那个「模型」下拉里有什么：分组的名字和各个选项，按先后 */
+  const dropdownOptions = page =>
+    page.evaluate(() =>
+      [
+        ...document.querySelectorAll(
+          '.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-group, .ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option',
+        ),
+      ]
+        .filter(e => e.getClientRects().length > 0)
+        .map(e => (e.classList.contains('ant-select-item-group') ? '组：' : '') + e.textContent.replace(/\s+/g, ' ').trim()),
+    );
+  /** 一块区域在屏幕上有多宽，页面有没有被撑出横向滚动 */
+  const fitsWidth = (page, selector) =>
+    page.evaluate(s => {
+      const el = document.querySelector(s);
+      const r = el?.getBoundingClientRect();
+      return { w: r ? Math.round(r.width) : 0, vw: innerWidth, page: document.documentElement.scrollWidth > innerWidth + 1, inner: !!el && el.scrollWidth > el.clientWidth + 1 };
+    }, selector);
+  /** 从「个人设置」里的「模型供应商」那一行进抽屉（管理员） */
+  const openProvidersFromSettings = async page => {
+    await tap(page, '[data-shot="account"]');
+    await clickText(page, '.ant-dropdown-menu-item', '个人设置', '账号菜单');
+    await until(page, () => !!document.querySelector('[data-shot="setting-providers"]'), '个人设置里的「模型供应商」', 8000);
+    await sleep(300);
+    await tap(page, '[data-shot="setting-providers-open"]');
+    await until(page, () => !!document.querySelector('[data-shot="providers-list"]'), '模型供应商的抽屉', 8000);
+    await sleep(500);
+  };
+  /**
+   * 删除前的确认框：框里的话，顺便给它的「删除」那颗按钮做个记号（待会儿真鼠标点它）。
+   * 不按类名找：页面上写着「确定删除」、又这么小的那一块就是它
+   */
+  const popconfirm = page =>
+    page.evaluate(() => {
+      const isDelete = b => b.textContent.replace(/\s+/g, '') === '删除';
+      // 确认框是 antd 的 .ant-popconfirm。不认这个类名的时候退一步：页面上写着「确定删除」、里面又有一颗「删除」按钮、还这么小的那一块
+      let box = [...document.querySelectorAll('.ant-popconfirm')].find(e => e.getClientRects().length > 0);
+      if (!box) {
+        box = [...document.querySelectorAll('div')]
+          .filter(e => /确定删除/.test(e.innerText) && [...e.querySelectorAll('button')].some(isDelete))
+          .sort((a, b) => a.innerText.length - b.innerText.length)[0];
+      }
+      const btn = box && [...box.querySelectorAll('button')].find(isDelete);
+      if (!btn) return null;
+      btn.setAttribute('data-e2e', 'confirm-ok');
+      // 框里说明后果的那一段（没有标题，也没有两颗按钮）
+      const desc = box.querySelector('.ant-popconfirm-description');
+      return (desc ? desc.textContent : box.innerText).replace(/\s+/g, ' ').trim();
+    });
+  /** 点某张卡片上的「删除」，等确认框出来，回框里的话 */
+  const askDelete = async (page, providerId) => {
+    await clickReal(page, `[data-shot="provider-${providerId}"] [data-shot="provider-delete"]`, '删除', '卡片上的「删除」');
+    let text = null;
+    for (let i = 0; i < 80 && !text; i++) {
+      text = await popconfirm(page);
+      if (!text) await sleep(100);
+    }
+    if (!text) throw new Error('等不到：删除前的确认框');
+    return text;
+  };
+  const confirmDelete = page => clickReal(page, '[data-e2e="confirm-ok"]', '删除', '确认删除');
+  /** 机器人设置面板现在看得见吗。关上以后它还留在页面里（只是看不见），不能按「有没有这个元素」判断 */
+  const panelShown = page =>
+    page.evaluate(() => {
+      const el = document.querySelector('.cx-bot-panel [data-shot="bot-save"]');
+      if (!el) return false;
+      const r = el.getBoundingClientRect();
+      const top = document.elementFromPoint(Math.min(Math.max(r.left + r.width / 2, 1), innerWidth - 1), Math.min(Math.max(r.top + r.height / 2, 1), innerHeight - 1));
+      return !!top && el.contains(top);
+    });
+  /** 打开创建者的「机器人设置」面板（开着就不动） */
+  const openBotPanel = async page => {
+    if (!(await panelShown(page))) await tap(page, '[data-shot="bot-avatar"]');
+    for (let i = 0; i < 80 && !(await panelShown(page)); i++) await sleep(100);
+    if (!(await panelShown(page))) throw new Error('等不到：机器人设置面板');
+    await sleep(500);
+  };
+  const modelField = page =>
+    page.evaluate(() => ({
+      shown: document.querySelector('[data-shot="bot-model"]')?.innerText.trim() ?? '',
+      selects: document.querySelectorAll('.cx-bot-form .ant-select').length,
+      desc: document.querySelector('[data-shot="bot-model-desc"]')?.textContent ?? '',
+    }));
+
+  await run('模型供应商：一个模型都没配的站点（没有 llm.json）', async () => {
+    if (GIVEN) {
+      if (!BASE2) throw new Error('Go 测试带着跑的时候要给出第二个服务端（BASE_NO_LLM，一个没有 llm.json 的）');
+    } else {
+      app2 = await startApp({ binary: app.binary, port: 18882 }); // 不带 -llm
+      BASE2 = app2.base;
+    }
+    gw = await startFakeLLM({ delay: 600, reply: fakeReply, models: ['only-model'], key: KEY });
+    gw2 = await startFakeLLM({ delay: 600, reply: fakeReply, models: ['private-model'], key: KEY2 });
+
+    // 管理员：机器人页上是「还没有配置模型」和「去配置」
+    A2 = await newProviderPage('甲·供应商');
+    await A2.bringToFront();
+    await enterSecond(A2, NAME_A, '甲');
+    tokA2 = await tokenOf(A2);
+    const me = await api2(tokA2, 'GET', '/api/me');
+    check(me.json.is_admin === true, '没有 llm.json 的站点上，甲是管理员（/api/me 的 is_admin）', `is_admin = ${me.json.is_admin}`);
+    const bots0 = await api2(tokA2, 'GET', '/api/bots');
+    const list0 = await api2(tokA2, 'GET', '/api/providers');
+    check(bots0.json.enabled === false && bots0.json.has_default === false, '一个模型都没配：机器人接口说现在没有能用的模型', JSON.stringify(bots0.json));
+    check(
+      (list0.json.providers ?? []).length === 0 && list0.json.default == null && list0.json.builtin == null && list0.json.has_default === false,
+      '管理员的供应商列表是空的：没有供应商、没有默认模型、没有内置来源',
+      list0.raw.slice(0, 100),
+    );
+    await tap(A2, '[data-shot="nav-bots"]');
+    await until(A2, () => !!document.querySelector('[data-shot="bots-no-model"]'), '机器人页上的「还没有配置模型」');
+    const notice = (await textOf(A2, '[data-shot="bots-no-model"]')).replace(/\s+/g, ' ');
+    check(
+      notice.includes('还没有配置模型') && !!(await A2.$('[data-shot="bots-configure"]')) && !(await A2.$('[data-shot="new-bot"]')),
+      '管理员打开机器人页：看到「还没有配置模型」和「去配置」，没有「新建机器人」',
+      notice.slice(0, 50),
+    );
+    await shot(A2, '60-p-no-model-desktop');
+
+    // 别人：没有入口，设置里没有那一行，调管理接口一律 403
+    B2 = await newProviderPage('乙·供应商');
+    await B2.bringToFront();
+    await enterSecond(B2, NAME_B, '乙');
+    tokB2 = await tokenOf(B2);
+    const meB = await api2(tokB2, 'GET', '/api/me');
+    check(meB.json.is_admin === false && !(await B2.$('[data-shot="nav-bots"]')), '乙不是管理员：侧栏里没有「机器人」的入口', `is_admin = ${meB.json.is_admin}`);
+    await tap(B2, '[data-shot="account"]');
+    await clickText(B2, '.ant-dropdown-menu-item', '个人设置', '账号菜单');
+    await until(B2, () => !!document.querySelector('[data-shot="setting-about"]'), '乙的个人设置', 8000);
+    await sleep(400);
+    const settingsB = (await textOf(B2, '.cx-settings')).replace(/\s+/g, ' ');
+    check(
+      !(await B2.$('[data-shot="setting-providers"]')) && !settingsB.includes('模型供应商') && !settingsB.includes('配置'),
+      '乙的个人设置里没有「模型供应商」这一行',
+      settingsB.slice(0, 60),
+    );
+    await shot(B2, '61-p-b-settings-desktop');
+    await closeOverlays(B2);
+    const denied = [];
+    for (const [method, path, body] of [
+      ['POST', '/api/providers', { name: '乙想加的', base_url: gw.baseURL, api_key: KEY }],
+      ['PATCH', '/api/providers/nope', { name: '乙想改的' }],
+      ['DELETE', '/api/providers/nope', null],
+      ['POST', '/api/providers/fetch-models', { base_url: gw.baseURL, api_key: KEY }],
+      ['POST', '/api/providers/test', { base_url: gw.baseURL, api_key: KEY }],
+      ['PUT', '/api/providers/default', { provider_id: 'nope', model: 'x' }],
+      ['DELETE', '/api/providers/default', null],
+    ]) {
+      const r = await api2(tokB2, method, path, body);
+      denied.push(`${method} ${path.slice('/api/providers'.length) || '/'} → ${r.status}`);
+    }
+    check(denied.every(s => s.endsWith('→ 403')), '乙调管理接口（新建、修改、删除、拉模型、测试连接、设默认、取消默认）：一律 403', denied.join('；'));
+    const shared0 = await api2(tokB2, 'GET', '/api/providers');
+    check(shared0.status === 200 && shared0.raw.trim() === '{"providers":[]}', '乙能用的只有「看得到哪些共享的供应商」这一种：现在是空的', shared0.raw);
+
+    // 手机上也是这句提示
+    M2 = await newProviderPage('机·供应商', true);
+    await M2.bringToFront();
+    await loginSecond(M2, NAME_A);
+    await tap(M2, '[data-shot="menu"]');
+    await until(M2, () => !!document.querySelector('.cx-side-drawer .cx-sidebar'), '手机的侧栏抽屉');
+    await sleep(600);
+    await tap(M2, '[data-shot="nav-bots"]');
+    await until(M2, () => !!document.querySelector('[data-shot="bots-no-model"]'), '手机上机器人页的提示');
+    await shot(M2, '80-m-no-model');
+  });
+
+  await run('模型供应商：添加 → 获取模型 → 测试连接 → 保存 → 成为站点默认 → 机器人用它回复', async () => {
+    await A2.bringToFront();
+    if (!(await A2.$('[data-shot="bots-no-model"]'))) {
+      await tap(A2, '[data-shot="nav-bots"]');
+      await until(A2, () => !!document.querySelector('[data-shot="bots-no-model"]'), '机器人页上的「还没有配置模型」', 8000);
+    }
+    // 从机器人页的「去配置」进来
+    await tap(A2, '[data-shot="bots-configure"]');
+    await until(A2, () => !!document.querySelector('[data-shot="providers-list"]'), '模型供应商的抽屉', 8000);
+    await sleep(500);
+    const empty = {
+      def: (await textOf(A2, '[data-shot="provider-default"]')).replace(/\s+/g, ' '),
+      body: (await textOf(A2, '[data-shot="providers-empty"]')).replace(/\s+/g, ' '),
+    };
+    check(empty.def.includes('站点默认模型') && empty.def.includes('还没有设置') && empty.body.includes('还没有添加供应商'), '抽屉里：站点默认模型「还没有设置」，还没有供应商', JSON.stringify(empty));
+    await shot(A2, '62-p-list-empty-desktop');
+
+    await tap(A2, '[data-shot="provider-add"]');
+    await until(A2, () => !!document.querySelector('[data-shot="provider-form"]'), '添加供应商的表单');
+    await sleep(400);
+    const keyBox = await A2.evaluate(() => {
+      const el = document.querySelector('[data-shot="provider-key"]');
+      return el ? { type: el.type, value: el.value } : null;
+    });
+    check(!!keyBox && keyBox.type === 'password' && keyBox.value === '', '「API 密钥」是密码框，打开时是空的', JSON.stringify(keyBox));
+    await fill(A2, '[data-shot="provider-name"]', '演示网关');
+    await fill(A2, '[data-shot="provider-url"]', gw.baseURL);
+    await fill(A2, '[data-shot="provider-key"]', KEY);
+
+    // 获取模型：这个网关只返回一个模型，拉回来就勾上了
+    const probes0 = gw.modelProbes();
+    await tap(A2, '[data-shot="provider-fetch"]');
+    await until(A2, () => !!document.querySelector('[data-shot="provider-fetch-result"]'), '「获取模型」的结果', 15000);
+    await sleep(300);
+    const fetched = await A2.evaluate(() => ({
+      note: document.querySelector('[data-shot="provider-fetch-result"]')?.textContent.trim() ?? '',
+      rows: [...document.querySelectorAll('[data-shot="provider-model-row"]')].map(r => ({
+        on: r.querySelector('input[type="checkbox"]')?.checked,
+        id: r.querySelector('.cx-prov-model-id')?.textContent.trim() ?? '',
+      })),
+      hint: [...document.querySelectorAll('[data-shot="provider-models"] .cx-field-desc')].map(e => e.textContent).join(' '),
+    }));
+    check(
+      fetched.note === '拉回来 1 个模型，都已勾上' &&
+        fetched.rows.length === 1 &&
+        fetched.rows[0].on === true &&
+        fetched.rows[0].id === 'only-model' &&
+        gw.modelProbes() === probes0 + 1,
+      '「获取模型」：服务端带着密钥去问网关，它只返回一个模型，拉回来 1 个，已经勾上',
+      JSON.stringify(fetched),
+    );
+    check(fetched.hint.includes('站点还没有默认模型：保存后，勾上的第一个模型会成为站点默认'), '表单里写明：站点还没有默认模型，保存后勾上的第一个模型成为站点默认', fetched.hint.slice(0, 90));
+
+    // 测试连接
+    await tap(A2, '[data-shot="provider-test-btn"]');
+    await until(A2, () => !!document.querySelector('[data-shot="provider-test-result"]'), '「测试连接」的结果', 15000);
+    const tested = (await textOf(A2, '[data-shot="provider-test-result"]')).trim();
+    check(/^连接成功：1 个模型，\d+ 毫秒$/.test(tested) && gw.modelProbes() === probes0 + 2, '「测试连接」：连接成功，1 个模型，写着耗时', tested);
+    await shot(A2, '63-p-add-form-desktop');
+
+    // 高级：同时生成数、超时、额外请求参数
+    await tap(A2, '[data-shot="provider-advanced"] .ant-collapse-header');
+    await sleep(600);
+    const adv = await A2.evaluate(() => {
+      const val = s => {
+        const el = document.querySelector(s);
+        return (el?.matches('input') ? el : el?.querySelector('input'))?.value;
+      };
+      return {
+        c: val('[data-shot="provider-concurrency"]'),
+        t: val('[data-shot="provider-timeout"]'),
+        sw: document.querySelector('[data-shot="provider-shared"] .ant-switch')?.getAttribute('aria-checked'),
+      };
+    });
+    check(adv.c === '1' && adv.t === '120' && adv.sw === 'true', '「高级」里同时生成数 1、超时 120 秒；新建的供应商默认共享', JSON.stringify(adv));
+    await shot(A2, '64-p-add-advanced-desktop');
+    await tap(A2, '[data-shot="provider-advanced"] .ant-collapse-header'); // 收回去
+    await sleep(400);
+
+    // 保存：站点原来没有默认模型，它的第一个模型成为默认
+    await tap(A2, '[data-shot="provider-save"]');
+    await until(A2, () => !document.querySelector('[data-shot="provider-form"]') && !!document.querySelector('[data-shot="providers-list"]'), '保存以后回到列表', 15000);
+    const toastSaved = await toastText(A2);
+    check(toastSaved.includes('站点原来没有默认模型，它的第一个模型已经成为站点默认'), '保存以后的提示：站点原来没有默认模型，它的第一个模型已经成为站点默认', toastSaved);
+    const list1 = await api2(tokA2, 'GET', '/api/providers');
+    const p1 = (list1.json.providers ?? [])[0];
+    state.p1 = p1?.id ?? '';
+    check(
+      (list1.json.providers ?? []).length === 1 &&
+        p1?.name === '演示网关' &&
+        p1?.api_key_hint === '••••0001' &&
+        p1?.has_key === true &&
+        p1?.shared === true &&
+        p1?.models?.length === 1 &&
+        p1.models[0].id === 'only-model' &&
+        p1.models[0].is_default === true &&
+        p1?.options?.concurrency === 1 &&
+        p1?.options?.timeout_sec === 120,
+      '保存以后（管理接口）：名称、密钥只给末四位「••••0001」、共享、一个模型且是默认、同时生成数 1、超时 120 秒',
+      JSON.stringify(p1),
+    );
+    check(
+      list1.json.default?.provider_id === state.p1 && list1.json.default?.model === 'only-model' && list1.json.has_default === true && list1.json.builtin == null,
+      '它成了站点默认模型',
+      JSON.stringify(list1.json.default),
+    );
+    const shown1 = await A2.evaluate(id => {
+      const card = document.querySelector(`[data-shot="provider-${id}"]`);
+      return {
+        def: document.querySelector('[data-shot="provider-default"]')?.innerText.replace(/\s+/g, ' ') ?? '',
+        card: card?.innerText.replace(/\s+/g, ' ') ?? '',
+        defaultTag: !!card?.querySelector('.cx-prov-model.is-default'),
+        setDefault: !!card?.querySelector('[data-shot^="provider-set-default-"]'),
+        builtin: !!document.querySelector('[data-shot="provider-builtin"]'),
+      };
+    }, state.p1);
+    check(
+      shown1.def.includes('演示网关 / only-model') &&
+        shown1.defaultTag &&
+        !shown1.setDefault &&
+        shown1.card.includes('共享') &&
+        shown1.card.includes('密钥 ••••0001') &&
+        shown1.card.includes('没有机器人在用') &&
+        !shown1.builtin,
+      '列表里：站点默认模型是「演示网关 / only-model」；它的那个模型带着「默认」；卡片上写着「共享」和密钥的末四位；没有内置来源那一行',
+      JSON.stringify(shown1),
+    );
+    await shot(A2, '65-p-list-one-desktop');
+    await closeOverlays(A2);
+
+    // 机器人页回到名册
+    const bots1 = await api2(tokA2, 'GET', '/api/bots');
+    check(
+      bots1.json.enabled === true &&
+        bots1.json.has_default === true &&
+        bots1.json.model_name === 'only-model' &&
+        !!(await A2.$('[data-shot="new-bot"]')) &&
+        !(await A2.$('[data-shot="bots-no-model"]')),
+      '有了模型：机器人页回到名册，「还没有配置模型」的提示没有了；机器人接口说站点默认叫 only-model',
+      JSON.stringify({ enabled: bots1.json.enabled, has_default: bots1.json.has_default, model_name: bots1.json.model_name }),
+    );
+
+    // 建一个不选模型的机器人
+    await tap(A2, '[data-shot="new-bot"]');
+    await until(A2, () => !!document.querySelector('.cx-bot-form'), '新建机器人的窗口');
+    await sleep(700);
+    const field = await modelField(A2);
+    check(
+      field.shown === '站点默认（only-model）' &&
+        field.selects === 1 &&
+        field.desc === '不选就用站点默认（only-model）。地址和密钥由站点保管。',
+      '新建机器人：「模型」是一个下拉，不选就是「站点默认（only-model）」',
+      JSON.stringify(field),
+    );
+    await fill(A2, '.cx-bot-form input[placeholder^="名字"]', PBOT);
+    await A2.click('[data-shot="bot-model"]');
+    await sleep(600);
+    const opts1 = await dropdownOptions(A2);
+    check(opts1.join('|') === '组：站点|站点默认（only-model）|组：演示网关|only-model', '下拉里：站点默认一项，加上按供应商分组（「演示网关」的 only-model）', opts1.join(' / '));
+    await shot(A2, '66-p-bot-model-desktop');
+    await clickReal(A2, '.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option', '站点默认（only-model）', '下拉里的「站点默认」');
+    await sleep(300);
+    await clickReal(A2, '.cx-modal .ant-btn-primary', '创建机器人', '创建机器人');
+    await waitText(A2, '.cx-stage-body', '你好，我是开场白。', '它先打招呼', 25000);
+    const mine1 = await api2(tokA2, 'GET', '/api/bots');
+    const pb = (mine1.json.bots ?? []).find(b => b.name === PBOT);
+    state.pbot = pb?.id ?? '';
+    check(
+      !!pb && pb.provider_id === '' && pb.model === '' && pb.model_name === 'only-model',
+      '建好的机器人没有自带模型，用的是站点默认（名册接口里它自己的 provider_id、model 都是空的）',
+      JSON.stringify(pb && { provider_id: pb.provider_id, model: pb.model, model_name: pb.model_name }),
+    );
+    check(
+      gw.requests().length >= 1 && gw.requests().every(r => r.model === 'only-model' && r.auth === `Bearer ${KEY}`),
+      '它的开场白就来自这个供应商的模型：网关收到的请求是 only-model，带着这把密钥',
+      JSON.stringify(gw.requests().map(r => [r.model, r.auth])),
+    );
+    const used0 = gw.requests().length;
+    await send(A2, '你用的是哪个模型');
+    await waitText(A2, '.cx-stage-body', '回复：你用的是哪个模型', '它回了一句', 25000);
+    await until(A2, () => !document.querySelector('.cx-msg.is-typing'), '它说的那句打完', 20000);
+    const used = gw.requests().slice(used0);
+    check(
+      used.length === 1 && used[0].model === 'only-model' && used[0].auth === `Bearer ${KEY}`,
+      '跟它说话它回复：这一句的回复来自「演示网关」的 only-model（网关只为这一句收到一个请求，带着这把密钥）',
+      JSON.stringify(used.map(r => [r.model, r.auth])),
+    );
+    await shot(A2, '67-p-bot-reply-desktop');
+  });
+
+  await run('模型供应商：别人只能选到共享的；管理接口 403；密钥不出现在响应、控制台和本机存储里', async () => {
+    // 管理员：个人设置里有这一行；再加一个不共享的供应商
+    await A2.bringToFront();
+    await tap(A2, '[data-shot="account"]');
+    await clickText(A2, '.ant-dropdown-menu-item', '个人设置', '账号菜单');
+    await until(A2, () => !!document.querySelector('[data-shot="setting-providers"]'), '甲的个人设置里的「模型供应商」', 8000);
+    await sleep(400);
+    const rowA = (await textOf(A2, '[data-shot="setting-providers"]')).replace(/\s+/g, ' ');
+    check(rowA.includes('模型供应商') && rowA.includes('1 个供应商') && rowA.includes('站点已经有默认模型'), '甲的个人设置里有「模型供应商」这一行，写着几个供应商、站点有没有默认模型', rowA);
+    await shot(A2, '68-p-a-settings-desktop');
+    await tap(A2, '[data-shot="setting-providers-open"]');
+    await until(A2, () => !!document.querySelector('[data-shot="providers-list"]'), '模型供应商的抽屉', 8000);
+    await sleep(500);
+    await tap(A2, '[data-shot="provider-add"]');
+    await until(A2, () => !!document.querySelector('[data-shot="provider-form"]'), '添加供应商的表单');
+    await sleep(400);
+    await fill(A2, '[data-shot="provider-name"]', '自用接口');
+    await fill(A2, '[data-shot="provider-url"]', gw2.baseURL);
+    await fill(A2, '[data-shot="provider-key"]', KEY2);
+    await tap(A2, '[data-shot="provider-fetch"]');
+    await until(A2, () => document.querySelectorAll('[data-shot="provider-model-row"]').length === 1, '拉回一个模型', 15000);
+    await tap(A2, '[data-shot="provider-shared"] .ant-switch');
+    await sleep(300);
+    const unshared = await A2.evaluate(() => document.querySelector('[data-shot="provider-shared"] .ant-switch')?.getAttribute('aria-checked'));
+    check(unshared === 'false', '「共享给所有人」关掉');
+    await tap(A2, '[data-shot="provider-save"]');
+    await until(A2, () => !document.querySelector('[data-shot="provider-form"]') && document.querySelectorAll('[data-shot="providers-list"] .cx-prov-card').length === 2, '保存以后列表里有两个', 15000);
+    const list2 = await api2(tokA2, 'GET', '/api/providers');
+    const p2 = (list2.json.providers ?? []).find(p => p.name === '自用接口');
+    state.p2 = p2?.id ?? '';
+    check(!!p2 && p2.shared === false && p2.models[0].is_default === false && list2.json.default?.model === 'only-model', '第二个供应商保存成不共享的；站点默认没变', JSON.stringify({ shared: p2?.shared, def: list2.json.default }));
+    const card2 = await A2.evaluate(id => {
+      const card = document.querySelector(`[data-shot="provider-${id}"]`);
+      return { text: card?.innerText.replace(/\s+/g, ' ') ?? '', defaultTag: !!card?.querySelector('.cx-prov-model.is-default') };
+    }, state.p2);
+    check(card2.text.includes('仅管理员') && card2.text.includes('private-model') && !card2.defaultTag, '列表里它的卡片写着「仅管理员」，模型不带「默认」（旁边是「设为默认」）', card2.text.slice(0, 90));
+    await shot(A2, '69-p-list-two-desktop');
+    await closeOverlays(A2);
+
+    // 管理员新建机器人：两个供应商都在
+    await tap(A2, '[data-shot="nav-bots"]');
+    await until(A2, () => !!document.querySelector('[data-shot="new-bot"]'), '甲的机器人页', 8000);
+    await tap(A2, '[data-shot="new-bot"]');
+    await until(A2, () => !!document.querySelector('.cx-bot-form'), '甲的新建机器人窗口');
+    await sleep(700);
+    await A2.click('[data-shot="bot-model"]');
+    await sleep(600);
+    const optsA = await dropdownOptions(A2);
+    check(optsA.join('|') === '组：站点|站点默认（only-model）|组：演示网关|only-model|组：自用接口|private-model', '甲（管理员）新建机器人：「模型」下拉按供应商分组，两个供应商的模型都在', optsA.join(' / '));
+    await shot(A2, '70-p-a-bot-model-desktop');
+    await clickReal(A2, '.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option', '站点默认（only-model）', '下拉里的「站点默认」');
+    await sleep(300);
+    await closeOverlays(A2);
+    await until(A2, () => !document.querySelector('.cx-bot-form'), '窗口关上', 5000);
+
+    // 别人：接口上只拿得到共享的那一个；下拉里也只有它
+    await B2.bringToFront();
+    await B2.reload({ waitUntil: 'domcontentloaded' });
+    await authed(B2);
+    await sleep(1200);
+    const shared = await api2(tokB2, 'GET', '/api/providers');
+    const names = (shared.json.providers ?? []).map(p => p.name);
+    check(
+      shared.status === 200 &&
+        names.join() === '演示网关' &&
+        !leaksKey(shared.raw) &&
+        !shared.raw.includes('api_key') &&
+        !shared.raw.includes('base_url') &&
+        !shared.raw.includes('private-model') &&
+        !shared.raw.includes('自用接口'),
+      '乙的供应商接口：只拿得到被共享的那一个（名称和模型），没有接口地址、密钥，也没有没共享的那个',
+      shared.raw,
+    );
+    check(!!(await B2.$('[data-shot="nav-bots"]')), '站点有了默认模型：乙的侧栏里出现「机器人」的入口');
+    await tap(B2, '[data-shot="nav-bots"]');
+    await until(B2, () => !!document.querySelector('[data-shot="new-bot"]'), '乙的机器人页', 8000);
+    await tap(B2, '[data-shot="new-bot"]');
+    await until(B2, () => !!document.querySelector('.cx-bot-form'), '乙的新建机器人窗口');
+    await sleep(700);
+    await B2.click('[data-shot="bot-model"]');
+    await sleep(600);
+    const optsB = await dropdownOptions(B2);
+    check(optsB.join('|') === '组：站点|站点默认（only-model）|组：演示网关|only-model', '乙新建机器人：「模型」下拉里只有站点默认和被共享的那个供应商，没有「自用接口」', optsB.join(' / '));
+    await shot(B2, '71-p-b-bot-model-desktop');
+    await clickReal(B2, '.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option', 'only-model', '下拉里的 only-model');
+    await sleep(300);
+    check((await textOf(B2, '[data-shot="bot-model"]')).trim() === 'only-model', '乙选了「演示网关」的 only-model', await textOf(B2, '[data-shot="bot-model"]'));
+    await fill(B2, '.cx-bot-form input[placeholder^="名字"]', PBOT_B);
+    await clickReal(B2, '.cx-modal .ant-btn-primary', '创建机器人', '创建机器人');
+    await waitText(B2, '.cx-stage-body', '你好，我是开场白。', '它先打招呼', 25000);
+    const mineB = await api2(tokB2, 'GET', '/api/bots');
+    const pbB = (mineB.json.bots ?? []).find(b => b.name === PBOT_B);
+    state.pbotB = pbB?.id ?? '';
+    check(
+      !!pbB && pbB.provider_id === state.p1 && pbB.model === 'only-model' && !leaksKey(JSON.stringify(pbB)),
+      '乙建的这个机器人自带「演示网关 / only-model」；它的资料里没有密钥',
+      JSON.stringify(pbB && { same: pbB.provider_id === state.p1, model: pbB.model }),
+    );
+    const steal1 = await api2(tokB2, 'POST', '/api/bots', { name: '乙想偷用的', provider_id: state.p2, model: 'private-model' });
+    const steal2 = await api2(tokB2, 'PATCH', `/api/bots/${state.pbotB}`, { provider_id: state.p2, model: 'private-model' });
+    check(
+      steal1.status === 400 && /没有共享/.test(steal1.json.error ?? '') && steal2.status === 400 && /没有共享/.test(steal2.json.error ?? ''),
+      '乙在接口上点名要「自用接口」的模型（新建一个，或者改自己已有的）：都是 400「这个模型没有共享给你使用」',
+      `${steal1.status} ${steal1.json.error}｜${steal2.status} ${steal2.json.error}`,
+    );
+
+    // 取消共享只影响以后能不能选：已经在用的照常
+    const un = await api2(tokA2, 'PATCH', `/api/providers/${state.p1}`, { shared: false });
+    check(un.status === 200 && un.json.providers?.find(p => p.id === state.p1)?.shared === false, '甲把「演示网关」改成不共享', String(un.status));
+    const afterUn = await api2(tokB2, 'GET', '/api/providers');
+    check(afterUn.raw.trim() === '{"providers":[]}', '乙的供应商接口里它不见了', afterUn.raw);
+    const saidB = await saysOf(B2, state.pbotB);
+    await send(B2, '取消共享以后还回吗');
+    await waitText(B2, '.cx-stage-body', '回复：取消共享以后还回吗', '它照常回', 25000);
+    check((await saysOf(B2, state.pbotB)) === saidB + 1, '已经在用它的机器人照常回复');
+    await tap(B2, '[data-shot="nav-bots"]');
+    await until(B2, () => !!document.querySelector('[data-shot="new-bot"]'), '乙的机器人页', 8000);
+    await tap(B2, '[data-shot="new-bot"]');
+    await until(B2, () => !!document.querySelector('.cx-bot-form'), '乙的新建机器人窗口');
+    await sleep(700);
+    await B2.click('[data-shot="bot-model"]');
+    await sleep(600);
+    const optsB2 = await dropdownOptions(B2);
+    check(optsB2.join('|') === '组：站点|站点默认（only-model）', '以后新建机器人：乙的下拉里不再有「演示网关」（不用刷新页面；站点默认那一项还在）', optsB2.join(' / '));
+    await clickReal(B2, '.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option', '站点默认（only-model）', '下拉里的「站点默认」');
+    await sleep(300);
+    await closeOverlays(B2);
+    await until(B2, () => !document.querySelector('.cx-bot-form'), '窗口关上', 5000);
+    const re = await api2(tokA2, 'PATCH', `/api/providers/${state.p1}`, { shared: true });
+    if (re.status !== 200) throw new Error(`改回共享：${re.status} ${re.raw}`);
+
+    // 密钥填错了：对方把整把密钥回显在报错里，带回页面以前要换掉
+    await A2.bringToFront();
+    await openProvidersFromSettings(A2);
+    await tap(A2, '[data-shot="provider-add"]');
+    await until(A2, () => !!document.querySelector('[data-shot="provider-form"]'), '添加供应商的表单');
+    await sleep(400);
+    await fill(A2, '[data-shot="provider-name"]', '密钥填错的');
+    await fill(A2, '[data-shot="provider-url"]', gw.baseURL);
+    await fill(A2, '[data-shot="provider-key"]', WRONG);
+    await tap(A2, '[data-shot="provider-fetch"]');
+    await until(A2, () => !!document.querySelector('[data-shot="provider-fetch-result"]'), '拉模型的结果', 15000);
+    await tap(A2, '[data-shot="provider-test-btn"]');
+    await until(A2, () => !!document.querySelector('[data-shot="provider-test-result"]'), '测试连接的结果', 15000);
+    const red = {
+      fetch: (await textOf(A2, '[data-shot="provider-fetch-result"]')).trim(),
+      test: (await textOf(A2, '[data-shot="provider-test-result"]')).trim(),
+    };
+    check(
+      !leaksKey(`${red.fetch}${red.test}`) && red.fetch.includes('没拉到') && red.test.includes('没连上') && red.fetch.includes('401') && red.fetch.includes('••••'),
+      '密钥填错了，网关把整把密钥回显在报错里：页面上的「没拉到」「没连上」里它已经被换成「••••」，原因（401）还留着',
+      JSON.stringify(red),
+    );
+    await shot(A2, '72-p-redacted-desktop');
+    await tap(A2, '[data-shot="provider-back"]');
+    await until(A2, () => !!document.querySelector('[data-shot="providers-list"]') && !document.querySelector('[data-shot="provider-form"]'), '回到列表', 8000);
+    check((await A2.evaluate(() => document.querySelectorAll('[data-shot="providers-list"] .cx-prov-card').length)) === 2, '没保存的那个不留下：列表里还是两个');
+
+    // 编辑时改了接口地址、密钥留空：拦下来
+    await tap(A2, `[data-shot="provider-${state.p1}"] [data-shot="provider-edit"]`);
+    await until(A2, () => !!document.querySelector('[data-shot="provider-form"]'), '编辑供应商的表单');
+    await sleep(400);
+    const edit0 = await A2.evaluate(() => {
+      const el = document.querySelector('[data-shot="provider-key"]');
+      return { value: el?.value, placeholder: el?.placeholder };
+    });
+    check(edit0.value === '' && edit0.placeholder === '已保存 ••••0001，留空表示不修改', '编辑时密钥框是空的，写着「已保存 ••••0001，留空表示不修改」', JSON.stringify(edit0));
+    await fill(A2, '[data-shot="provider-url"]', gw.baseURL + '/elsewhere');
+    await tap(A2, '[data-shot="provider-save"]');
+    await sleep(700);
+    const keyErr = await A2.evaluate(() => [...document.querySelectorAll('.cx-prov-form .cx-field-error')].map(e => e.textContent).join(' / '));
+    check(!!(await A2.$('[data-shot="provider-form"]')) && keyErr.includes('改了接口地址，要重新填 API 密钥'), '编辑时改了接口地址、密钥留空：拦下来，没有保存（不让存着的密钥被发到别的地址）', keyErr);
+    await tap(A2, '[data-shot="provider-back"]');
+    await until(A2, () => !!document.querySelector('[data-shot="providers-list"]') && !document.querySelector('[data-shot="provider-form"]'), '回到列表', 8000);
+    const stillUrl = await api2(tokA2, 'GET', '/api/providers');
+    check(stillUrl.json.providers?.find(p => p.id === state.p1)?.base_url === gw.baseURL, '接口地址没有被改掉');
+    await closeOverlays(A2);
+
+    // 密钥：管理接口回给页面的原文、页面控制台的输出、本机存储里，一处都不该有完整的密钥
+    const storage = [];
+    for (const p of [A2, B2]) storage.push(await p.evaluate(() => JSON.stringify([Object.entries(localStorage), Object.entries(sessionStorage)])));
+    check(!seen.bodies.some(b => leaksKey(b)), `管理接口回给页面的 ${seen.bodies.length} 份原文里搜不到密钥`, leakIn(seen.bodies));
+    check(!seen.console.some(c => leaksKey(c)), `浏览器控制台的 ${seen.console.length} 条输出里搜不到密钥`, leakIn(seen.console));
+    check(!storage.some(s => leaksKey(s)), '浏览器的本机存储里没有密钥', leakIn(storage));
+    // 自己起的服务端：它的输出都在 app-stderr.log 里。Go 测试带着跑时看不到服务端的日志，那一条由 Go 测试盯着（TestProviderLogsNoKey）
+    if (!GIVEN) {
+      const logText = fs.existsSync(process.env.APP_LOG) ? fs.readFileSync(process.env.APP_LOG, 'utf8') : '';
+      check(logText.includes('model provider') && !leaksKey(logText), `服务端的日志里搜不到密钥（${path.basename(process.env.APP_LOG)}，${logText.length} 字符）`, leakIn([logText]));
+    }
+  });
+
+  await run('模型供应商：手机上——设置、列表、添加、模型表、测试连接、选模型', async () => {
+    await M2.bringToFront();
+    await M2.reload({ waitUntil: 'domcontentloaded' });
+    await authed(M2);
+    await sleep(1200);
+    await tap(M2, '[data-shot="menu"]');
+    await until(M2, () => !!document.querySelector('.cx-side-drawer .cx-sidebar'), '手机的侧栏抽屉');
+    await sleep(600);
+    await tap(M2, '[data-shot="account"]');
+    await sleep(500);
+    await clickText(M2, '.ant-dropdown-menu-item', '个人设置', '账号菜单');
+    await until(M2, () => !!document.querySelector('[data-shot="setting-providers"]'), '手机上的个人设置', 8000);
+    await sleep(400);
+    await shot(M2, '81-m-settings');
+    await tap(M2, '[data-shot="setting-providers-open"]');
+    await until(M2, () => !!document.querySelector('[data-shot="providers-list"]'), '模型供应商的抽屉', 8000);
+    await sleep(600);
+    const fits1 = await fitsWidth(M2, '.cx-prov-drawer .ant-drawer-content-wrapper');
+    check(fits1.w === 390 && !fits1.page, '手机上抽屉占满一屏（390 宽），页面不横向溢出', JSON.stringify(fits1));
+    await shot(M2, '82-m-list');
+    await tap(M2, '[data-shot="provider-add"]');
+    await until(M2, () => !!document.querySelector('[data-shot="provider-form"]'), '添加供应商的表单');
+    await sleep(400);
+    await shot(M2, '83-m-add-form');
+    await fill(M2, '[data-shot="provider-name"]', '手机上添加的');
+    await fill(M2, '[data-shot="provider-url"]', gw.baseURL);
+    await fill(M2, '[data-shot="provider-key"]', KEY);
+    await tap(M2, '[data-shot="provider-fetch"]');
+    await until(M2, () => document.querySelectorAll('[data-shot="provider-model-row"]').length === 1, '拉回一个模型', 15000);
+    const fits2 = await fitsWidth(M2, '[data-shot="provider-models"]');
+    check(!fits2.page && !fits2.inner, '手机上模型表（启用、模型名、显示名、默认）不横向溢出', JSON.stringify(fits2));
+    await M2.evaluate(() => document.querySelector('[data-shot="provider-models"]')?.scrollIntoView({ block: 'center' }));
+    await sleep(500);
+    await shot(M2, '84-m-form-models');
+    await tap(M2, '[data-shot="provider-test-btn"]');
+    await until(M2, () => !!document.querySelector('[data-shot="provider-test-result"]'), '测试连接的结果', 15000);
+    await M2.evaluate(() => document.querySelector('[data-shot="provider-key"]')?.scrollIntoView({ block: 'center' }));
+    await sleep(500);
+    await shot(M2, '85-m-form-test');
+    await tap(M2, '[data-shot="provider-advanced"] .ant-collapse-header');
+    await sleep(600);
+    await M2.evaluate(() => document.querySelector('[data-shot="provider-advanced"]')?.scrollIntoView({ block: 'center' }));
+    await sleep(400);
+    await shot(M2, '86-m-form-advanced');
+    // 不保存，回去
+    await tap(M2, '[data-shot="provider-back"]');
+    await until(M2, () => !!document.querySelector('[data-shot="providers-list"]') && !document.querySelector('[data-shot="provider-form"]'), '回到列表', 8000);
+    await closeOverlays(M2);
+    // 新建机器人里的「模型」
+    await tap(M2, '[data-shot="menu"]');
+    await until(M2, () => !!document.querySelector('.cx-side-drawer .cx-sidebar'), '手机的侧栏抽屉');
+    await sleep(600);
+    await tap(M2, '[data-shot="nav-bots"]');
+    await until(M2, () => !!document.querySelector('[data-shot="new-bot"]'), '手机上的机器人页', 8000);
+    await sleep(500);
+    await tap(M2, '[data-shot="new-bot"]');
+    await until(M2, () => !!document.querySelector('.cx-bot-form'), '手机上的新建机器人窗口');
+    await sleep(700);
+    await M2.click('[data-shot="bot-model"]');
+    await sleep(700);
+    const optsM = await dropdownOptions(M2);
+    const fits3 = await fitsWidth(M2, '.ant-select-dropdown:not(.ant-select-dropdown-hidden)');
+    check(
+      optsM.join('|') === '组：站点|站点默认（only-model）|组：演示网关|only-model|组：自用接口|private-model' && !fits3.page && fits3.w <= 390,
+      '手机上新建机器人：「模型」下拉里两个供应商都在，不撑出屏幕',
+      `${optsM.join(' / ')}｜${JSON.stringify(fits3)}`,
+    );
+    await shot(M2, '87-m-bot-model');
+    await M2.close();
+  });
+
+  await run('模型供应商：自带的模型用不了了——退回站点默认；连默认也没有时不回复、不卡住；删掉在用的供应商', async () => {
+    // 「演示网关」手动多列一个模型；后面把乙的机器人正在用的那个移出名单
+    await A2.bringToFront();
+    await openProvidersFromSettings(A2);
+    await tap(A2, `[data-shot="provider-${state.p1}"] [data-shot="provider-edit"]`);
+    await until(A2, () => !!document.querySelector('[data-shot="provider-form"]'), '编辑供应商的表单');
+    await sleep(400);
+    await tap(A2, '[data-shot="provider-model-add"]');
+    await until(A2, () => document.querySelectorAll('[data-shot="provider-model-row"]').length === 2, '模型表多出一行', 5000);
+    await fill(A2, 'input[data-shot="provider-model-name"]', 'spare-model');
+    await tap(A2, '[data-shot="provider-save"]');
+    await until(A2, () => !document.querySelector('[data-shot="provider-form"]') && !!document.querySelector('[data-shot="providers-list"]'), '保存以后回到列表', 15000);
+    const two = await api2(tokA2, 'GET', '/api/providers');
+    const p1b = (two.json.providers ?? []).find(p => p.id === state.p1);
+    check(p1b?.models?.map(m => m.id).join() === 'only-model,spare-model' && p1b.models[0].is_default === true, '编辑时手动添加一个模型：名单里现在是 only-model（还是默认）和 spare-model', JSON.stringify(p1b?.models));
+
+    // 把 only-model 移出名单：站点默认指向的就是它，默认跟着取消
+    await tap(A2, `[data-shot="provider-${state.p1}"] [data-shot="provider-edit"]`);
+    await until(A2, () => !!document.querySelector('[data-shot="provider-form"]'), '编辑供应商的表单');
+    await sleep(400);
+    await A2.evaluate(() => {
+      const row = [...document.querySelectorAll('[data-shot="provider-model-row"]')].find(r => r.querySelector('.cx-prov-model-id')?.textContent.trim() === 'only-model');
+      row?.querySelector('input[type="checkbox"]')?.click();
+    });
+    await sleep(300);
+    const ticks = await A2.evaluate(() =>
+      [...document.querySelectorAll('[data-shot="provider-model-row"]')].map(r => [r.querySelector('.cx-prov-model-id')?.textContent.trim(), r.querySelector('input[type="checkbox"]')?.checked]),
+    );
+    check(ticks.length === 2 && ticks[0][1] === false && ticks[1][1] === true, '把 only-model 的「启用」去掉', JSON.stringify(ticks));
+    await tap(A2, '[data-shot="provider-save"]');
+    await until(A2, () => !document.querySelector('[data-shot="provider-form"]') && !!document.querySelector('[data-shot="providers-list"]'), '保存以后回到列表', 15000);
+    const afterCut = await api2(tokA2, 'GET', '/api/providers');
+    check(
+      afterCut.json.has_default === false && afterCut.json.providers?.find(p => p.id === state.p1)?.models?.map(m => m.id).join() === 'spare-model',
+      '名单里只剩 spare-model；默认指向的模型没了，站点默认跟着取消',
+      JSON.stringify({ has_default: afterCut.json.has_default, def: afterCut.json.default }),
+    );
+    await closeOverlays(A2);
+
+    // 甲那个没带模型的机器人：站点没有默认了，它回复不了，但不卡着
+    await openConv(A2, PBOT);
+    await openBotPanel(A2);
+    const panelA = await modelField(A2);
+    check(panelA.desc === '这个站点还没有默认模型，要选一个。地址和密钥由站点保管。', '甲看自己没带模型的机器人：「模型」一栏说这个站点还没有默认模型，要选一个', JSON.stringify(panelA));
+    await closeOverlays(A2);
+    await sleep(400);
+    const saidA = await saysOf(A2, state.pbot);
+    const callsA = gw.calls() + gw2.calls();
+    await send(A2, '现在还有模型吗');
+    await waitToast(A2, '它现在没有可用的模型，暂时不能回复', '没有可用模型的提示', 10000);
+    await sleep(1500);
+    check(
+      (await saysOf(A2, state.pbot)) === saidA && gw.calls() + gw2.calls() === callsA && !(await A2.$('.cx-msg.is-typing')) && !(await A2.$('[data-shot="thinking"]')),
+      '跟它说话：它不回复，页面提示「它现在没有可用的模型，暂时不能回复」；没有去请求网关，思考行收起，不卡着',
+    );
+
+    // 乙建的机器人自带 only-model，它被移出了名单：创建者在设置里看到一句提示和「重新选择」
+    await B2.bringToFront();
+    await B2.reload({ waitUntil: 'domcontentloaded' });
+    await authed(B2);
+    await sleep(1200);
+    await openConv(B2, PBOT_B);
+    await openBotPanel(B2);
+    const warnB = await B2.evaluate(() => ({
+      text: document.querySelector('[data-shot="bot-model-warning"] .cx-bot-model-warning-text')?.textContent.replace(/\s+/g, ' ').trim() ?? '',
+      repick: !!document.querySelector('[data-shot="bot-model-repick"]'),
+    }));
+    check(
+      warnB.text === '这个机器人选的模型已经不在供应商的名单里了。站点现在也没有默认模型，它不会回复。' && warnB.repick,
+      '乙看自己的机器人：一句提示「选的模型已经不在供应商的名单里了，站点现在也没有默认模型，它不会回复」，旁边是「重新选择」',
+      warnB.text,
+    );
+    await shot(B2, '89-p-b-bot-warning-desktop');
+    await closeOverlays(B2);
+    await sleep(400);
+    const saidB0 = await saysOf(B2, state.pbotB);
+    await send(B2, '你还在吗');
+    await waitToast(B2, '它现在没有可用的模型，暂时不能回复', '没有可用模型的提示', 10000);
+    await sleep(1200);
+    check((await saysOf(B2, state.pbotB)) === saidB0 && !(await B2.$('.cx-msg.is-typing')), '乙跟它说话：同样不回复、提示一句、不卡着');
+    // 「重新选择」：下拉自己打开；换成名单里还在的那个，保存，它又能回了
+    await openBotPanel(B2);
+    await until(B2, () => !!document.querySelector('[data-shot="bot-model-repick"]'), '设置面板上的「重新选择」', 8000);
+    await sleep(400);
+    await clickReal(B2, '[data-shot="bot-model-repick"]', '重新选择', '重新选择');
+    await sleep(900);
+    const optsR = await dropdownOptions(B2);
+    check(optsR.join('|') === '组：正在用的|only-model|组：演示网关|spare-model', '点「重新选择」：下拉打开，里面是它正在用的那个和现在能选的（spare-model）', optsR.join(' / '));
+    await clickReal(B2, '.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option', 'spare-model', '下拉里的 spare-model');
+    await sleep(300);
+    await clickReal(B2, '[data-shot="bot-save"]', '保存', '保存');
+    await waitToast(B2, '已保存', '保存以后的提示', 8000);
+    await until(B2, () => !document.querySelector('[data-shot="bot-model-warning"]'), '那句提示没有了', 8000);
+    await closeOverlays(B2);
+    await sleep(400);
+    const before2 = gw.requests().length;
+    await send(B2, '换了一个模型以后呢');
+    await waitText(B2, '.cx-stage-body', '回复：换了一个模型以后呢', '它又能回了', 25000);
+    const used2 = gw.requests().slice(before2);
+    check(used2.length === 1 && used2[0].model === 'spare-model', '换成名单里的 spare-model 以后它又能回了：网关收到的请求是 spare-model', JSON.stringify(used2.map(r => r.model)));
+
+    // 站点重新有了默认：没带模型的机器人不用改就恢复
+    await A2.bringToFront();
+    await openProvidersFromSettings(A2);
+    await clickReal(A2, `[data-shot="provider-${state.p1}"] [data-shot^="provider-set-default-"]`, '设为默认', '卡片上的「设为默认」');
+    await waitToast(A2, '已设为站点默认模型', '设为默认以后的提示', 8000);
+    const defNow = (await textOf(A2, '[data-shot="provider-default"]')).replace(/\s+/g, ' ');
+    check(defNow.includes('演示网关 / spare-model'), '在 spare-model 上点「设为默认」：站点默认模型是「演示网关 / spare-model」', defNow.slice(0, 50));
+    await closeOverlays(A2);
+    await openConv(A2, PBOT);
+    const before3 = gw.requests().length;
+    await send(A2, '有默认模型以后呢');
+    await waitText(A2, '.cx-stage-body', '回复：有默认模型以后呢', '它又能回了', 25000);
+    check(gw.requests().slice(before3).some(r => r.model === 'spare-model'), '没带模型的机器人不用改：站点有了默认（spare-model）它就恢复回复');
+
+    // 删掉在用的那一个：卡片上写着几个机器人在用，确认里写明后果
+    await A2.bringToFront();
+    await openProvidersFromSettings(A2);
+    const using = await A2.evaluate(id => document.querySelector(`[data-shot="provider-${id}"] [data-shot="provider-bots-using"]`)?.textContent ?? '', state.p1);
+    check(/^\d+ 个机器人在用$/.test(using) && parseInt(using, 10) >= 2, '「演示网关」的卡片上写着有几个机器人在用（乙建的、甲建的，至少 2 个）', using);
+    // 列表的卡片上也能「测试连接」：页面没有再填密钥，用的是存着的那把
+    await tap(A2, `[data-shot="provider-${state.p1}"] [data-shot="provider-test"]`);
+    await until(A2, id => !!document.querySelector(`[data-shot="provider-${id}"] [data-shot="provider-test-result"]`), '卡片上测试连接的结果', 15000, state.p1);
+    const testedCard = (await textOf(A2, `[data-shot="provider-${state.p1}"] [data-shot="provider-test-result"]`)).trim();
+    check(/^连接成功：1 个模型，\d+ 毫秒$/.test(testedCard), '列表的卡片上也能「测试连接」：这回页面没有填密钥，用的是存着的那把', testedCard);
+    const confirm1 = await askDelete(A2, state.p1);
+    check(
+      /有 \d+ 个机器人在用它，它又是站点默认模型的来源。删除以后这些机器人将不再回复，直到你另外设一个默认模型。确定删除？$/.test(confirm1),
+      '删除前的确认写明：几个机器人在用它、它是站点默认的来源、删除以后这些机器人将不再回复',
+      confirm1,
+    );
+    await shot(A2, '90-p-delete-confirm-desktop');
+    await confirmDelete(A2);
+    await until(A2, id => !document.querySelector(`[data-shot="provider-${id}"]`), '「演示网关」从列表里没了', 15000, state.p1);
+    const toastDel = await toastText(A2);
+    check(/已删除。\d+ 个机器人现在没有模型可用，直到你另设一个默认模型/.test(toastDel), '删除以后的提示：几个机器人现在没有模型可用，直到另设一个默认模型', toastDel);
+    check((await textOf(A2, '[data-shot="provider-default"]')).includes('还没有设置'), '站点默认模型又回到「还没有设置」', (await textOf(A2, '[data-shot="provider-default"]')).replace(/\s+/g, ' ').slice(0, 40));
+    const after1 = await api2(tokA2, 'GET', '/api/providers');
+    check(after1.json.has_default === false && after1.json.providers?.length === 1, '管理接口里：它没了，站点没有默认模型', JSON.stringify({ has_default: after1.json.has_default, n: after1.json.providers?.length }));
+    const confirm2 = await askDelete(A2, state.p2);
+    check(confirm2 === '确定删除这个供应商？接口地址和密钥一起删掉。', '删一个没有机器人在用的：确认里只说删掉接口地址和密钥', confirm2);
+    await confirmDelete(A2);
+    await until(A2, () => !!document.querySelector('[data-shot="providers-empty"]'), '列表空了', 15000);
+    await closeOverlays(A2);
+    const none = await api2(tokA2, 'GET', '/api/bots');
+    check(none.json.enabled === false && none.json.has_default === false, '供应商都删了：站点又回到一个模型都没有', JSON.stringify(none.json));
+    await tap(A2, '[data-shot="nav-bots"]');
+    await until(A2, () => !!document.querySelector('[data-shot="bots-no-model"]'), '机器人页上的「还没有配置模型」', 8000);
+    check(true, '甲的机器人页又是「还没有配置模型」和「去配置」');
+  });
+
+  await run('模型供应商：带 llm.json 的站点——内置来源是只读的一行；-llm 那条老路照常', async () => {
+    // 主服务端（上面各段用的那个）。Go 测试带着跑时它和第二个服务端共用数据：那边的供应商已经删光了，这边只剩内置来源
+    await A.bringToFront();
+    await A.reload({ waitUntil: 'domcontentloaded' });
+    await authed(A);
+    await sleep(1500);
+    await openProvidersFromSettings(A);
+    const builtin = await A.evaluate(() => {
+      const row = document.querySelector('[data-shot="provider-builtin"]');
+      return {
+        text: row?.innerText.replace(/\s+/g, ' ') ?? '',
+        buttons: row ? row.querySelectorAll('button').length : -1,
+        def: document.querySelector('[data-shot="provider-default"]')?.innerText.replace(/\s+/g, ' ') ?? '',
+        cards: document.querySelectorAll('.cx-prov-card').length,
+        empty: !!document.querySelector('[data-shot="providers-empty"]'),
+      };
+    });
+    check(
+      builtin.text.includes(`内置来源 · ${MODEL_NAME}`) && builtin.buttons === 0 && builtin.def.includes(MODEL_NAME) && builtin.def.includes('（内置来源）') && builtin.cards === 0 && builtin.empty,
+      '带 llm.json 的站点：列表里多一行只读的「内置来源 · 模型名」，它就是站点默认；没有另设的默认',
+      JSON.stringify(builtin),
+    );
+    await shot(A, '91-p-list-builtin-desktop');
+    await closeOverlays(A);
+    const mine = await apiAs(A, 'GET', '/api/bots');
+    check(mine.json.has_default === true && mine.json.model_name === MODEL_NAME, '带 llm.json 的站点：站点默认还是 llm.json（界面上是它的显示名）', JSON.stringify({ has_default: mine.json.has_default, model_name: mine.json.model_name }));
+    if (state.botID) {
+      await openConv(A, BOT);
+      const said = await botSays(A);
+      await send(A, '供应商那一套弄完以后你还回吗');
+      await waitBots(A, said, '它照常回', 25000);
+      await waitText(A, '.cx-stage-body', '回复：供应商那一套弄完以后你还回吗', '回的是这一句', 8000);
+      check(true, '带 llm.json 的站点：机器人照常回复（-llm 那条老路没受影响）');
+    }
+  });
+
   // 服务端中途退出了：上面后面的步骤已经不跑了。把它退出来以前说的话印出来（正常收尾是看完这一段以后才停掉它）
   if (app && app.exited.at) {
     step('服务端中途退出');
@@ -4920,7 +5924,10 @@ try {
   say(`\n脚本中途出错：${(e && e.stack) || e}`);
 } finally {
   await browser.close();
+  if (app2) app2.stop();
   if (app) app.stop();
+  if (gw) gw.close();
+  if (gw2) gw2.close();
   if (llm) llm.close();
 }
 

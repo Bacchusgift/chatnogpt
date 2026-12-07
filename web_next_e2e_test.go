@@ -3,9 +3,10 @@ package main
 // 主站的验收，由 Go 测试带着跑：服务端和假模型都在这个测试里起（httptest，不连真实的模型和数据库），
 // 浏览器那一头是 web-next/scripts/verify/web-next-e2e.mjs——几个账号注册登录、互发消息、断网再连、图片、
 // 机器人、群聊、伪装播放、思考伪装·最高档、插件门面、通知、个人设置；旧界面下线以后的收尾（根路径直接是新界面、
-// 装过旧界面的浏览器怎么升级上来）；五套皮肤。桌面和手机都截图。
+// 装过旧界面的浏览器怎么升级上来）；五套皮肤；模型供应商（在没有 llm.json 的第二个服务端上，假网关由脚本自己起）。
+// 桌面和手机都截图。
 //
-// 默认不跑：要本机有 Chrome 或 Edge、装了 web-next 的依赖，一跑就是十四五分钟——比 go test 默认的超时（10 分钟）长，
+// 默认不跑：要本机有 Chrome 或 Edge、装了 web-next 的依赖，一跑就是十七八分钟——比 go test 默认的超时（10 分钟）长，
 // 所以要带上 -timeout 30m。剩下的时间不够跑完的话，这个测试会直接跳过并说明原因，不白等。
 //
 //	CHATNOGPT_E2E_NEXT=1 go test -timeout 30m -run TestWebNextEndToEnd .
@@ -140,12 +141,12 @@ func seedSidebarSample(t *testing.T, ts *httptest.Server) string {
 
 func TestWebNextEndToEnd(t *testing.T) {
 	if os.Getenv("CHATNOGPT_E2E_NEXT") == "" {
-		t.Skip("默认不跑：设了 CHATNOGPT_E2E_NEXT=1 才跑（要本机有无头浏览器，要十四五分钟）")
+		t.Skip("默认不跑：设了 CHATNOGPT_E2E_NEXT=1 才跑（要本机有无头浏览器，要十七八分钟）")
 	}
-	// 脚本整套要十四五分钟。go test 默认 10 分钟就超时，超时是整个测试进程崩掉（一大篇协程现场），看不出是超时。
+	// 脚本整套要十七八分钟。go test 默认 10 分钟就超时，超时是整个测试进程崩掉（一大篇协程现场），看不出是超时。
 	// 剩下的时间不够的话直接跳过，让人带上 -timeout
 	if dl, ok := t.Deadline(); ok && time.Until(dl) < 25*time.Minute {
-		t.Skipf("离 go test 的超时只剩 %s，不够跑完这个脚本（要十四五分钟）：加上 -timeout 30m", time.Until(dl).Round(time.Minute))
+		t.Skipf("离 go test 的超时只剩 %s，不够跑完这个脚本（要十七八分钟）：加上 -timeout 30m", time.Until(dl).Round(time.Minute))
 	}
 	script := filepath.Join(webNextSrcDir, "scripts", "verify", "web-next-e2e.mjs")
 	if _, err := os.Stat(script); err != nil {
@@ -164,6 +165,13 @@ func TestWebNextEndToEnd(t *testing.T) {
 	ts := httptest.NewServer(buildMux(srv))
 	t.Cleanup(ts.Close)
 	seed := seedSidebarSample(t, ts)
+	// 「模型供应商」那一段要在一个没有 llm.json 的站点上走（线上现在就是那样）：再起一个服务端，和上面那个共用同一份数据。
+	// 这个测试先铺了一个样例账号，最早注册的不是脚本里的甲：管理员按 CHATNOGPT_ADMINS 来定（见 provider.go）。
+	// 脚本自己跑的时候（不由测试带着）那个站点是空的，甲最早注册，自然就是管理员——两种定法各验一遍
+	t.Setenv("CHATNOGPT_ADMINS", "测试甲")
+	srvNoLLM := newServerWithLLM(st, nil)
+	tsNoLLM := httptest.NewServer(buildMux(srvNoLLM))
+	t.Cleanup(tsNoLLM.Close)
 
 	// 截图和脚本的输出放在一起：没指定就放系统临时目录下的 chatnogpt-e2e-next/（不自动清理，没通过时好回来看截图）
 	shots := os.Getenv("CHATNOGPT_E2E_SHOTS")
@@ -173,7 +181,7 @@ func TestWebNextEndToEnd(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, node, script)
-	cmd.Env = append(os.Environ(), "BASE="+ts.URL, "SEED_TOKEN="+seed, "SHOTS="+shots, "LOG="+filepath.Join(shots, "e2e.log"))
+	cmd.Env = append(os.Environ(), "BASE="+ts.URL, "BASE_NO_LLM="+tsNoLLM.URL, "SEED_TOKEN="+seed, "SHOTS="+shots, "LOG="+filepath.Join(shots, "e2e.log"))
 	out, err := cmd.CombinedOutput()
 	report := string(out)
 	if strings.Contains(report, "没有找到 Chrome 或 Edge") {
