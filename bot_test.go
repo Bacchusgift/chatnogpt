@@ -1393,6 +1393,22 @@ func TestLLMSettingsReload(t *testing.T) {
 	}
 }
 
+// 仓库里的 llm.example.json 要一直是一份能用的配置。它现在已经不是开启机器人的唯一办法（管理员可以在界面里添加模型供应商），
+// 文件开头那一项是给人看的说明，程序不读。
+func TestLLMExampleIsValid(t *testing.T) {
+	data, err := os.ReadFile("llm.example.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := parseLLMConfig(data)
+	if err != nil {
+		t.Fatalf("llm.example.json 解析不了：%v", err)
+	}
+	if c.APIKey != "" || c.displayName() != "本地模型" || c.concurrency() != 1 || c.timeout() != 120*time.Second {
+		t.Fatalf("llm.example.json = %+v", c)
+	}
+}
+
 // 模型客户端：请求体、鉴权头、extra_body、各种返回形态。
 func TestLLMClient(t *testing.T) {
 	var got map[string]any
