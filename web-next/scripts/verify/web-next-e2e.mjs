@@ -3780,9 +3780,9 @@ try {
     for (const p of pages) await waitPanelText(p, '海龟汤 ·', `${p === A ? '甲' : p === B ? '乙' : '丁'}这边的海龟汤面板`, 30000);
     const soupPanels = await Promise.all(pages.map(panelText));
     check(
-      soupPanels[0].includes('谜面：') && soupPanels[0].includes('谜底：') && !soupPanels[1].includes('谜底：') && !soupPanels[2].includes('谜底：'),
-      '右侧出现「海龟汤」面板：主持人看得到谜底，别人看不到',
-      soupPanels.map(t => `${t.includes('谜底：') ? '有谜底' : '没谜底'}`).join(' / '),
+      soupPanels[0].includes('谜面') && soupPanels[0].includes('谜底 · 仅主持人可见') && !soupPanels[1].includes('谜底') && !soupPanels[2].includes('谜底'),
+      '右侧出现「海龟汤」面板：谜面、谜底（标着仅主持人可见）这些小节都在，谜底别人看不到',
+      soupPanels.map(t => `${t.includes('谜底') ? '有谜底' : '没谜底'}`).join(' / '),
     );
     await tap(A, '[data-shot="head-more"]');
     await sleep(400);
@@ -3824,38 +3824,92 @@ try {
       '谜面里的电梯是怎么回事',
     );
     check(true, 'react()：给那条消息加了一个 👍');
+
+    // ---- 管理面板：提问进度、待回答、提问过的人（服务端从这一局开局后的消息里数出来） ----
+    const TSO = '/api/plugins/turtle-soup';
+    // 乙先问一条留着不答（乙的面板检查、最高档的密文检查都用它），再问一条用面板上的按钮答掉
+    await send(B, '那他为什么不用爬楼梯');
+    await until(A, () => [...document.querySelectorAll('.cx-msg-ai')].some(e => (e.querySelector('.cx-real .cx-text, .cx-text')?.textContent ?? '').includes('那他为什么不用爬楼梯')), '甲收到留着不答的那条', 10000);
+    await waitPanelText(A, '那他为什么不用爬楼梯', '待回答里出现留着的那条', 25000);
+    // 乙的面板（普通档，15 秒一轮刷新）：有这条待回答，但没有谜底小节，也没有那两个主持人按钮
+    await until(B, () => (document.querySelector('[data-shot="plugin-panel"]')?.innerText ?? '').includes('那他为什么不用爬楼梯'), '乙的面板上也有这条待回答', 30000);
+    {
+      const bView = await B.evaluate(() => {
+        const body = document.querySelector('[data-shot="plugin-panel"]');
+        return {
+          text: body?.innerText ?? '',
+          buttons: [...(body?.querySelectorAll('button') ?? [])].map(b => b.textContent.trim()),
+        };
+      });
+      check(
+        !bView.text.includes('谜底') && !bView.buttons.includes('结束游戏并揭晓') && !bView.buttons.includes('再来一局') && !bView.buttons.includes('不是'),
+        '别的人看面板：没有谜底小节，没有「结束游戏并揭晓」「再来一局」，待回答上也没有裁决按钮',
+        `按钮：${bView.buttons.join('/') || '（无）'}`,
+      );
+    }
+    await send(B, '下雨天他为什么能坐到20层');
+    await until(A, () => [...document.querySelectorAll('.cx-msg-ai')].some(e => (e.querySelector('.cx-real .cx-text, .cx-text')?.textContent ?? '').includes('下雨天他为什么能坐到20层')), '甲收到乙的新提问', 10000);
+    await waitPanelText(A, '下雨天他为什么能坐到20层', '待回答里出现这条提问', 25000);
+    {
+      const secs = await A.evaluate(() => [...document.querySelectorAll('[data-shot="plugin-panel"] .cx-soup-label')].map(e => e.textContent.trim()));
+      const joined = secs.join('/');
+      check(
+        ['谜面', '谜底 · 仅主持人可见', '提问进度', '待回答', '提问过的人'].every(s => joined.includes(s)),
+        '进行中的面板按设计稿分块：谜面、谜底 · 仅主持人可见、提问进度、待回答、提问过的人',
+        joined,
+      );
+    }
+    const gamesBefore = (await plugApi(A, `${TSO}/games?conv_id=${soupID}`)).data;
+    const noBefore = (gamesBefore.tally ?? []).find(t => t.label === '不是')?.count ?? 0;
+    const pendingBefore = (gamesBefore.pending ?? []).length;
+    check(pendingBefore === 2, '没人答的提问都挂在「待回答」里', `待回答 ${pendingBefore} 条`);
+    await clickInPanel(A, 'button', '不是', '待回答里的「不是」');
+    await until(A, () => [...document.querySelectorAll('.cx-msg-own')].some(e => (e.querySelector('.cx-text')?.textContent ?? '') === '不是'), '面板点「不是」发到群里', 10000);
+    {
+      const msgs = (await plugApi(A, `/api/conversations/${soupID}/messages`)).data?.messages ?? [];
+      const ans = msgs.at(-1);
+      const asked2 = msgs.find(m => m.content === '下雨天他为什么能坐到20层');
+      check(!!ans && ans.content === '不是' && !!asked2 && ans.reply_to === asked2.id, '点待回答里的「不是」：替主持人发了一条引用着那条提问的回复（和操作条快捷按钮一个做法）', `${ans?.content}，引用${ans?.reply_to ? '有' : '没有'}`);
+    }
+    await until(A, needle => !(document.querySelector('[data-shot="plugin-panel"]')?.innerText ?? '').includes(needle), '这条从待回答里消失', 25000, '下雨天他为什么能坐到20层');
+    const gamesAfter = (await plugApi(A, `${TSO}/games?conv_id=${soupID}`)).data;
+    const noAfter = (gamesAfter.tally ?? []).find(t => t.label === '不是')?.count ?? 0;
+    check(noAfter === noBefore + 1 && (gamesAfter.pending ?? []).length === pendingBefore - 1, '进度里「不是」多一，待回答少一条', `不是 ${noBefore}→${noAfter}，待回答 ${pendingBefore}→${(gamesAfter.pending ?? []).length}`);
     await clickReal(A, '.cx-plugin-body button', '结束游戏并揭晓', '结束游戏');
     await waitPanelText(A, '已揭晓', '面板换成「已揭晓」', 8000);
     await until(A, () => [...document.querySelectorAll('.cx-msg-own')].some(e => (e.querySelector('.cx-text')?.textContent ?? '').includes('谜底揭晓')), '揭晓的那一条', 10000);
     check(true, '点面板上的「结束游戏并揭晓」：插件往群里发了「谜底揭晓：…」，面板自己刷新成「已揭晓」');
-    // 最高档：面板里的谜底是密文，悬停才有圆孔（旧界面这里是明文）
+    // 最高档：待回答里的提问原文是密文（聊天内容不得明文上面板），揭晓后的谜底是明文、不盖
     await openTool(A, 'tool-effort');
     await clickReal(A, '.ant-segmented-item', '最高', '思考强度');
     await until(A, () => document.querySelector('.cx-work')?.getAttribute('data-effort') === 'max', '最高档', 8000);
     await dismissTool(A);
     await sleep(600);
     const cover = await A.evaluate(() => {
-      const s = document.querySelector('.cx-plugin-body .cx-secure');
+      const s = document.querySelector('.cx-plugin-body .cx-soup-q .cx-secure');
       const real = s.querySelector('.cx-real');
       const r = s.getBoundingClientRect();
       const shown = [...s.querySelectorAll('.cx-real, .cx-cover')]
         .filter(e => getComputedStyle(e).visibility !== 'hidden' && getComputedStyle(e).display !== 'none')
         .map(e => e.textContent)
         .join('');
+      const answer = document.querySelector('.cx-plugin-body p.cx-soup-answer');
       return {
         covered: s.classList.contains('is-covered'),
         realHidden: getComputedStyle(real).visibility === 'hidden',
         cipher: s.querySelector('.cx-cover').textContent,
-        answerShown: shown.includes(real.textContent.slice(5, 15)),
+        secretShown: shown.includes(real.textContent.slice(0, 8)),
+        answerPlain: !!answer && getComputedStyle(answer).visibility === 'visible',
         x: r.left + Math.min(80, r.width / 2),
         y: r.top + 14,
       };
     });
-    check(cover.covered && cover.realHidden && !cover.answerShown && cover.cipher.length > 20, '最高档：面板里的谜底是密文，原文藏在一层里（旧界面这里是明文）；面板没有重画，跟着开关走', cover.cipher.slice(0, 26));
+    check(cover.covered && cover.realHidden && !cover.secretShown && cover.cipher.length > 20, '最高档：待回答里的提问原文是密文，圆孔才看得到；面板没有重画，跟着开关走', cover.cipher.slice(0, 26));
+    check(cover.answerPlain, '揭晓以后谜底不再用伪装块盖住：明文就在面板上（最高档下也不盖）');
     await shot(A, '83-a-soup-cover');
     await A.mouse.move(cover.x, cover.y, { steps: 6 });
-    await until(A, () => document.querySelector('.cx-plugin-body .cx-secure')?.classList.contains('is-reveal'), '圆孔亮了', 5000);
-    check(true, '鼠标移上去：圆孔里才是谜底');
+    await until(A, () => document.querySelector('.cx-plugin-body .cx-soup-q .cx-secure')?.classList.contains('is-reveal'), '圆孔亮了', 5000);
+    check(true, '鼠标移上去：圆孔里才是提问原文');
     await shot(A, '84-a-soup-cover-hover');
     await A.mouse.move(700, 832);
     await sleep(300);
@@ -3865,10 +3919,19 @@ try {
     await dismissTool(A);
     await sleep(500);
     const plainAgain = await A.evaluate(() => {
-      const s = document.querySelector('.cx-plugin-body .cx-secure');
-      return { covered: s.classList.contains('is-covered'), shown: getComputedStyle(s.querySelector('.cx-real')).visibility };
+      const s = document.querySelector('.cx-plugin-body .cx-soup-q .cx-secure');
+      const a = document.querySelector('.cx-plugin-body p.cx-soup-answer');
+      const buttons = [...document.querySelectorAll('.cx-plugin-body button')].map(b => b.textContent.trim());
+      return {
+        covered: s?.classList.contains('is-covered') ?? true,
+        realShown: s ? getComputedStyle(s.querySelector('.cx-real')).visibility : 'visible',
+        answerVisible: !!a && getComputedStyle(a).visibility === 'visible',
+        again: buttons.includes('再来一局'),
+        end: buttons.includes('结束游戏并揭晓'),
+      };
     });
-    check(!plainAgain.covered && plainAgain.shown === 'visible', '关掉以后：同一块谜底变回明文');
+    check(!plainAgain.covered && plainAgain.realShown === 'visible' && plainAgain.answerVisible, '关掉以后：待回答的提问变回明文，揭晓的谜底一直是明文');
+    check(plainAgain.again && !plainAgain.end, '揭晓后的面板：主持人这边是「再来一局」，不再有「结束游戏并揭晓」');
 
     // ---- 揭晓以后再来一局（只主持人有这个按钮）----
     check((await buttonState(B, '再来一局')) === 'missing', '揭晓以后：乙（不是主持人）的面板上没有「再来一局」');

@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -28,7 +29,7 @@ const (
 	Name       = "turtle-soup"
 	Title      = "海龟汤"
 	Desc       = "群聊海龟汤推理：主持人出题，玩家提问，快捷回复「是 / 不是 / 是也不是 / 无关」"
-	FrontendJS = "/plugins/turtle-soup/soup.js?v=2.3.10.3"
+	FrontendJS = "/plugins/turtle-soup/soup.js?v=2.3.10.4"
 )
 
 // WithUser / userIDFrom 为 pluginbase 统一身份契约的薄封装（保留以兼容既有调用）。
@@ -71,6 +72,10 @@ type Config struct {
 	DB *sql.DB
 	// Dir 基座数据目录（文件模式持久化位置）。
 	Dir string
+	// Messages 由基座注入：读一段会话的消息摘录（通用回调，pluginbase.PluginMsg）。
+	// userID 必须是这段会话的成员；since 之后的消息按时间正序，最多 limit 条。
+	// 没有注入时面板上的提问进度、待回答这些统计一概不给。
+	Messages func(convID, userID string, since int64, limit int) ([]pluginbase.PluginMsg, error)
 	// Members 由基座注入：校验 userID 是不是 convID 这个群的成员（会话不存在、不是群聊、
 	// 不是成员时返回错误）。登记房间和之后所有针对这个房间的接口都先过它；没有注入时一律拒绝。
 	Members func(convID, userID string) error
@@ -466,6 +471,136 @@ func gameOrNil(g Game, err error) any {
 	return g
 }
 
+// ---- 提问进度 / 待回答：从这一局开局以后的消息里数出来 ----
+
+// verdicts 主持人快捷回复的四种裁决（内容必须一字不差）。
+var verdicts = []string{"是", "不是", "是也不是", "无关"}
+
+func isVerdict(s string) bool {
+	for _, v := range verdicts {
+		if s == v {
+			return true
+		}
+	}
+	return false
+}
+
+// QuestionView 待回答的一条：谁问的、问了什么、什么时候问的（id 是提问那条消息的 id，回答时引用它）。
+type QuestionView struct {
+	ID       string `json:"id"`
+	Nickname string `json:"nickname"`
+	Text     string `json:"text"`
+	TS       int64  `json:"ts"`
+}
+
+// AskerView 提问过的人：各问了几次。
+type AskerView struct {
+	ID       string `json:"id"`
+	Nickname string `json:"nickname"`
+	Count    int    `json:"count"`
+}
+
+// RoundStats 一局的提问统计。揭晓以后照常返回（数字冻结在最后一局上，因为开局时间没变）。
+type RoundStats struct {
+	Questions int            `json:"questions"`
+	Tally     []TallyItem    `json:"tally"`
+	Pending   []QuestionView `json:"pending"`
+	Askers    []AskerView    `json:"askers"`
+}
+
+// TallyItem 一种裁决答了几次（按 是 / 不是 / 是也不是 / 无关 的顺序给）。
+type TallyItem struct {
+	Label string `json:"label"`
+	Count int    `json:"count"`
+}
+
+// noStats 没有对局（或基座没注入 Messages）时的统计：全零、空列表。
+func noStats() RoundStats {
+	out := RoundStats{Tally: make([]TallyItem, len(verdicts)), Pending: []QuestionView{}, Askers: []AskerView{}}
+	for i, v := range verdicts {
+		out.Tally[i] = TallyItem{Label: v}
+	}
+	return out
+}
+
+// roundStats 数这一局的提问：开局时间以后这个会话里的消息——
+//
+//	提问：主持人以外的真人成员发的、不带引用的文字消息（图片、机器人发的不算）；
+//	回答：主持人发的、引用着一条本局提问、内容正好是四种裁决之一的消息，一条提问只记第一次回答。
+//
+// 消息超过存储层一次给的上限时按最近的算。基座没注入 Messages 时返回全零。
+func (p *Plugin) roundStats(convID, userID string, g Game) RoundStats {
+	out := noStats()
+	if p.cfg.Messages == nil {
+		return out
+	}
+	msgs, err := p.cfg.Messages(convID, userID, g.StartedAt, 500)
+	if err != nil {
+		// 消息读不出来就只给对局本身，统计留空（面板少几块，不报错）
+		return out
+	}
+	type asked struct {
+		view     QuestionView
+		senderID string
+	}
+	questions := map[string]*asked{}    // 提问消息 id -> 那条提问
+	bySender := map[string]*AskerView{} // 提问人 -> 计数
+	var order []*asked                  // 按时间先后（消息本来就是正序来的）
+	firstAnswer := map[string]int{}     // 提问消息 id -> 第一次裁决在 verdicts 里的下标
+	tallyIdx := map[string]int{}
+	for i, v := range verdicts {
+		tallyIdx[v] = i
+	}
+	for _, m := range msgs {
+		content := strings.TrimSpace(m.Content)
+		if m.IsBot || m.ImageID != "" || content == "" {
+			continue
+		}
+		if m.SenderID == g.HostID {
+			// 主持人的裁决：引用着本局的一条提问、内容一字不差、这条提问还没被答过
+			if m.ReplyTo == "" || !isVerdict(content) {
+				continue
+			}
+			q := questions[m.ReplyTo]
+			if q == nil {
+				continue
+			}
+			if _, done := firstAnswer[q.view.ID]; done {
+				continue
+			}
+			firstAnswer[q.view.ID] = tallyIdx[content]
+			out.Tally[tallyIdx[content]].Count++
+			continue
+		}
+		if m.ReplyTo != "" {
+			continue // 带引用的不是提问（成员对裁决的追问之类）
+		}
+		q := &asked{view: QuestionView{ID: m.ID, Nickname: m.Nickname, Text: m.Content, TS: m.TS}, senderID: m.SenderID}
+		questions[m.ID] = q
+		order = append(order, q)
+		if bySender[m.SenderID] == nil {
+			bySender[m.SenderID] = &AskerView{ID: m.SenderID, Nickname: m.Nickname}
+		}
+		bySender[m.SenderID].Count++
+	}
+	out.Questions = len(order)
+	// 提问过的人：按首次提问的先后倒出来（就是 order 里的出现顺序），次数多的排前面，并列时先开问的在前
+	seen := map[string]bool{}
+	for _, q := range order {
+		if !seen[q.senderID] {
+			seen[q.senderID] = true
+			out.Askers = append(out.Askers, *bySender[q.senderID])
+		}
+	}
+	sort.SliceStable(out.Askers, func(i, j int) bool { return out.Askers[i].Count > out.Askers[j].Count })
+	for _, q := range order {
+		if _, answered := firstAnswer[q.view.ID]; !answered {
+			out.Pending = append(out.Pending, q.view)
+		}
+	}
+	return out
+}
+
 // gameFor 组装给指定查看者的游戏视图（谜底只给主持人或已揭晓）。
 func (p *Plugin) gameFor(convID, userID string) (Game, error) {
 	if p.cfg.DB != nil {
@@ -648,7 +783,15 @@ func (p *Plugin) handleSub(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			soup := p.IsSoupRoom(convID) || gerr == nil
-			writeJSONOK(w, map[string]any{"soup": soup, "game": gameOrNil(g, gerr)})
+			// 面板的提问进度、待回答、提问过的人：有对局才数（揭晓以后照常给，数字冻结在最后一局上）
+			stats := noStats()
+			if gerr == nil {
+				stats = p.roundStats(convID, user, g)
+			}
+			writeJSONOK(w, map[string]any{
+				"soup": soup, "game": gameOrNil(g, gerr),
+				"questions": stats.Questions, "tally": stats.Tally, "pending": stats.Pending, "askers": stats.Askers,
+			})
 		case len(parts) == 1 && r.Method == http.MethodPost:
 			var req struct {
 				ConvID  string `json:"conv_id"`

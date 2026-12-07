@@ -21,6 +21,19 @@ type RoomMode struct {
 	Label string `json:"label"`
 }
 
+// PluginMsg 基座交给插件的会话消息摘录，通用回调（如 Config.Messages）的载荷。
+// 内容是聊天原文：插件按自己的契约决定它能不能以明文出现在面板上（秘密要用基座的伪装块）。
+type PluginMsg struct {
+	ID       string `json:"id"`                 // 消息 id（引用回复的目标）
+	SenderID string `json:"sender_id"`          // 发送者
+	Nickname string `json:"nickname"`           // 发送时的昵称快照
+	Content  string `json:"content"`            // 文字内容
+	ReplyTo  string `json:"reply_to,omitempty"` // 引用回复的目标消息 id
+	ImageID  string `json:"image_id,omitempty"` // 带图时非空
+	TS       int64  `json:"ts"`                 // 发送时间（秒）
+	IsBot    bool   `json:"is_bot,omitempty"`   // 发送者是不是这个群里的机器人
+}
+
 // Meta 插件自描述清单，驱动基座的目录页、脚本注入与对话模式选择。
 type Meta struct {
 	Name      string       `json:"name"`                 // 全局唯一，用于启停与门禁

@@ -251,6 +251,30 @@ func buildMux(s *server) http.Handler {
 	return logRequests(mux)
 }
 
+// pluginMessagesFn 给插件的通用回调（Config.Messages）：把一段会话的消息摘录交出去。
+// userID 必须是这段会话的成员（存储层照惯例校验，插件调用前都已过门禁）；since 之后的消息按时间正序，
+// 最多 limit 条（存储层封顶）。机器人发送者用 IsBot 标出来，算不算由插件自己定。
+func pluginMessagesFn(store Store) func(convID, userID string, since int64, limit int) ([]pluginbase.PluginMsg, error) {
+	return func(convID, userID string, since int64, limit int) ([]pluginbase.PluginMsg, error) {
+		msgs, err := store.HistoryMessages(convID, userID, since, 0, "", limit)
+		if err != nil {
+			return nil, err
+		}
+		bots := map[string]bool{}
+		for _, b := range store.ConversationBots(convID) {
+			bots[b.ID] = true
+		}
+		out := make([]pluginbase.PluginMsg, 0, len(msgs))
+		for _, m := range msgs {
+			out = append(out, pluginbase.PluginMsg{
+				ID: m.ID, SenderID: m.SenderID, Nickname: m.Nickname, Content: m.Content,
+				ReplyTo: m.ReplyTo, ImageID: m.ImageID, TS: m.TS, IsBot: bots[m.SenderID],
+			})
+		}
+		return out, nil
+	}
+}
+
 // buildRoutes 把基座与已注册插件的路由挂到 mux 上（测试可直接调用）。
 func (s *server) buildRoutes(mux *http.ServeMux) {
 	// 插件：小说阅读（独立目录 plugins/novelreader，按用户启用）
@@ -261,7 +285,7 @@ func (s *server) buildRoutes(mux *http.ServeMux) {
 	novelPlugin := novelreader.New(novelreader.Config{DB: pluginDB, Dir: s.store.Dir()})
 	// 插件注册：新插件实现 pluginbase.Plugin 后在此登记一次，基座其余处零感知
 	pluginbase.Register(novelPlugin)
-	pluginbase.Register(turtlesoup.New(turtlesoup.Config{DB: pluginDB, Dir: s.store.Dir(), Members: func(convID, userID string) error {
+	pluginbase.Register(turtlesoup.New(turtlesoup.Config{DB: pluginDB, Dir: s.store.Dir(), Messages: pluginMessagesFn(s.store), Members: func(convID, userID string) error {
 		// 登记房间和之后对房间的操作：调用者得是这个群的成员
 		c, err := s.store.ConvDetail(convID, userID)
 		if err != nil {
