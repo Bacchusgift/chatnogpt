@@ -502,8 +502,17 @@ async function locate(page, selector, text, exact = true) {
       const el = hits.find(e => e.getClientRects().length > 0 && !e.closest('.ant-dropdown-hidden'));
       if (!el) return { miss: `候选 ${hits.length} 个，看得见的没有` };
       const b = el.getBoundingClientRect();
-      // 被滚动容器裁在外面的（候选名单长的时候，靠下的要往下滚才看得到）：像真人那样先滚到眼前，下一轮再点
-      const scroller = el.closest('.cx-pick, .cx-modal-body, .ant-drawer-body, .cx-page-body');
+      // 被滚动容器裁在外面的（候选名单长的时候，靠下的要往下滚才看得到）：像真人那样先滚到眼前，下一轮再点。
+      // 离它最近的那个能滚动的祖先：窗口里的候选名单（.cx-pick）是这样，输入框上面那几块面板也是这样（下拉菜单限了高）。
+      // 数据库后端那一遍会多铺十来个样例账号，「模型」面板里的名单就超出了限高，排在后面的要先滚
+      let scroller = null;
+      for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+        const overflow = getComputedStyle(p).overflowY;
+        if ((overflow === 'auto' || overflow === 'scroll') && p.scrollHeight > p.clientHeight + 1) {
+          scroller = p;
+          break;
+        }
+      }
       if (scroller) {
         const sr = scroller.getBoundingClientRect();
         if (b.top < sr.top || b.bottom > sr.bottom) {
