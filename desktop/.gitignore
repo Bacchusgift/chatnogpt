@@ -1,3 +1,10 @@
 node_modules/
 dist/
 test/out/
+
+# 仓库根目录的 .gitignore 用 chatnogpt-* 忽略打包出来的程序，安装脚本的名字也带着产品名，会被它一起忽略。
+# 这四行把它们收回来：少了任何一个，别人拿到代码以后 npm run installer 就跑不起来。
+!installer/chatnogpt-setup.cmd
+!installer/chatnogpt-setup.ps1
+!installer/chatnogpt-uninstall.cmd
+!installer/chatnogpt-uninstall.ps1

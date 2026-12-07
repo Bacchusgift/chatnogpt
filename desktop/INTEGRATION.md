@@ -110,14 +110,15 @@ desktop.setUnread(false);  // 都看过了
 - 只看不做（窗口开着，焦点在别的程序上）用 `document.hasFocus()` 和 `focus` / `blur` 事件判断。
 - 页面重新加载后状态清零。加载完如果还有没看的消息，要再传一次。
 - 不要把未读条数写进 `document.title`。窗口标题固定是 `ChatNoGPT`，写了也不会显示出来。
-- 也不要用浏览器标准的“应用角标”接口（`navigator.setAppBadge` / `clearAppBadge`）。它在浏览器里本来只对装成应用的网站生效，在桌面端里却会把数字放到任务栏、程序坞的图标上，所以壳把它换成了不起作用。未读只通过 `setUnread` 传。
+- 也不要用浏览器标准的“应用角标”接口（`navigator.setAppBadge` / `clearAppBadge`）。它本来是给装成应用的网站用的，在桌面端里却会把数字放到任务栏、程序坞的图标上，所以壳把它换成了不起作用。未读只通过 `setUnread` 传。
 
 ## 5. 通知被点击时唤起窗口
 
 通知照常发，页面自己的 `onclick` 照常生效：
 
 ```js
-const notification = new Notification('柚子', { tag: `conv:${conversationId}`, body: text });
+// 标题固定是站名，正文固定写「你有一条新消息」：不带对方的名字，不带原文
+const notification = new Notification('ChatNoGPT', { tag: `conv:${conversationId}`, body: '你有一条新消息' });
 if (window.chatnogptDesktop) {
   window.chatnogptDesktop.onNotificationClick(({ title, tag }) => {
     // 走到这里时窗口已经显示到最前。tag 是发通知时给的那个，用它找到会话并打开
@@ -152,10 +153,10 @@ CHATNOGPT_URL=http://localhost:5173/ npm start   # 指向新前端的开发服�
 - `npm test` 跑一遍壳的验收（会短暂弹出窗口并截图），其中 `test/pages/bridge.html` 就是按本文写的参考页。
 - 界面的颜色和尺寸集中在 `lib/config.js` 的 `BRAND`，定稿以后改这一处。
 
-## 8. 旧界面
+## 8. 壳里没有针对旧界面的兼容代码
 
-现在线上这一版不认识这些约定。壳在 `lib/legacy-site.css` 里替它补了拖动区和让位，并从标题里的“（3）ChatNoGPT”判断有没有未读（只判断有无，不显示数字）。
-新前端上线、自己做了这几件事以后，把 `lib/legacy-site.css` 和 `lib/legacy-site.js` 删掉。
+旧界面不认识这些约定，壳以前为它补过拖动区、让位，还从标题里的“（3）ChatNoGPT”判断有没有未读。旧界面这一版就下线了，这些兼容代码也删掉了。
+现在页面不做第 2、4 节里的事，在桌面端里就没有拖动区和未读提示。
 
 ## 9. 已知限制
 

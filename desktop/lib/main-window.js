@@ -3,7 +3,6 @@
 // 主窗口：外观（不要系统标题栏，但保留系统按钮）和导航规则（只停在配置站点上）。
 
 const { BrowserWindow, shell } = require('electron');
-const { installLegacySiteCompat } = require('./legacy-site');
 
 const sameOrigin = (origin, url) => {
   try { return new URL(url).origin === origin; } catch { return false; }
@@ -37,7 +36,7 @@ function materialOptions(shell) {
   return {};
 }
 
-function createMainWindow({ url, shell, brand, preload, icon, onTitle }) {
+function createMainWindow({ url, shell, brand, preload, icon }) {
   const origin = new URL(url).origin;
   const win = new BrowserWindow({
     width: 1280,
@@ -64,23 +63,17 @@ function createMainWindow({ url, shell, brand, preload, icon, onTitle }) {
   });
 
   const wc = win.webContents;
-  // 窗口标题固定为产品名：页签标题里的未读计数（旧界面会写进标题）不会出现在任务栏和程序坞上。
+  // 窗口标题固定为产品名，不随页面变：页签标题里就算写了未读条数，也不会出现在任务栏和程序坞上。
   // 必须监听窗口上的这个事件才拦得住——同一事件在 webContents 上是拦不住标题变化的。
-  win.on('page-title-updated', (event, title) => {
-    event.preventDefault();
-    onTitle(title);
-  });
+  win.on('page-title-updated', event => event.preventDefault());
   guardNavigation(win, origin);
   // 窗口最小化期间页面是看不到的。Chromium 自己是按“有没有被别的窗口完全挡住”来判断的，窗口最小化以后
   // 不一定算作看不到（实测在 Windows 上时灵时不灵），所以由壳明确告诉页面，见 INTEGRATION.md 第 4 节。
   win.on('minimize', () => wc.send('chatnogpt:visibility', true));
   win.on('restore', () => wc.send('chatnogpt:visibility', false));
-  // 旧界面的适配样式（拖动区、给系统按钮让位），每次加载新文档后重新注入
+  // 页面在窗口最小化的状态下加载：新页面要知道窗口现在是最小化的
   wc.on('dom-ready', () => {
-    if (!sameOrigin(origin, wc.getURL())) return;
-    installLegacySiteCompat(wc);
-    // 页面在窗口最小化的状态下加载：新页面要知道窗口现在是最小化的
-    if (win.isMinimized()) wc.send('chatnogpt:visibility', true);
+    if (sameOrigin(origin, wc.getURL()) && win.isMinimized()) wc.send('chatnogpt:visibility', true);
   });
   return win;
 }

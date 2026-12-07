@@ -6,7 +6,7 @@
 const { app, ipcMain, nativeTheme } = require('electron');
 const { EventEmitter } = require('events');
 const path = require('path');
-const { BRAND, DEFAULT_URL, FONT_STACK, paths, resolveURL } = require('./config');
+const { BRAND, DEFAULT_URL, FONT_STACK, WINDOWS_APP_ID, paths, resolveURL } = require('./config');
 const { resolveShell } = require('./platform');
 const { applyShell, createMainWindow } = require('./main-window');
 const { splashPageURL } = require('./pages');
@@ -38,6 +38,8 @@ function boot({ url = resolveURL(), material = process.env.CHATNOGPT_MATERIAL ||
   }
 
   const state = { win: null, loader: null, splash: null, splashCovering: false, tray: null, quitting: false };
+  // 通知横幅上要显示“ChatNoGPT”和它的图标，靠的是这个标识（见 config.js）
+  if (process.platform === 'win32') app.setAppUserModelId(WINDOWS_APP_ID);
   const indicator = createIndicator();
   const currentShell = () => resolveShell({ reducedTransparency: nativeTheme.prefersReducedTransparency, override: material });
   let shell = currentShell();
@@ -78,9 +80,13 @@ function boot({ url = resolveURL(), material = process.env.CHATNOGPT_MATERIAL ||
   // ---- 主窗口 ----
   function ensureMainWindow() {
     if (state.win && !state.win.isDestroyed()) return state.win;
-    const win = createMainWindow({ url: appURL, shell, brand: BRAND, preload: paths.preload, icon, onTitle: indicator.fromTitle });
+    const win = createMainWindow({ url: appURL, shell, brand: BRAND, preload: paths.preload, icon });
     state.win = win;
     indicator.attachWindow(win);
+    // 页面换了（重新加载、跳到别的页面）以后，之前的未读状态就不作数了，等新页面自己再报
+    win.webContents.on('did-start-navigation', event => {
+      if (event.isMainFrame && !event.isSameDocument) indicator.resetForNavigation();
+    });
     // 关闭窗口 = 缩到托盘，后台继续收消息；真正退出走托盘菜单
     win.on('close', event => {
       if (state.quitting) return;

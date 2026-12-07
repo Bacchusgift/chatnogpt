@@ -9,6 +9,9 @@
 #                         owned by -OwnerPid - a popup menu - print the first one to -Out
 #   -Mode taskbar-button  rectangle of the taskbar button whose name starts with -Name
 #   -Mode show            ShowWindow(-Cmd) on a window (-Hwnd) without activating it: 7 = minimize, 4 = restore
+#   -Mode idle            how many seconds since the last keyboard or mouse input on this computer
+#   -Mode windows         every top-level window of a process (-OwnerPid): hwnd|visible or hidden|class|title|rect  (debugging)
+#   -Mode atpoint         the top-level window on screen at a point (-X -Y, physical pixels)                           (debugging)
 param(
   [string]$Mode = 'backdrop',
   [long]$Hwnd = 0,
@@ -19,7 +22,9 @@ param(
   [string]$Name = '',
   [int]$Timeout = 3000,
   [int]$MaxWidth = 900,
-  [int]$Cmd = 0
+  [int]$Cmd = 0,
+  [int]$X = 0,
+  [int]$Y = 0
 )
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
@@ -51,7 +56,42 @@ public static class W32 {
   [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr h, uint flags);
   [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr ctx);
   [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr h, int cmd);
+  [DllImport("user32.dll")] public static extern bool GetLastInputInfo(ref LASTINPUT info);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+  [DllImport("kernel32.dll")] public static extern uint GetTickCount();
+  // Which top-level window is on the screen at a point (physical pixels): hwnd|pid|class|title|rect
+  public static string At(int x, int y) {
+    POINT p; p.X = x; p.Y = y;
+    IntPtr top = GetAncestor(WindowFromPoint(p), 2);
+    RECT r; GetWindowRect(top, out r);
+    uint pid; GetWindowThreadProcessId(top, out pid);
+    var cls = new StringBuilder(256); GetClassName(top, cls, 256);
+    var title = new StringBuilder(256); GetWindowText(top, title, 256);
+    return top.ToInt64() + "|" + pid + "|" + cls + "|" + title + "|" + r.Left + "," + r.Top + "," + r.Right + "," + r.Bottom;
+  }
+  // Every top-level window of a process, visible or not: hwnd|visible or hidden|class|title|rect
+  public static List<string> Describe(int pid) {
+    var result = new List<string>();
+    EnumWindows(delegate(IntPtr h, IntPtr l) {
+      uint p; GetWindowThreadProcessId(h, out p);
+      if (p != pid) return true;
+      RECT r; GetWindowRect(h, out r);
+      var cls = new StringBuilder(256); GetClassName(h, cls, 256);
+      var title = new StringBuilder(256); GetWindowText(h, title, 256);
+      result.Add(h.ToInt64() + "|" + (IsWindowVisible(h) ? "visible" : "hidden") + "|" + cls + "|" + title + "|" + r.Left + "," + r.Top + "," + r.Right + "," + r.Bottom + "|" + (((GetWindowLong(h, -20) & 0x8) != 0) ? "topmost" : "normal") + "|" + (GetForegroundWindow() == h ? "foreground" : "-"));
+      return true;
+    }, IntPtr.Zero);
+    return result;
+  }
+  [StructLayout(LayoutKind.Sequential)] public struct LASTINPUT { public uint cbSize; public uint dwTime; }
   public static bool IsMinimized(IntPtr h) { return (GetWindowLong(h, -16) & 0x20000000) != 0; }
+  // Seconds since the last keyboard or mouse input anywhere on this computer
+  public static int IdleSeconds() {
+    LASTINPUT info = new LASTINPUT();
+    info.cbSize = (uint)Marshal.SizeOf(info);
+    GetLastInputInfo(ref info);
+    return (int)(unchecked(GetTickCount() - info.dwTime) / 1000);
+  }
 
   // Visible top-level windows of a process; with cls == "" every class qualifies.
   public static List<IntPtr> Find(string cls, int pid) {
@@ -144,6 +184,18 @@ switch ($Mode) {
     $h = Get-Target
     if ($h -eq [IntPtr]::Zero) { Write-Output '{"found":false}'; break }
     @{ found = $true; shown = [W32]::ShowWindowAsync($h, $Cmd) } | ConvertTo-Json -Compress
+  }
+  'idle' {
+    # PowerShell itself starts in under a second; the idle time is read once it is up
+    @{ idleSeconds = [W32]::IdleSeconds() } | ConvertTo-Json -Compress
+  }
+  'windows' {
+    # every top-level window of a process (-OwnerPid), for debugging what is really on screen
+    @{ pid = $OwnerPid; windows = @([W32]::Describe($OwnerPid)) } | ConvertTo-Json -Compress -Depth 3
+  }
+  'atpoint' {
+    # the top-level window that is on the screen at a point (-X -Y, physical pixels)
+    @{ at = [W32]::At($X, $Y) } | ConvertTo-Json -Compress
   }
   'print' {
     $h = Get-Target
