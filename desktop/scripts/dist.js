@@ -23,10 +23,10 @@ const TARGETS = {
   mac: { platform: 'darwin', arch: 'universal', icon: 'icon.icns', title: 'macOS 通用二进制', appBundleId: BUNDLE_ID, folder: 'darwin-universal', archive: 'macos-universal' },
 };
 
-// 不进安装包的东西：构建产物、验收脚本、生成图标和做安装包的脚本、安装包用的脚本、写给前端看的约定文档，
-// 以及只在打包时用到的 macOS 图标（运行时用不到）。
+// 不进安装包的东西：构建产物、验收脚本、生成图标和做安装包的脚本、安装包用的脚本、写给前端看的约定文档、
+// 仓库用的配置文件，以及只在打包时用到的 macOS 图标（运行时用不到）。
 // node_modules 整个不带：应用运行时只依赖 Electron 自带的能力，那里面全是开发依赖。
-const IGNORE = [/^\/dist/, /^\/test/, /^\/scripts/, /^\/installer/, /^\/node_modules/, /^\/INTEGRATION\.md$/, /^\/\.npmrc$/, /^\/package-lock\.json$/, /^\/icon\.icns$/];
+const IGNORE = [/^\/dist/, /^\/test/, /^\/scripts/, /^\/installer/, /^\/node_modules/, /^\/INTEGRATION\.md$/, /^\/\.npmrc$/, /^\/\.gitignore$/, /^\/package-lock\.json$/, /^\/icon\.icns$/];
 
 function folderSize(dir) {
   let total = 0;
