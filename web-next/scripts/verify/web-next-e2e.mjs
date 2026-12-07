@@ -3319,6 +3319,9 @@ try {
     await openConv(N, NS);
     await waitCount(N, '先说一句', 1, '铃甲收到第一句');
     await front(N);
+    // 后台标签页的 AudioContext 是挂起的：后台时欠下的那声提示音要等切回前台才补响。
+    // 先让这声落定，再记计数的起点，免得它被算进下面这条消息的窗口里
+    await sleep(1200);
     const here = await N.evaluate(() => ({ hidden: document.hidden, focus: document.hasFocus() }));
     const before1 = await probeOf(N);
     await send(S, '眼前的这一条');
