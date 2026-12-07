@@ -15,11 +15,11 @@
 
   // ---- 样式 ----
   // 面板的骨架用基座样式表里的 cx-soup-*（设计稿同一套），这里只放基座没有的：
-  // 颜色一律跟着基座的 CSS 变量走，不写死。
+  // 颜色和字号一律跟着基座的 CSS 变量走，不写死（字号五档见基座 global.css 的 --cngp-fs-*）。
   const style = document.createElement('style');
   style.textContent = `
-/* 面板里的按钮（基座 cx-soup 没有的部分） */
-.ts-btn { padding: 7px 16px; border-radius: 10px; font-size: 13px; border: 1px solid var(--cngp-line-strong);
+/* 面板里的按钮（基座 cx-soup 没有的部分）；按钮上的字是可点击文字，跟界面档 14 */
+.ts-btn { padding: 6px 14px; border-radius: 10px; font-size: var(--cngp-fs-ui); border: 1px solid var(--cngp-line-strong);
   color: var(--cngp-t1); background: transparent; cursor: pointer; }
 .ts-btn.primary { background: var(--cngp-t1); color: var(--cngp-n1); border-color: var(--cngp-t1); font-weight: 600; }
 .ts-btn.primary:hover { opacity: 0.85; }
@@ -27,9 +27,9 @@
 .ts-row { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
 /* 面板底部动作条：薄一点，不抢谜面的戏 */
 .cx-plugin-body .ts-actions { display: flex; gap: 8px; flex-wrap: wrap; }
-/* 待回答一行的裁决按钮：四个，手机上换行排开不溢出 */
+/* 待回答一行的裁决按钮：四个，手机上换行排开不溢出；同样是可点击文字，14 档 */
 .cx-plugin-body .cx-soup-q-btns { flex-wrap: wrap; }
-.cx-plugin-body .cx-soup-q-btns .ts-verdict { padding: 4px 12px; border-radius: 9px; font-size: 12.5px;
+.cx-plugin-body .cx-soup-q-btns .ts-verdict { padding: 4px 12px; border-radius: 9px; font-size: var(--cngp-fs-ui);
   border: 1px solid var(--cngp-line-strong); color: var(--cngp-t2); background: transparent; cursor: pointer; }
 .cx-plugin-body .cx-soup-q-btns .ts-verdict:hover { color: var(--cngp-t1); background: rgba(255, 255, 255, 0.08); }
 .cx-plugin-body .cx-soup-q-btns .ts-verdict:disabled { opacity: 0.5; cursor: default; }
@@ -39,20 +39,20 @@
 .cx-plugin-body .cx-secure:not(.is-covered) + .cx-soup-hint { display: none; }
 /* 面板顶上的一行状态（进行中 / 已揭晓） */
 .cx-plugin-body .ts-phase { align-self: flex-start; margin: 0 0 2px; padding: 2px 10px; border-radius: 999px;
-  font-size: 12px; color: var(--cngp-t3); background: rgba(255, 255, 255, 0.07); }
+  font-size: var(--cngp-fs-caption); color: var(--cngp-t3); background: rgba(255, 255, 255, 0.07); }
 /* 提问过的人那一行的次数 */
-.cx-plugin-body .ts-ask-count { color: var(--cngp-t3); font-size: 12.5px; }
+.cx-plugin-body .ts-ask-count { color: var(--cngp-t3); font-size: var(--cngp-fs-caption); }
 /* 选本窗口里的故事本列表和上传表单 */
 .ts-list { display: flex; flex-direction: column; gap: 8px; max-height: 300px; overflow-y: auto; margin: 10px 0; }
 .ts-story { text-align: left; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--cngp-line);
   background: rgba(255, 255, 255, 0.04); }
-.ts-story .r { color: var(--cngp-t1); font-size: 13.5px; line-height: 1.6; }
-.ts-story .m { margin-top: 6px; font-size: 12px; color: var(--cngp-t3); display: flex; gap: 8px; align-items: center; }
+.ts-story .r { color: var(--cngp-t1); font-size: var(--cngp-fs-ui); line-height: 1.6; }
+.ts-story .m { margin-top: 6px; font-size: var(--cngp-fs-caption); color: var(--cngp-t3); display: flex; gap: 8px; align-items: center; }
 .ts-story .m .pick { margin-left: auto; }
 .ts-upform { border-top: 1px solid var(--cngp-line); margin-top: 12px; padding-top: 12px; display: flex; flex-direction: column; gap: 8px; }
 .ts-upform textarea { width: 100%; min-height: 64px; resize: vertical; background: rgba(255, 255, 255, 0.04);
   color: var(--cngp-t1); border: 1px solid var(--cngp-line-strong); border-radius: 10px; padding: 8px 10px; }
-.ts-upform .lbl { font-size: 12.5px; color: var(--cngp-t3); }
+.ts-upform .lbl { font-size: var(--cngp-fs-caption); color: var(--cngp-t3); }
 `;
   document.head.appendChild(style);
 

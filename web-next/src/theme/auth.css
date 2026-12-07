@@ -45,13 +45,12 @@
   color: var(--cngp-t2);
 }
 .cx-auth-brand-name {
-  font-size: 14px;
+  font-size: var(--cngp-fs-ui);
   font-weight: 600;
-  letter-spacing: 0.2px;
 }
 .cx-auth-title {
   margin: 0;
-  font-size: 20px;
+  font-size: var(--cngp-fs-title);
   line-height: 28px;
   font-weight: 600;
   letter-spacing: -0.3px;
@@ -59,7 +58,7 @@
 }
 .cx-auth-sub {
   margin: 6px 0 20px;
-  font-size: 14px;
+  font-size: var(--cngp-fs-ui);
   line-height: 20px;
   color: var(--cngp-t3);
 }
@@ -83,7 +82,7 @@
   gap: 6px;
 }
 .cx-auth-label {
-  font-size: 12px;
+  font-size: var(--cngp-fs-caption);
   line-height: 16px;
   color: var(--cngp-t3);
 }
@@ -96,7 +95,7 @@
   padding: 8px 12px;
   border-radius: 8px;
   background: rgba(255, 120, 120, 0.12);
-  font-size: 12px;
+  font-size: var(--cngp-fs-caption);
   line-height: 18px;
   color: #ffc2c2;
 }
@@ -107,7 +106,7 @@
   box-shadow: none;
   background: var(--cngp-accent);
   color: #0b1020;
-  font-size: 14px;
+  font-size: var(--cngp-fs-ui);
   font-weight: 600;
 }
 .cx-auth-submit.ant-btn-primary:not(:disabled):hover {
@@ -128,7 +127,7 @@
   align-items: center;
   gap: 10px;
   min-height: 112px;
-  font-size: 14px;
+  font-size: var(--cngp-fs-ui);
   color: var(--cngp-t3);
 }
 .cx-auth .cx-disclaimer {

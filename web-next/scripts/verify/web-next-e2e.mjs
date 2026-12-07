@@ -4376,13 +4376,25 @@ try {
         covered: s.classList.contains('is-covered'),
         realHidden: getComputedStyle(real).visibility === 'hidden',
         cipher: s.querySelector('.cx-cover').textContent,
+        realText: real.textContent,
         secretShown: shown.includes(real.textContent.slice(0, 8)),
         answerPlain: !!answer && getComputedStyle(answer).visibility === 'visible',
         x: r.left + Math.min(80, r.width / 2),
         y: r.top + 14,
       };
     });
-    check(cover.covered && cover.realHidden && !cover.secretShown && cover.cipher.length > 20, '最高档：待回答里的提问原文是密文，圆孔才看得到；面板没有重画，跟着开关走', cover.cipher.slice(0, 26));
+    // 短内容的密文按 v2.8.0 起的规矩和原文一样长（9ea5ab1）：待回答里的提问只有十来个字，
+    // 密文也该是十来个字，所以这里不查「密文超过 20 字」，改查「密文长度等于原文、且内容不是原文」；
+    // 盖着、原文藏着、不漏前 8 个字这三条照旧。
+    check(
+      cover.covered &&
+        cover.realHidden &&
+        !cover.secretShown &&
+        Array.from(cover.cipher).length === Array.from(cover.realText).length &&
+        cover.cipher !== cover.realText,
+      '最高档：待回答里的提问原文是密文，圆孔才看得到；面板没有重画，跟着开关走',
+      `原文 ${Array.from(cover.realText).length} 字，密文 ${Array.from(cover.cipher).length} 字`,
+    );
     check(cover.answerPlain, '揭晓以后谜底不再用伪装块盖住：明文就在面板上（最高档下也不盖）');
     await shot(A, '83-a-soup-cover');
     // 遮着的是提问原文（海龟汤改版以后谜底直接是明文）：真的去查圆孔——鼠标停上去前后各截一帧，比圆孔那一块的像素，原文那一行要整个落进圆孔
