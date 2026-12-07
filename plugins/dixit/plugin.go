@@ -119,6 +119,10 @@ func (p *Plugin) Meta() pluginbase.Meta {
 		Icon:      "🎴",
 		Script:    FrontendJS,
 		RoomModes: []pluginbase.RoomMode{{ID: Name, Label: "只言片语"}},
+		// 牌库素材槽位（v2.9.0 后台管理）：牌号对应的图存了就用图，没存的牌照旧用矢量卡面（见 web/dixit.js 的取图）
+		AssetSlots: []pluginbase.AssetSlot{
+			{Key: "deck", Label: "牌库", Kind: "image", Max: DeckSize, Desc: "牌号 1 起按顺序对应；没传图的牌照旧用矢量卡面"},
+		},
 		Detail: []pluginbase.DetailItem{
 			{Type: "step", Text: "建房时对话模式选「只言片语」，群里要有 3–6 名真人成员（机器人不参与）；"},
 			{Type: "step", Text: "任一成员在右侧的「只言片语」面板点「开始游戏」：每人发 10 张手牌，点的人是第一位讲者；"},

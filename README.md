@@ -300,6 +300,7 @@ npm run build:web        # 先做类型检查，再打包到 web/next/
   并把 `web/next/` 整个目录一起提交。`go test` 会照着 `web/next/_build-manifest.json` 核对源码和产物是否一致，不一致就失败。
 - `web/next/` 里的文件只能由这条命令生成，不要手改。改了前端要重新 `go build`（或重新 `go run .`）才会生效，光刷新页面没有用。
 - 只调样式、不连后端：`npm run dev`，打开 `http://127.0.0.1:5173/?demo`（假数据）。
+- 后台管理（`web-admin/`）是独立工程：开发 `cd web-admin && npm run dev`（127.0.0.1:5174，接口代理到本机 8080 要自己在 vite.config.ts 里加 server.proxy）；正式构建跟着主站一起（`cd web-next && npm run build:web` 会连它一起构建），或单独 `cd web-admin && npm run build:web`。`go test` 用同一套防漂移盯着 `web/admin/`（`web_ui_test.go`）。
 - 版本号在 `web-next/package.json` 的 `version` 里，和发布版本是同一个（现在是 2.9.0），「个人设置」的「关于」那一行显示的就是它。
 - 浏览器验收：`npm run verify:next`（十七八分钟上下，要本机有 Chrome 或 Edge），见下面的[测试](#测试)。
 

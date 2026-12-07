@@ -1,0 +1,32 @@
+{
+  "name": "chatnogpt-web-admin",
+  "base": "/admin/",
+  "version": "2.9.0+a943dcd38dfb",
+  "sources": {
+    "index.html": "5b3cc1040de7b0d998755afee81d716ff9f57f92f493d76ce0e3a9c83e1f1ee7",
+    "package-lock.json": "5cea2df7399f578f4c4c7576390437fc3f048836135dd3a3965f25289c8e2716",
+    "package.json": "bcb738db9a169e7c110314be4b05323bce43edee57bfcb11d8c5367fcbd9a3da",
+    "scripts/build-admin.mjs": "b6f2c2c054b7560dd8a29b753c39d278e37cc55b371811bb335804db0672c715",
+    "src/App.tsx": "cbdd8f1a3762d65bfd3ebf80be6360a5a08c6c829f1201845d6165472d769c52",
+    "src/api.ts": "f3795ddd36ea0126640c234a9a0a591f74b3aa02e09fd1205b673b23a95cc1a0",
+    "src/main.tsx": "be222f1d10457f3dbd1dd7b83d0ef301887440f1d8a315f50994a578729ad47a",
+    "src/pages/Accounts.tsx": "b1b0b956b6b7f446c0a64786536bf7add582cffd4f9129a7e755bcc140b99c9d",
+    "src/pages/AssetsPage.tsx": "94f4a11a83484730caa566da0f284cb805dfc2db51a2ce82e2a95e06aba5ca4b",
+    "src/pages/Login.tsx": "31a99839b3d39794cd265df8f772b16b8d6a269f14b78626c57dfa2e05fcc315",
+    "src/pages/OpsLog.tsx": "5ca565995fd1992265133e5b93341a57bea616985283649fc1cc24da3452a083",
+    "src/pages/Overview.tsx": "d54b959789a9becd3d3f3d9ede9d36cd74b755ccab4bfd6bd7d9061856952f30",
+    "src/pages/Plugins.tsx": "16ff80430173fb8afb778a636c5b2fb383ed331189b2b008d67884acd081b9b3",
+    "src/pages/SiteSettings.tsx": "aac3423b18381c19b924af3e83cbd0737e8702d9e4d28b3d04a2d46faa94d72f",
+    "src/util.ts": "b1ea349889bbed68f7b4069e35b926697e1dfdd8913f7fc298b5bde2f5294428",
+    "tsconfig.json": "23f7a9e13128434013a509a654c8cae72bfeb54f6e937a6820a8b3e0d74b06de",
+    "vite.config.ts": "34423568cedb9aacf1430af3adbb24e759844f0f15e0657ae50d92468103ffaa"
+  },
+  "files": {
+    "assets/index-CQX1-Lng.js": "9e1bd9f38b1024479ae952a73ad8e637df4d52b96c78305a8b0a4561bdc5118e",
+    "assets/index-CQX1-Lng.js.br": "f8fbe652891b550bf00767e3855a78b12fbc05d089eeaf7cc648a65b32334128",
+    "assets/index-CQX1-Lng.js.gz": "708e3e9145b118b88d570afaccfc5672267cb1ba45b47634c54ecb074a614590",
+    "index.html": "731baf3430111b9cb0803ef7ee5f4c325f2701e9050c55ce99ee92a9ae608b75",
+    "index.html.br": "7964799e8b0149d6ed9948ef320ff4482201135cf65ec69bad4fd260f03c77f7",
+    "index.html.gz": "e60f56920e2ba784bc1976488e94409c8ff24b274a8a18ba17638498327eeea2"
+  }
+}

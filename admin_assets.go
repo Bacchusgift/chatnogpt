@@ -275,6 +275,44 @@ func (s *server) handleAdminAssetOne(w http.ResponseWriter, r *http.Request, u *
 	}
 }
 
+// handleAdminAssetFile 取一张素材的字节（后台页面显示缩略图用；管理员才能取，令牌在请求头里不在地址里）。
+func (s *server) handleAdminAssetFile(w http.ResponseWriter, r *http.Request, u *User, id string) {
+	var rec *AssetRec
+	for _, pl := range pluginbase.All() {
+		for _, a := range s.store.ListAssets(pl.Meta().Name) {
+			if a.ID == id {
+				cp := a
+				rec = &cp
+			}
+		}
+	}
+	if rec == nil {
+		http.NotFound(w, r)
+		return
+	}
+	data, err := os.ReadFile(s.assetPath(rec.Plugin, rec.ID))
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	ctype := "application/octet-stream"
+	switch rec.Ext {
+	case "png":
+		ctype = "image/png"
+	case "jpg":
+		ctype = "image/jpeg"
+	case "gif":
+		ctype = "image/gif"
+	case "webp":
+		ctype = "image/webp"
+	}
+	w.Header().Set("Content-Type", ctype)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	// id 定死内容（替换会换内容不换 id）：后台里可以缓存一天
+	w.Header().Set("Cache-Control", "private, max-age=86400")
+	_, _ = w.Write(data)
+}
+
 func (s *server) handleAdminAssetsOrder(w http.ResponseWriter, r *http.Request, u *User) {
 	var req struct {
 		Plugin string   `json:"plugin"`
@@ -340,11 +378,13 @@ func (s *server) handleAdminAssetsImport(w http.ResponseWriter, r *http.Request,
 		writeErr(w, http.StatusBadRequest, errors.New("这不是一个能读的 zip 包"))
 		return
 	}
-	// 包内文件按名字索引；带路径分隔符、隐藏文件一律不认：素材包是平铺的
+	// 包内文件按名字索引；带路径分隔符、隐藏文件一律不认：素材包是平铺的。
+	// 注意不能把下划线开头当垃圾过滤——素材 id 是 base64url，可能以下划线开头（_build-manifest.json 这类
+	// 构建残留只在仓库里有，素材包是我们自己导出的，不经过那条规则）。
 	byName := map[string]*zip.File{}
 	for _, zf := range zr.File {
 		name := filepath.ToSlash(zf.Name)
-		if strings.Contains(name, "/") || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") {
+		if strings.Contains(name, "/") || strings.HasPrefix(name, ".") {
 			continue
 		}
 		byName[name] = zf

@@ -247,6 +247,8 @@ func (s *server) handleAdmin(w http.ResponseWriter, r *http.Request) {
 		s.handleAdminAssetsExport(w, r, u)
 	case len(parts) == 2 && parts[0] == "assets" && (r.Method == http.MethodPut || r.Method == http.MethodDelete):
 		s.handleAdminAssetOne(w, r, u, parts[1])
+	case len(parts) == 3 && parts[0] == "assets" && parts[2] == "file" && r.Method == http.MethodGet:
+		s.handleAdminAssetFile(w, r, u, parts[1])
 	case len(parts) == 1 && parts[0] == "site" && (r.Method == http.MethodGet || r.Method == http.MethodPut):
 		s.handleAdminSite(w, r, u)
 	case len(parts) == 1 && parts[0] == "ops" && r.Method == http.MethodGet:
@@ -433,6 +435,11 @@ func (s *server) handleAdminPlugins(w http.ResponseWriter, r *http.Request, u *U
 				break
 			}
 		}
+		// 没声明的插件给空列表不给 null：nil 切片 JSON 出来是 null，页面要再防一层
+		settings := meta.Settings
+		if settings == nil {
+			settings = []pluginbase.SettingItem{}
+		}
 		slots := []map[string]any{}
 		for _, slot := range meta.AssetSlots {
 			count := 0
@@ -449,7 +456,7 @@ func (s *server) handleAdminPlugins(w http.ResponseWriter, r *http.Request, u *U
 		out = append(out, map[string]any{
 			"name": p.Name, "title": p.Title, "desc": p.Desc, "icon": p.Icon,
 			"enabled": !s.pluginSiteDisabled(p.Name), "plays_today": plays[p.Name],
-			"settings": meta.Settings, "values": s.pluginSettingsValues(meta), "asset_slots": slots,
+			"settings": settings, "values": s.pluginSettingsValues(meta), "asset_slots": slots,
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"plugins": out})

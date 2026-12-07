@@ -252,6 +252,193 @@ func assetURL(t *testing.T, name, ext string) string {
 	return u
 }
 
+// ---- 后台管理（web/admin/）：同一条防漂移、同一套出文件的规矩 ----
+//
+// 产物入库是为了只装 Go 也能 go build，代价是可能忘记重新构建——和 web/next 一模一样的问题，用一模一样的两条测试防。
+
+var (
+	webAdminSourceFiles = []string{"index.html", "package.json", "package-lock.json", "tsconfig.json", "vite.config.ts", "scripts/build-admin.mjs"}
+	webAdminSourceDirs  = []string{"src"}
+)
+
+const (
+	webAdminSrcDir   = "web-admin"
+	webAdminManifest = "web/admin/_build-manifest.json"
+)
+
+// TestWebAdminBuildUpToDate 和 TestWebNextBuildUpToDate 是同一套检查，换了个目录：源码改了要重新
+// cd web-admin && npm run build:web（主站的 build:web 也会顺手构建它），web/admin/ 要整个一起提交。
+func TestWebAdminBuildUpToDate(t *testing.T) {
+	raw, err := os.ReadFile(webAdminManifest)
+	if err != nil {
+		t.Fatalf("%v\n读不到 web/admin/ 的构建清单：在 web-admin 里跑 npm run build:web 重新生成产物", err)
+	}
+	var build webNextBuild
+	if err := json.Unmarshal(raw, &build); err != nil {
+		t.Fatalf("parse %s: %v", webAdminManifest, err)
+	}
+
+	t.Run("sources", func(t *testing.T) {
+		got := frontendSourceHashes(t, webAdminSrcDir, webAdminSourceFiles, webAdminSourceDirs)
+		var drift []string
+		for p, sum := range got {
+			if build.Sources[p] != sum {
+				drift = append(drift, p+"：和构建清单里记的不一样（清单里没有也算）")
+			}
+		}
+		for p := range build.Sources {
+			if _, ok := got[p]; !ok {
+				drift = append(drift, p+"：清单里有，源码里已经没有")
+			}
+		}
+		if len(drift) > 0 {
+			t.Fatalf("web-admin 的源码和 web/admin/ 的构建对不上（%d 处）：\n  %s\n"+
+				"改了参与构建的源码要重新构建：cd web-admin && npm run build:web，再把 web/admin/ 一起提交。",
+				len(drift), strings.Join(drift, "\n  "))
+		}
+	})
+
+	t.Run("output", func(t *testing.T) {
+		seen := make(map[string]bool, len(build.Files))
+		var drift []string
+		err := fs.WalkDir(webTree, "admin", func(p string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if d.IsDir() {
+				return nil
+			}
+			name := strings.TrimPrefix(p, "admin/")
+			seen[name] = true
+			if build.Files[name] == "" {
+				drift = append(drift, name+"：产物里有，构建清单里没有（旧文件没清掉？）")
+				return nil
+			}
+			b, err := fs.ReadFile(webTree, p)
+			if err != nil {
+				return err
+			}
+			if sum := sha256.Sum256(b); hex.EncodeToString(sum[:]) != build.Files[name] {
+				drift = append(drift, name+"：和构建清单里记的不一样")
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("walk web/admin: %v", err)
+		}
+		for name := range build.Files {
+			if !seen[name] {
+				drift = append(drift, name+"：构建清单里有，产物里没有（没提交全？）")
+			}
+		}
+		sort.Strings(drift)
+		if len(drift) > 0 {
+			t.Fatalf("web/admin/ 里的文件和构建清单对不上（%d 处）：\n  %s\n"+
+				"把构建生成的 web/admin/ 整个目录一起提交（预压缩的 .gz / .br 也在内）。",
+				len(drift), strings.Join(drift, "\n  "))
+		}
+	})
+}
+
+// frontendSourceHashes 是 webNextSourceHashes 的通用版：换目录、换名单。
+func frontendSourceHashes(t *testing.T, srcDir string, sourceFiles, sourceDirs []string) map[string]string {
+	t.Helper()
+	paths := append([]string{}, sourceFiles...)
+	for _, dir := range sourceDirs {
+		err := filepath.WalkDir(filepath.Join(srcDir, filepath.FromSlash(dir)), func(p string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if d.IsDir() || webNextJunkName(d.Name()) {
+				return nil
+			}
+			rel, err := filepath.Rel(srcDir, p)
+			if err != nil {
+				return err
+			}
+			paths = append(paths, filepath.ToSlash(rel))
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("%v\n读不到 %s 的源码目录：它要和 Go 代码在同一个仓库里", err, srcDir)
+		}
+	}
+	hashes := make(map[string]string, len(paths))
+	for _, p := range paths {
+		b, err := os.ReadFile(filepath.Join(srcDir, filepath.FromSlash(p)))
+		if err != nil {
+			t.Fatalf("%v\n%s 的源码不完整", err, srcDir)
+		}
+		sum := sha256.Sum256(bytes.ReplaceAll(b, []byte("\r\n"), []byte("\n")))
+		hashes[p] = hex.EncodeToString(sum[:])
+	}
+	return hashes
+}
+
+// TestAdminUIIsServed 后台在 /admin/ 下：入口页 no-cache、带哈希的资源长缓存、预压缩副本按 Accept-Encoding 发、
+// 没有的文件 404（后台用 hash 路由，不存在要回退到入口页的子路径）、/api/admin/ 不会被页面路由抢走。
+func TestAdminUIIsServed(t *testing.T) {
+	quietLogs(t)
+	registerMimeTypes()
+	base := newUITestServer(t)
+	entry := mustReadWeb(t, "admin/index.html")
+
+	// /admin 和 /admin/index.html 都进入口页（301 到 /admin/）
+	for _, path := range []string{"/admin", "/admin/index.html"} {
+		got := uiGet(t, base, "GET", path, "")
+		if got.status != http.StatusMovedPermanently || got.header.Get("Location") != "/admin/" {
+			t.Errorf("GET %s = %d, Location %q; want 301 to /admin/", path, got.status, got.header.Get("Location"))
+		}
+	}
+	got := uiGet(t, base, "GET", "/admin/", "")
+	if got.status != http.StatusOK || got.header.Get("Cache-Control") != "no-cache" || !bytes.Equal(got.body, entry) {
+		t.Fatalf("GET /admin/ = %d, Cache-Control %q; want the admin entry page with no-cache", got.status, got.header.Get("Cache-Control"))
+	}
+
+	// 入口页引用的每个资源都在，而且带哈希的是长缓存
+	for _, m := range regexp.MustCompile(`\b(?:src|href)="(/admin/[^"?]*)"`).FindAllSubmatch(entry, -1) {
+		ref := string(m[1])
+		name := "admin/" + strings.TrimPrefix(ref, "/admin/")
+		if !nextFileExists(name) {
+			t.Errorf("后台入口页引用了内嵌文件里没有的 %s", ref)
+			continue
+		}
+		want := "no-cache"
+		if strings.HasPrefix(ref, "/admin/assets/") {
+			want = nextAssetsCache
+		}
+		if got := uiGet(t, base, "GET", ref, ""); got.status != http.StatusOK || got.header.Get("Cache-Control") != want {
+			t.Errorf("GET %s = %d, Cache-Control %q; want 200 with %s", ref, got.status, got.header.Get("Cache-Control"), want)
+		}
+	}
+	// 预压缩：要 br 就发 br
+	jsRef := regexp.MustCompile(`/admin/assets/[A-Za-z0-9_.-]+\.js`).FindString(string(entry))
+	if jsRef != "" {
+		want := mustReadWeb(t, strings.TrimPrefix(jsRef, "/")+".br")
+		got := uiGet(t, base, "GET", jsRef, "br")
+		if got.status != http.StatusOK || got.header.Get("Content-Encoding") != "br" || !bytes.Equal(got.body, want) {
+			t.Errorf("GET %s with br = %d, %d bytes; want the .br copy as is (%d bytes)", jsRef, got.status, len(got.body), len(want))
+		}
+	}
+	// 没有的文件 404，预压缩副本不单独对外
+	for _, path := range []string{"/admin/assets/none-abc.js", "/admin/no-such.js", "/admin/sw.js.gz"} {
+		if got := uiGet(t, base, "GET", path, ""); got.status != http.StatusNotFound {
+			t.Errorf("GET %s = %d, want 404", path, got.status)
+		}
+	}
+
+	// /api/admin/… 是接口：没有令牌是 401，不是入口页
+	for _, path := range []string{"/api/admin/overview", "/api/admin/users", "/api/admin/no-such-thing"} {
+		if got := uiGet(t, base, "GET", path, ""); got.status != http.StatusUnauthorized && got.status != http.StatusNotFound {
+			t.Errorf("GET %s = %d; want 401 (known) or 404 (unknown), not a page", path, got.status)
+		}
+	}
+	// 别的前缀不受影响：主站入口照旧
+	if got := uiGet(t, base, "GET", "/", ""); got.status != http.StatusOK || !bytes.Equal(got.body, mustReadWeb(t, "next/index.html")) {
+		t.Error("GET / 应当照旧出新界面的入口页")
+	}
+}
+
 // ---- 主站：入口、缓存头、预压缩；旧 Service Worker 的清理；manifest ----
 
 type uiResponse struct {

@@ -101,6 +101,10 @@ func (p *Plugin) Meta() pluginbase.Meta {
 		Icon:      "🍲",
 		Script:    FrontendJS,
 		RoomModes: []pluginbase.RoomMode{{ID: "turtle-soup", Label: "海龟汤"}},
+		// 设置项（v2.9.0 后台管理）：选故事本时显示不显示别人上传的（读法见 handleStories）
+		Settings: []pluginbase.SettingItem{
+			{Key: "show_public_stories", Label: "选故事本时显示别人上传的故事本", Type: "switch", Default: false, Desc: "关上就只看到内置的和自己上传的"},
+		},
 		Detail: []pluginbase.DetailItem{
 			{Type: "step", Text: "开启插件后，左侧「Agent Team」点 + 创建群聊室，对话模式选「海龟汤」；"},
 			{Type: "step", Text: "建房人即主持人：开局前选一个故事本（内置经典或自己上传），系统把谜面发到群里；"},
