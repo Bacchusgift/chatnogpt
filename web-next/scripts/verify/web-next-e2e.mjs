@@ -5519,6 +5519,9 @@ try {
   await run('旧界面下线：清空缓存第一次打开，根路径直接是新界面', async () => {
     // 全新的浏览器环境：什么缓存都没有
     const R = await newPage('根路径');
+    // 这一段专门考验 Service Worker 接管导航的样子；开着请求拦截的话，SW 接管的导航拿不到响应对象
+    // （/s/<code> 会 302 到 /、由 SW 回出来）。这段用不到假字体，把拦截关掉
+    await R.setRequestInterception(false).catch(() => {});
     /** 打开一个地址，等登录页出来，记下页面是什么样。导航偶尔由刚装上的 Service Worker 接管，
      * puppeteer 拿不到那次导航的响应对象（null）：等一下重试，拿到真实的响应为止 */
     const open = async (url, what) => {
