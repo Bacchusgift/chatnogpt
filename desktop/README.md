@@ -29,12 +29,11 @@ desktop/
     platform.js      判断这台机器能用什么材质、什么系统按钮
     tray.js          托盘图标和菜单
     unread.js        未读状态
-    legacy-site.js / .css   现在线上这一版的适配，新前端上线后删除
     config.js        品牌颜色和尺寸、默认地址
   pages/             启动画面、断网页面
   icons/  icon.ico  icon.icns
   scripts/           生成图标（build-icons.js）、打包（dist.js）
-  test/              验收脚本
+  test/              验收脚本：run.js 入口，shell-main.js 基础场景，scenario-next.js 新界面，scenario-active.js 窗口在前台时
 ```
 
 ## 开发运行
@@ -60,19 +59,36 @@ npx electron . http://127.0.0.1:8080/
 
 ```sh
 npm test                                            # 基础场景，不需要后端
-node test/run.js --app http://127.0.0.1:18089/      # 再加上“真实页面”的场景
+node test/run.js --app http://127.0.0.1:18089/      # 再加上新界面的场景
 ```
 
 每个场景拉起一个 Electron 进程，加载真正的 `lib/app.js`，自己截图、自己核对，结果和截图写在输出目录（默认 `test/out/`）。
 运行时会在屏幕右下角短暂出现窗口，默认不抢焦点，测完自动关闭。
 
-`--app` 需要一个本地的 Go 服务，数据目录用临时的，例如在仓库根目录：
+`--app` 需要一个用 `-ui=next` 起的本地 Go 服务，数据目录用临时的，例如在仓库根目录：
 
 ```powershell
-go run . -addr 127.0.0.1:18089 -data "$env:TEMP\chatnogpt-test-data" -open=false -sites ""
+go run . -addr 127.0.0.1:18089 -data "$env:TEMP\chatnogpt-test-data" -open=false -sites "" -ui next
 ```
 
-其它参数：`--only startup,offline` 只跑指定场景；`--focus` 按真实行为显示和聚焦窗口（会多跑一个 focus 场景，会抢焦点）；`--raise` 把两张看材质的截图提到最前面再截。
+| 场景 | 看什么 |
+| --- | --- |
+| `startup` | 启动画面 → 页面加载完换成主窗口 |
+| `bridge` | 页面和壳之间的约定：标记、拖动区、给系统按钮让位、未读角标、通知点击、站外链接、最小化 |
+| `csp` | 同一个页面带上很严的内容安全策略 |
+| `offline` | 断网页面，点“重试” |
+| `tray` | 托盘菜单和图标 |
+| `app`（要带 `--app`） | 新界面在壳里的样子：玻璃、拖动区、失去焦点时侧栏的字看不看得清、下拉菜单、右侧面板、内嵌页、未读、通知点击、托盘、单实例、站外链接 |
+
+给这个服务一份能读到的 `llm.json`（照 `llm.example.json` 抄一份就行，模型不通也可以），`app` 场景里还会建一个机器人，用来打开右侧面板。
+
+其它参数：
+
+- `--only startup,offline` 只跑指定场景。
+- `--focus` 按真实行为显示和聚焦窗口（会多跑一个 `focus` 场景，会抢焦点）。
+- `--raise` 把要看系统材质的几张截图临时提到最前面，从屏幕上截；不带它时截图一律抓窗口自己画的内容。
+- `--only active,active-next --focus --app <地址>` 是两个要把窗口真正拿到前台的场景：看亚克力在前台时的样子，垫两种“壁纸”量侧栏上的字看不看得清。只在这台电脑连续十分钟没有人操作时才真的做，否则只记一笔“跳过了”。人离开太久显示器会休眠，那时屏幕上的画面不再更新，脚本会发现这种情况并宣布这一轮不算数。
+- `--only probe --focus` 排查用：窗口在前台时，置顶和不置顶看到的材质不一样。
 
 ## 打包
 

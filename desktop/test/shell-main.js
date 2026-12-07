@@ -19,7 +19,9 @@ const http = require('http');
 const os = require('os');
 const path = require('path');
 const { startTestServers, freePort } = require('./server');
-const { sendWS } = require('./ws-client');
+const scenarioNext = require('./scenario-next');
+const scenarioActive = require('./scenario-active');
+const { screenAgreesWithPage } = require('./colors');
 
 const args = parseArgs(process.argv.slice(2));
 const SCENARIO = String(args.scenario || 'startup');
@@ -30,11 +32,15 @@ const WIN = { width: 1120, height: 760 };
 const result = { scenario: SCENARIO, startedAt: new Date().toISOString(), checks: [], shots: [], external: [], info: {} };
 let boot = null; // 在 main() 里才加载：要先装好下面那些“不打扰别人”的替换
 let nativeTray = null; // 壳内部真正的托盘对象，在它设置菜单时记下来
+let lastTrayImage = null; // 壳最后一次交给托盘的那张图
+let profileDir = ''; // 这个进程用的一次性数据目录
 let backdropWin = null; // 垫在应用窗口后面的那块“壁纸”
+let backdropKind = 'bands'; // 现在垫着的是哪一张
 const PROFILE_PREFIX = 'chatnogpt-desktop-test-'; // 这个进程的一次性数据目录的名字开头
 let finishing = false;
 
-const watchdog = setTimeout(() => finish(new Error('超过限定时间，场景没有跑完')), 90000);
+// 场景卡住也不让它一直占着屏幕。对着新界面的那个场景要做的事情多，给的时间也长
+const watchdog = setTimeout(() => finish(new Error('超过限定时间，场景没有跑完')), SCENARIO === 'app' ? 200000 : 90000);
 
 function parseArgs(argv) {
   const parsed = {};
@@ -97,7 +103,9 @@ async function grabScreen(display) {
 // 但窗口此刻要是被别的窗口挡住（这台电脑上有人正在用），裁出来的就是挡它的那个窗口。
 // 所以先问一下窗口管理器“这个窗口现在有没有被挡住”：没被挡就整屏截图，被挡了就用 PrintWindow 抓窗口自己画的内容。
 // raise 为 true 时临时把窗口提到最前面再截（只有确实要看系统材质时才用），截完立刻放回去。
-async function shotWindow(win, file, { raise = false } = {}) {
+// 返回 { image, scale, origin, how }：scale 是一个逻辑像素占几个图像像素，origin 是图像左上角在屏幕上的位置（逻辑像素）。
+// forcePrint 为 true 时不看屏幕，一律用 PrintWindow 抓窗口自己画的内容（排查“屏幕上的和页面自己画的不是一回事”时用）。
+async function captureWindow(win, { raise = false, forcePrint = false } = {}) {
   // Windows 不让后台程序拿前台，但允许它临时置顶；要用 screen-saver 这一档，默认的 floating 不生效。
   // 先把“壁纸”置顶，再把应用窗口置顶在它上面：这样玻璃区域透出来和圆角外面露出来的都是“壁纸”。
   if (raise) {
@@ -106,33 +114,59 @@ async function shotWindow(win, file, { raise = false } = {}) {
       backdropWin.showInactive();
     }
     win.setAlwaysOnTop(true, 'screen-saver');
-    win.showInactive();
+    // 窗口已经开着就不要再碰它：对已经是前台的那个窗口调 showInactive，可能让系统不再把它当成活动的窗口，
+    // 系统材质就退回成一整块纯色（active 场景要看的是前台时的样子）
+    if (!win.isVisible()) win.showInactive();
   }
   win.moveTop();
   await wait(raise ? 1100 : 400);
   try {
     const occlusion = await ps({ Mode: 'occlusion', Hwnd: hwndOf(win) });
-    (result.info.occlusion = result.info.occlusion || {})[file] = occlusion;
-    if (raise || occlusion.clear) {
-      const how = raise ? '临时提到最前面后整屏截图' : '整屏截图';
-      // 提到最前面截的那张，连同窗口四周的“壁纸”一起截下来：玻璃区域透出来的和圆角外面露出来的都在图里
-      const around = raise && backdropWin && !backdropWin.isDestroyed() ? backdropWin.getBounds() : null;
-      const wide = around ? { x: Math.max(around.x, win.getBounds().x - 28), y: Math.max(around.y, win.getBounds().y - 28) } : null;
+    const bounds = win.getBounds();
+    const around = raise && backdropWin && !backdropWin.isDestroyed() ? backdropWin.getBounds() : null;
+    if ((raise || occlusion.clear) && !forcePrint) {
+      const wide = around ? { x: Math.max(around.x, bounds.x - 28), y: Math.max(around.y, bounds.y - 28) } : null;
       if (wide) {
-        wide.width = Math.min(around.x + around.width, win.getBounds().x + win.getBounds().width + 28) - wide.x;
-        wide.height = Math.min(around.y + around.height, win.getBounds().y + win.getBounds().height + 28) - wide.y;
+        wide.width = Math.min(around.x + around.width, bounds.x + bounds.width + 28) - wide.x;
+        wide.height = Math.min(around.y + around.height, bounds.y + bounds.height + 28) - wide.y;
       }
-      return save(file, await cropScreen(wide || win.getBounds()), how);
+      const rect = wide || bounds;
+      // 整屏截图是按逻辑像素出的图（一个逻辑像素一个图像像素）
+      return { image: await cropScreen(rect), scale: 1, origin: { x: rect.x, y: rect.y }, how: raise ? '临时提到最前面后整屏截图' : '整屏截图', occlusion };
     }
     const tmp = path.join(os.tmpdir(), `chatnogpt-print-${process.pid}.png`);
     await ps({ Mode: 'print', Hwnd: hwndOf(win), Out: tmp });
-    return save(file, nativeImage.createFromPath(tmp), `被别的窗口挡住，PrintWindow 抓窗口自身`);
+    const image = nativeImage.createFromPath(tmp);
+    fs.unlinkSync(tmp);
+    return { image, scale: image.getSize().width / bounds.width, origin: { x: bounds.x, y: bounds.y }, how: '被别的窗口挡住，PrintWindow 抓窗口自身', occlusion };
   } finally {
     if (raise) {
       win.setAlwaysOnTop(false);
       if (backdropWin && !backdropWin.isDestroyed()) backdropWin.setAlwaysOnTop(false);
     }
   }
+}
+// 只从屏幕上把窗口那一块裁下来，不对窗口做任何操作（要看“现在这个状态下”的样子时用）。pad 是四周多裁多少逻辑像素
+async function grabWindow(win, pad = 0) {
+  const b = win.getBounds();
+  const display = screen.getPrimaryDisplay();
+  const rect = { x: Math.max(0, b.x - pad), y: Math.max(0, b.y - pad) };
+  rect.width = Math.min(display.size.width, b.x + b.width + pad) - rect.x;
+  rect.height = Math.min(display.size.height, b.y + b.height + pad) - rect.y;
+  return { image: await cropScreen(rect), scale: 1, origin: { x: rect.x, y: rect.y }, how: '整屏截图' };
+}
+async function shotWindow(win, file, { raise = false } = {}) {
+  let shot = await captureWindow(win, { raise });
+  if (!shot.how.includes('PrintWindow')) {
+    // 从屏幕上截的图要核对一下：人离开久了显示器会休眠，那时屏幕上的画面不再更新，截到的是很久以前的残影
+    const page = await win.capturePage();
+    const live = screenAgreesWithPage(page, page.getSize().width / win.getContentSize()[0], shot, win.getBounds());
+    (result.info.screen = result.info.screen || {})[file] = live;
+    if (!live.live) shot = await captureWindow(win, { forcePrint: true });
+  }
+  (result.info.occlusion = result.info.occlusion || {})[file] = shot.occlusion;
+  save(file, shot.image, shot.how);
+  return shot;
 }
 function transparentRatio(image) {
   const bitmap = image.toBitmap();
@@ -253,6 +287,19 @@ async function createBackdrop() {
   return win;
 }
 
+// 换掉垫在应用窗口后面的那块“壁纸”。light 是一整块很亮的白，用来看亮壁纸透过来时侧栏上的字还看不看得清。
+const BACKDROP_LIGHT = '<!doctype html><body style="margin:0;overflow:hidden;background:#f4f4f6"></body>';
+async function setBackdrop(kind) {
+  if (!backdropWin || backdropWin.isDestroyed()) return false;
+  await backdropWin.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(kind === 'light' ? BACKDROP_LIGHT : WALLPAPER));
+  // 等它真的画出来（被挡住的窗口可能要晚一点才画）
+  await wait(400);
+  backdropWin.showInactive();
+  backdropWin.moveTop();
+  backdropKind = kind;
+  return true;
+}
+
 // ---- 起一个壳 ----
 async function openShell(url) {
   const api = boot({ url });
@@ -342,17 +389,12 @@ async function scenarioBridge(t) {
   check('new Notification() 返回的还是真正的通知对象', instance.instance === true && instance.tag === 'x', JSON.stringify(instance));
   check('窗口自身是亚克力材质', (await ps({ Mode: 'backdrop', Hwnd: hwndOf(api.window) })).backdrop === 3);
 
-  // ---- 旧界面兼容：页面没调过 setUnread 时，壳看标题里的“（N）”判断有没有未读 ----
+  // ---- 未读只认 setUnread：标题里写了条数也不算（壳里没有看标题的兼容逻辑了） ----
   await js(api.window, `document.title = '(3) ChatNoGPT'`);
-  await waitFor(() => api.unread === true, 4000, '标题带计数时未读状态变成有');
-  check('旧界面兼容：标题是“（3）ChatNoGPT”时算有未读', api.unread === true);
+  await wait(500);
+  check('标题里写了未读条数，也不会出现角标', api.unread === false);
   check('窗口标题并没有跟着变（任务栏上不出现数字）', api.window.getTitle() === 'ChatNoGPT', api.window.getTitle());
-  const badgeOn = await shotTaskbar('03-taskbar-unread-on.png', TASKBAR_NAMES);
-  check('任务栏角标是小圆点，不是数字', badgeOn.found && badgeOn.dot > 40, `按钮右上角圆点那种蓝色的像素 ${badgeOn.dot} 个`);
   await js(api.window, `document.title = 'ChatNoGPT'`);
-  await waitFor(() => api.unread === false, 4000, '标题恢复后未读状态变成没有');
-  const badgeOff = await shotTaskbar('03-taskbar-unread-off.png', TASKBAR_NAMES);
-  check('角标去掉以后那里没有圆点了', badgeOff.found && badgeOff.dot < 40, `按钮右上角圆点那种蓝色的像素 ${badgeOff.dot} 个`);
 
   // 网页自己调用的“应用角标”接口在桌面端里本来是生效的，会让图标上出现数字；壳把它换成了什么都不做
   const badging = await js(api.window, `(async () => { const has = typeof navigator.setAppBadge === 'function'; let error = ''; try { if (has) await navigator.setAppBadge(9); } catch (e) { error = String(e); } return { has, error, native: has && /native code/.test(String(navigator.setAppBadge)) }; })()`);
@@ -360,27 +402,32 @@ async function scenarioBridge(t) {
   result.info.badging = badging;
   check('网页自己调用的应用角标接口（navigator.setAppBadge）不起作用，图标上不会出现数字', !badging.has || (!badging.native && !badging.error && api.unread === false), JSON.stringify({ ...badging, unread: api.unread }));
 
-  // ---- 新前端的做法：调 setUnread ----
+  // ---- 页面的做法：调 setUnread ----
   const unreadEvent = waitEvent(api.events, 'unread');
   await js(api.window, `chatnogptDesktop.setUnread(true)`);
   await unreadEvent;
   check('setUnread(true) 之后任务栏角标出现', api.unread === true);
-  const badgeBridge = await shotTaskbar('03-taskbar-unread-on-bridge.png', TASKBAR_NAMES);
-  check('setUnread 传出来的也是小圆点', badgeBridge.found && badgeBridge.dot > 40, `按钮右上角圆点那种蓝色的像素 ${badgeBridge.dot} 个`);
+  const badgeOn = await shotTaskbar('03-taskbar-unread-on.png', TASKBAR_NAMES);
+  check('任务栏角标是小圆点，不是数字', badgeOn.found && badgeOn.dot > 40, `按钮右上角圆点那种蓝色的像素 ${badgeOn.dot} 个`);
   await js(api.window, `chatnogptDesktop.setUnread(false)`);
   await waitFor(() => api.unread === false, 4000, 'setUnread(false) 生效');
-  check('setUnread(false) 之后角标去掉', api.unread === false);
+  const badgeOff = await shotTaskbar('03-taskbar-unread-off.png', TASKBAR_NAMES);
+  check('setUnread(false) 之后角标去掉', badgeOff.found && badgeOff.dot < 40, `按钮右上角圆点那种蓝色的像素 ${badgeOff.dot} 个`);
   await js(api.window, `chatnogptDesktop.setUnread(7)`);
   await waitFor(() => api.unread === true, 4000, 'setUnread(7) 算有未读');
   check('setUnread 传数字也只当“有未读”，不显示条数', api.unread === true);
   await js(api.window, `chatnogptDesktop.setUnread(0)`);
   await waitFor(() => api.unread === false, 4000, 'setUnread(0) 算没有未读');
   check('setUnread(0) 算没有未读', api.unread === false);
-  // 页面调过 setUnread 以后标题就不再作为依据
-  await js(api.window, `document.title = '(2) ChatNoGPT'`);
-  await wait(500);
-  check('页面调过 setUnread 之后，标题里的计数不再影响角标', api.unread === false);
-  await js(api.window, `document.title = 'ChatNoGPT'`);
+
+  // ---- 页面重新加载以后，之前的未读状态不作数 ----
+  await js(api.window, `chatnogptDesktop.setUnread(true)`);
+  await waitFor(() => api.unread === true, 4000, 'setUnread(true)');
+  const reloaded = waitEvent(api.events, 'ready');
+  js(api.window, `location.reload(); undefined`).catch(() => {});
+  await reloaded;
+  await wait(300);
+  check('页面重新加载以后未读状态清零（等新页面自己再报）', api.unread === false);
 
   // ---- 导航规则 ----
   const foreign = `${t.servers.foreignOrigin}/forbidden.html`;
@@ -431,7 +478,7 @@ async function scenarioBridge(t) {
 
   // ---- 最小化期间页面知道自己看不到了 ----
   // Chromium 自己是按“有没有被别的窗口完全挡住”来判断的，窗口最小化以后不一定算（在这台机器上时灵时不灵），
-  // 所以由壳明确告诉页面。旧界面就是靠 document.hidden 决定“这条消息算不算没看过的”。
+  // 所以由壳明确告诉页面。页面就是靠 document.hidden 判断“用户现在看不看得到这条消息”的。
   const vis = () => js(api.window, '({ hidden: document.hidden, visibility: document.visibilityState, events: window.__vis.slice() })');
   await js(api.window, `window.__vis = []; document.addEventListener('visibilitychange', () => window.__vis.push(document.visibilityState)); 'ok'`);
   const visibleBefore = (await vis()).visibility === 'visible';
@@ -543,103 +590,6 @@ async function scenarioTray(t) {
   sheet.destroy();
 }
 
-async function scenarioApp(t) {
-  const base = String(t.args.app || '').replace(/\/$/, '');
-  if (!base) throw new Error('这个场景需要 --app 指向本地起的 Go 服务');
-  const suffix = Date.now().toString(36);
-  const post = async (p, body, token) => {
-    const res = await fetch(base + p, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body) });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || `请求失败（${res.status}）`);
-    return data;
-  };
-  // 两个测试账号，一段对话，对方先说三句，让窗口里有点内容
-  const a = await post('/api/register', { name: `desk-a-${suffix}`, password: 'desktop-test' });
-  const b = await post('/api/register', { name: `desk-b-${suffix}`, password: 'desktop-test' });
-  const { conversation } = await post('/api/conversations/with', { peer_id: b.user.id }, a.token);
-  const wsURL = `ws://${new URL(base).host}/ws?conv=${encodeURIComponent(conversation.id)}&token=${encodeURIComponent(b.token)}`;
-  for (const content of ['晚上好，这是桌面端验收时发来的消息。', '这条消息是用来把窗口填出一点内容的。', '顺便看看右上角的系统按钮有没有挡住东西。']) {
-    await sendWS(wsURL, { type: 'msg', content, client_msg_id: `t-${suffix}-${Math.random()}` });
-  }
-
-  const api = await openShell(`${base}/`);
-  await waitEvent(api.events, 'ready');
-  await waitFor(() => js(api.window, `!!document.querySelector('#authView:not(.hidden)')`), 15000, '登录页出现');
-  await shotWindow(api.window, '07-login-window.png');
-  const login = await js(api.window, `(() => ({ region: getComputedStyle(document.querySelector('.auth-view')).getPropertyValue('-webkit-app-region').trim(), card: getComputedStyle(document.querySelector('.auth-card')).getPropertyValue('-webkit-app-region').trim(), title: document.title }))()`);
-  result.info.login = login;
-  check('登录页：空白处可以拖动窗口，卡片本身不可以', login.region === 'drag' && login.card === 'no-drag', JSON.stringify(login));
-
-  // 登录：把令牌写进页面自己的存储再刷新，结果和在登录框里登录一样。
-  // 刷新同样要等新页面加载完 executeJavaScript 才返回，所以先挂好等待再触发。
-  const reloaded = waitEvent(api.events, 'ready');
-  js(api.window, `localStorage.setItem('cngp_token', ${JSON.stringify(a.token)}); location.reload(); undefined`).catch(() => {});
-  await reloaded;
-  await waitFor(() => js(api.window, `!!document.querySelector('#appView:not(.hidden)')`), 15000, '主界面出现');
-  await wait(500);
-  await js(api.window, `selectConv(${JSON.stringify(conversation.id)}); undefined`);
-  await wait(1400);
-  await shotWindow(api.window, '08-main-window.png', { raise: RAISE });
-  await shotPage(api.window, '08-main-window-page.png');
-
-  const layout = await js(api.window, `(() => {
-    const region = sel => getComputedStyle(document.querySelector(sel)).getPropertyValue('-webkit-app-region').trim();
-    const right = sel => { const r = document.querySelector(sel).getBoundingClientRect(); return Math.round(innerWidth - r.right); };
-    const probe = document.createElement('div'); probe.style.cssText = 'position:absolute;visibility:hidden;width:env(titlebar-area-width,0px)'; document.body.appendChild(probe);
-    const reserved = innerWidth - probe.getBoundingClientRect().width; probe.remove();
-    const head = document.querySelector('.chat-head');
-    return { reserved, headPaddingRight: parseFloat(getComputedStyle(head).paddingRight), buttonsClearance: right('#btnConvSearch'), brand: region('#sidebar .brand'), chatTitle: region('.chat-title'), headButtons: region('#btnConvSearch'), newConv: region('#btnNewConv'), messages: document.querySelectorAll('#messages .msg-ai').length, baseTitle: document.title };
-  })()`);
-  result.info.layout = layout;
-  check('顶栏可以拖动：侧栏的品牌行、聊天区标题', layout.brand === 'drag' && layout.chatTitle === 'drag', `${layout.brand} / ${layout.chatTitle}`);
-  check('顶栏上的按钮不在拖动区里，照常可点', ['none', 'no-drag'].includes(layout.headButtons) && ['none', 'no-drag'].includes(layout.newConv), `${layout.headButtons} / ${layout.newConv}`);
-  check('右上角的按钮让开了系统按钮（按钮右边缘离窗口右边的距离 ≥ 系统按钮区宽度）', layout.buttonsClearance >= layout.reserved - 1 && Math.abs(layout.headPaddingRight - layout.reserved) < 1, `让出 ${layout.buttonsClearance}，系统按钮区 ${layout.reserved}，padding-right ${layout.headPaddingRight}`);
-  check('对话内容正常显示', layout.messages >= 3, `${layout.messages} 条`);
-
-  // ---- 真实的未读流程（一）：窗口最小化着 → 对方发来消息 → 页签标题带计数 → 任务栏角标出现 → 恢复窗口 → 角标消失 ----
-  await setMinimized(api.window, true);
-  const before = await shotTaskbar('09-taskbar-before.png', TASKBAR_NAMES);
-  check('窗口最小化以后任务栏上还有它的按钮', api.window.isMinimized() && before.found, `最小化：${api.window.isMinimized()}，按钮：${before.found}`);
-  await sendWS(wsURL, { type: 'msg', content: '窗口最小化的时候发来的消息', client_msg_id: `u-${suffix}` });
-  try {
-    await waitFor(() => api.unread === true, 12000, '后台收到消息后角标出现');
-  } catch (error) {
-    // 没等到就把页面和窗口当时的状态记下来，方便排查
-    result.info.afterMessage = {
-      page: await js(api.window, '({ hidden: document.hidden, visibility: document.visibilityState, title: document.title, messages: document.querySelectorAll("#messages .msg-ai").length, badges: document.querySelectorAll(".conv-unread").length })'),
-      window: { minimized: api.window.isMinimized(), visible: api.window.isVisible() },
-    };
-    throw error;
-  }
-  const bg = await js(api.window, '({ hidden: document.hidden, title: document.title })');
-  check('窗口最小化时对方发来消息：任务栏角标出现（有未读）', api.unread === true && bg.hidden === true, JSON.stringify(bg));
-  check('窗口标题仍然是产品名，没有计数', api.window.getTitle() === 'ChatNoGPT', api.window.getTitle());
-  const on = await shotTaskbar('09-taskbar-unread-on.png', TASKBAR_NAMES);
-  check('“有未读”的截图截到了任务栏上的按钮', on.found);
-  // 旧界面收到消息时还会自己调用“应用角标”接口（navigator.setAppBadge），那个接口会在图标上放数字。
-  check('任务栏角标是小圆点，不是数字', on.found && on.dot > 40, `按钮右上角圆点那种蓝色的像素 ${on.dot} 个`);
-  await setMinimized(api.window, false);
-  await waitFor(() => api.unread === false, 8000, '窗口恢复后角标消失');
-  check('恢复窗口后角标消失', api.unread === false);
-  const off = await shotTaskbar('09-taskbar-unread-off.png', TASKBAR_NAMES);
-  check('角标去掉以后那里没有圆点了', off.found && off.dot < 40, `按钮右上角圆点那种蓝色的像素 ${off.dot} 个`);
-
-  // ---- 真实的未读流程（二）：关掉窗口（缩到托盘）→ 对方发来消息 → 未读状态变成有 ----
-  // 缩到托盘以后任务栏上就没有这个程序的按钮了，角标也无处可放：这时的未读只体现在托盘图标角上的那个点上。
-  api.window.hide();
-  await waitFor(() => !api.window.isVisible(), 3000, '窗口缩进托盘');
-  check('关掉窗口后缩进了托盘（窗口隐藏、托盘图标还在）', !!api.tray && !!nativeTray);
-  await wait(600);
-  const button = await ps({ Mode: 'taskbar-button', Name: 'Electron' });
-  result.info.taskbarWhileHidden = button.found ? `任务栏按钮还在：${button.name}` : '任务栏上没有这个程序的按钮';
-  await sendWS(wsURL, { type: 'msg', content: '窗口收起来的时候发来的消息', client_msg_id: `h-${suffix}` });
-  await waitFor(() => api.unread === true, 12000, '缩在托盘时收到消息');
-  check('关掉窗口缩在托盘，对方发来消息：未读状态变成有（托盘图标上加一个点）', api.unread === true);
-  api.window.showInactive();
-  await waitFor(() => api.unread === false, 8000, '打开窗口后未读消失');
-  check('重新打开窗口后未读状态清掉', api.unread === false);
-}
-
 // 只测“窗口缩在托盘时点了通知，能不能真的显示并聚焦”。要加 --focus 跑（不装那些不抢焦感的替换）。
 async function scenarioFocus(t) {
   if (!FOCUS) throw new Error('这个场景要加 --focus 跑');
@@ -664,15 +614,40 @@ async function scenarioFocus(t) {
   check('置顶只是临时的：事后窗口并不是“总在最前”', api.window.isAlwaysOnTop() === false);
 }
 
-const SCENARIOS = { focus: scenarioFocus, startup: scenarioStartup, bridge: scenarioBridge, csp: scenarioCsp, offline: scenarioOffline, tray: scenarioTray, app: scenarioApp };
+// active 和 active-next 不在默认清单里：它们要把窗口真正拿到前台，只在没人在用这台电脑的时候
+// 用 --only active,active-next --focus --app <地址> 单独跑
+const SCENARIOS = { focus: scenarioFocus, startup: scenarioStartup, bridge: scenarioBridge, csp: scenarioCsp, offline: scenarioOffline, tray: scenarioTray, app: t => scenarioNext(t, buildContext()), active: t => scenarioActive.glass(t, buildContext()), 'active-next': t => scenarioActive.next(t, buildContext()), probe: t => scenarioActive.probe(t, buildContext()) };
+
+// 对着新界面的两个场景放在 scenario-next.js / scenario-active.js 里，这里把它们要用的工具递过去
+function buildContext() {
+  return {
+    args, result, check, js, wait, waitFor, waitEvent, ps, hwndOf, save, shotPage, shotWindow, shotTaskbar, captureWindow, grabWindow, setMinimized, setBackdrop, openShell,
+    nativeTray: () => nativeTray,
+    trayImage: () => lastTrayImage,
+    backdrop: () => backdropWin,
+    backdropKind: () => backdropKind,
+    electron,
+    BRAND: require('../lib/config').BRAND,
+    profileDir,
+    RAISE,
+    FOCUS,
+    TASKBAR_NAMES,
+  };
+}
 
 async function main() {
-  // 真正的托盘对象在壳的内部，验收脚本要直接操作它来弹出菜单：在它设置菜单时把实例记下来
+  // 真正的托盘对象在壳的内部，验收脚本要直接操作它来弹出菜单：在它设置菜单时把实例记下来，
+  // 在它换图标时把那张图记下来（验收要看托盘图标是不是换成了带小圆点的那一张）
   const trayProto = electron.Tray.prototype;
   const realSetContextMenu = trayProto.setContextMenu;
   trayProto.setContextMenu = function patched(menu) {
     nativeTray = this;
     return realSetContextMenu.call(this, menu);
+  };
+  const realSetImage = trayProto.setImage;
+  trayProto.setImage = function patchedImage(image) {
+    lastTrayImage = image;
+    return realSetImage.call(this, image);
   };
   if (!FOCUS) {
     // 不抢焦点：把“显示并激活”换成“显示但不激活”
@@ -692,7 +667,8 @@ async function main() {
       fs.rmSync(dir, { recursive: true, force: true });
     } catch { /* 还被占着就留给下一轮 */ }
   }
-  app.setPath('userData', fs.mkdtempSync(path.join(temp, PROFILE_PREFIX)));
+  profileDir = fs.mkdtempSync(path.join(temp, PROFILE_PREFIX));
+  app.setPath('userData', profileDir);
   if (!SCENARIOS[SCENARIO]) throw new Error(`没有这个场景：${SCENARIO}`);
   ({ boot } = require('../lib/app'));
 

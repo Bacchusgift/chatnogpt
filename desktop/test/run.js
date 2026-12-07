@@ -9,10 +9,14 @@
 // 跑完汇总结果；有任何一项没通过，退出码就是 1。
 // 会在屏幕右下角短暂弹出窗口，截图和 results/*.json 写在输出目录里。
 //
-//   --app    再跑一遍“旧界面”场景：需要一个本地起的 Go 服务（数据目录用临时的），例如
-//            .\chatnogpt.exe -addr 127.0.0.1:18089 -data <临时目录> -open=false -sites ""
+//   --app    再跑一遍“新界面”的场景（scenario-next.js）：需要一个用 -ui=next 起的本地 Go 服务（数据目录用临时的），
+//            例如 .\chatnogpt.exe -addr 127.0.0.1:18089 -data <临时目录> -open=false -sites "" -ui next
+//            给它一份能读到的 llm.json 时，场景里还会建一个机器人来打开右侧面板；没有就跳过这一项
+//   --raise  把要看系统材质的几张截图临时提到最前面再截（新界面的场景里还会拿一张很亮的“壁纸”垫在后面量一次）
 //   --focus  不做“不抢焦点”的替换，按真实行为显示和聚焦窗口（会多跑一个 focus 场景）
-//   --raise  那两张要看系统材质的截图临时把窗口提到最前面再截
+//   --only active,active-next --focus --app <地址>
+//            单独跑“窗口在前台”的两个场景：把窗口真正拿到前台，看亚克力在前台时的样子、量侧栏上的字看不看得清。
+//            只在这台电脑连续十分钟没有人操作时才真的做，否则只记一笔“跳过了”
 
 const { spawn } = require('child_process');
 const fs = require('fs');
@@ -48,8 +52,8 @@ function runScenario(name) {
     let output = '';
     child.stdout.on('data', d => { output += d; });
     child.stderr.on('data', d => { output += d; });
-    // 兜底：场景卡住也不让它一直占着屏幕
-    const killer = setTimeout(() => child.kill(), 150000);
+    // 兜底：场景卡住也不让它一直占着屏幕（新界面的场景要做的事情多，时间给得长一些）
+    const killer = setTimeout(() => child.kill(), name === 'app' ? 240000 : 150000);
     child.on('exit', code => {
       clearTimeout(killer);
       const file = path.join(OUT, 'results', `${name}.json`);
@@ -73,7 +77,7 @@ function runScenario(name) {
   for (const name of WANTED) results.push(await runScenario(name));
   const failed = results.reduce((n, r) => n + r.failed, 0);
   const passed = results.filter(r => r.ok).length;
-  if (!args.app) console.log('\n提示：带上 --app <本地 Go 服务地址> 可以再跑一遍旧界面的场景。');
+  if (!args.app) console.log('\n提示：带上 --app <本地 Go 服务地址（-ui=next）> 可以再跑一遍新界面的场景。');
   console.log(`\n合计：${passed}/${results.length} 个场景通过，${failed} 项未通过，用时 ${Math.round((Date.now() - started) / 1000)} 秒。截图在 ${OUT}`);
   process.exit(failed || passed !== results.length ? 1 : 0);
 })();
