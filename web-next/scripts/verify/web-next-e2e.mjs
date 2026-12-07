@@ -407,7 +407,8 @@ const rowOf = (page, name) =>
     return el ? el.getAttribute('data-shot') : null;
   }, name);
 async function waitRow(page, name, what = `侧栏里出现「${name}」`) {
-  for (let i = 0; i < 200; i++) {
+  // 上限 30 秒：列表一轮轮询 5 秒，数据库后端上从建群到这一行出现会更慢一点
+  for (let i = 0; i < 300; i++) {
     const row = await rowOf(page, name);
     if (row) return row;
     await sleep(100);
@@ -4545,6 +4546,8 @@ try {
       (await panelText(A)).slice(0, 150),
     );
     // 空的群聊有自己的欢迎页：不写「给某某发第一条消息」
+    // 成员名单是打开会话以后另外取的（数据库后端上会慢半拍）：等头像到了再断言
+    await until(A, () => document.querySelectorAll('[data-shot="welcome-members"] .ant-avatar').length >= 1, '空群欢迎页上的成员头像', 12000).catch(() => {});
     const roomWelcome = await A.evaluate(() => ({
       text: (document.querySelector('.cx-welcome.is-room')?.innerText ?? '').replace(/\s+/g, ' '),
       avatars: document.querySelectorAll('[data-shot="welcome-members"] .ant-avatar').length,
