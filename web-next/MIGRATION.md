@@ -985,7 +985,9 @@ CHATNOGPT_E2E_NEXT=1 go test -timeout 30m -run TestWebNextEndToEnd .  # 在仓�
 - `/api/me` 多回一项 `is_admin`。
 - 机器人的创建者和管理员是两回事：管理员不因此能改别人的机器人。
 
-升级到 v2.8.0 的站点：老账号的 `signup_seq` 都是 0，同一秒里注册的几个账号谁算「最早」按 `id` 排。想让管理员是确定的账号，就配 `CHATNOGPT_ADMINS`。
+升级到 v2.8.0 的站点：老账号之间，不同秒注册的照 `created_at` 分先后；同一秒里注册的，真正的注册先后已经无从知道
+（文件模式里老账号的 `signup_seq` 都是 0，数据库里新加的那一列是自动编号的），这时按 `id` 排。
+所以已经有账号的站点，升级时建议直接在 `CHATNOGPT_ADMINS` 里写明谁是管理员，不靠「最早注册」。
 
 ### 11.2 数据
 
