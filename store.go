@@ -58,6 +58,10 @@ type Bot struct {
 	// 都没有 = 还没选。
 	AvatarPreset int    `json:"avatar_preset,omitempty"`
 	AvatarImage  string `json:"avatar_image,omitempty"`
+
+	// ProviderID、Model 这个机器人自带哪个供应商的哪个模型。两个都为空 = 不自带，用站点默认模型（见 provider.go）。
+	ProviderID string `json:"provider_id,omitempty"`
+	Model      string `json:"model,omitempty"`
 }
 
 // botAvatarPresets 新界面里预备的形象有几个；botMaxAvatarBytes 上传的头像最大多大。
@@ -74,11 +78,15 @@ type BotProfile struct {
 	Public       bool
 	AvatarPreset int
 	AvatarImage  string
+	// ProviderID、Model 自带的模型；都为空 = 用站点默认。接口层先核对过（checkBotModel），这里只管存
+	ProviderID string
+	Model      string
 }
 
 // BotPatch 是修改机器人时的部分字段，nil 表示不改。
 // Public 从 true 改成 false（可见范围改回「私人」）时，机器人会退出它所在的全部群聊。
 // AvatarPreset 传 0、AvatarImage 传空串都是「把它清掉」。
+// ProviderID、Model 两个一起给：都传空串 = 不再自带模型，改用站点默认。
 type BotPatch struct {
 	Name         *string
 	Emoji        *string
@@ -87,6 +95,8 @@ type BotPatch struct {
 	Public       *bool
 	AvatarPreset *int
 	AvatarImage  *string
+	ProviderID   *string
+	Model        *string
 }
 
 // botUsableBy 这个人能不能用这个机器人：创建者本人，或者机器人是公开的（「团队」）。
@@ -364,6 +374,26 @@ type Store interface {
 	ConvMemberJoinMark(convID, userID string) (lastMsgID string, ok bool)
 	// MessageSender 取某条消息的发送者（用于判断引用回复了谁）。
 	MessageSender(convID, msgID string) (senderID string, ok bool)
+
+	// ---- 模型供应商（管理员在界面里添加的，见 provider.go）----
+	// ListProviders 全部供应商，按创建先后。
+	ListProviders() []Provider
+	ProviderByID(id string) (*Provider, bool)
+	// SaveProvider 新建或者整份替换（调用方已经校验过）。
+	SaveProvider(p *Provider) error
+	// DeleteProvider 删除供应商；自带它的那些机器人改成用站点默认（ProviderID、Model 清空）；它要是站点默认，默认也一起取消。
+	DeleteProvider(id string) error
+	// BotsUsingProvider 自带这个供应商的模型的机器人有几个（不含已删除的）。
+	BotsUsingProvider(id string) int
+	// BotsWithoutModel 没有自带模型、靠站点默认的机器人有几个（不含已删除的）。
+	BotsWithoutModel() int
+	// DefaultModel 管理员设的站点默认模型。
+	DefaultModel() (DefaultModel, bool)
+	// SetDefaultModel 设站点默认模型；nil = 取消。
+	SetDefaultModel(d *DefaultModel) error
+
+	// EarliestUser 最早注册的真人账号（没配 CHATNOGPT_ADMINS 时管理员就是它）；同一个账号都没有时返回 nil。
+	EarliestUser() *User
 }
 
 // now 当前时间（秒）。测试会替换它，给消息排出确定的先后顺序。

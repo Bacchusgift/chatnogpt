@@ -25,6 +25,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -116,9 +117,16 @@ type server struct {
 	store  Store
 	hub    *hub
 	cover  *coverStore
-	llm    *llmSettings // 机器人用的模型配置；未配置时机器人功能整体关闭
+	llm    *llmSettings // llm.json 这个内置来源的配置；没有它机器人照样可以用界面里配的模型供应商（provider.go）
 	bots   *botEngine
 	typing *typingRegistry // 谁正在哪个会话里输入（会话列表用），只在内存里
+
+	// 模型供应商：改动它们的几处「读了再改」用 provMu 排队；名册的缓存归 provCacheMu 管（见 provider.go）
+	provMu      sync.Mutex
+	provCacheMu sync.Mutex
+	provCache   []Provider
+	provAt      time.Time
+	provGen     uint64
 }
 
 func newServer(st Store) *server {
@@ -140,7 +148,7 @@ func main() {
 	addr := flag.String("addr", "127.0.0.1:8080", "HTTP listen address")
 	dataDir := flag.String("data", "data", "data directory (images live here)")
 	sitesCfg := flag.String("sites", "sites.json", "optional JSON file mapping hostnames to site dirs (see sites.example.json); empty to disable")
-	llmCfg := flag.String("llm", "llm.json", "bot model config (OpenAI-compatible chat/completions; see llm.example.json); missing file disables bots")
+	llmCfg := flag.String("llm", "llm.json", "optional built-in bot model source (OpenAI-compatible chat/completions; see llm.example.json); admins can also add model providers in the settings")
 	open := flag.Bool("open", true, "open the browser automatically on start")
 	dbDsn := flag.String("db-dsn", "", "MariaDB DSN; falls back to CHATNOGPT_DB_DSN env")
 	freshDB := flag.Bool("fresh-db", false, "empty all database tables on start (tests only)")
@@ -189,6 +197,11 @@ func main() {
 		log.Printf("no database configured - using local file storage (%s)", filepath.Join(*dataDir, "data.json"))
 	}
 	srv := newServerWithLLM(store, loadLLMSettings(*llmCfg))
+	if srv.botsAvailable() {
+		log.Printf("bots enabled (%d model provider(s) configured)", len(srv.providers()))
+	} else {
+		log.Print("bots disabled: no model configured yet - an admin can add model providers in the settings (or copy llm.example.json as a built-in source)")
+	}
 	go func() {
 		ticker := time.NewTicker(time.Hour)
 		defer ticker.Stop()
@@ -356,6 +369,8 @@ func (s *server) buildRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/users", s.handleUsers)
 	mux.HandleFunc("/api/bots", s.handleBots)
 	mux.HandleFunc("/api/bots/", s.handleBotSub)
+	mux.HandleFunc("/api/providers", s.handleProviders)
+	mux.HandleFunc("/api/providers/", s.handleProviderSub)
 	mux.HandleFunc("/api/cover-lines", s.handleCoverLines)
 	mux.HandleFunc("/api/rooms", s.handleRooms)
 	mux.HandleFunc("/api/search", s.handleSearch)

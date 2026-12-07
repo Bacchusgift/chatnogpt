@@ -123,7 +123,41 @@ CREATE TABLE IF NOT EXISTS bots (
   deleted_at BIGINT NOT NULL DEFAULT 0,
   KEY idx_bots_owner (owner_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS model_providers (
+  id CHAR(12) PRIMARY KEY,
+  name VARCHAR(120) NOT NULL,
+  base_url VARCHAR(2048) NOT NULL,
+  api_key TEXT NOT NULL,
+  is_shared TINYINT NOT NULL DEFAULT 0,
+  models MEDIUMTEXT NOT NULL,
+  options MEDIUMTEXT NOT NULL,
+  created_at BIGINT NOT NULL,
+  updated_at BIGINT NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS site_settings (
+  name VARCHAR(64) PRIMARY KEY,
+  value MEDIUMTEXT NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 `
+
+// dbMigrations 老库升级用的语句。只有加列（新表在 storeSchema 里，用 CREATE TABLE IF NOT EXISTS 建），一律不减不改：
+// 回到旧版本的程序带着这些列照常能跑——它写的语句都点名列，这些列又都有默认值。TestProviderMigrationOnlyAdds 盯着这一条。
+var dbMigrations = []struct{ what, sql string }{
+	{"未读计数", "ALTER TABLE conv_members ADD COLUMN unread_count INT NOT NULL DEFAULT 0"},
+	{"插件开关", "ALTER TABLE users ADD COLUMN disabled_plugins TEXT NULL"},
+	{"项目分组", "ALTER TABLE conv_members ADD COLUMN project_id CHAR(12) NOT NULL DEFAULT ''"},
+	{"会话归档时间", "ALTER TABLE conv_members ADD COLUMN archived_at BIGINT NOT NULL DEFAULT 0"},
+	{"会话删除时间", "ALTER TABLE conv_members ADD COLUMN deleted_at BIGINT NOT NULL DEFAULT 0"},
+	{"引用回复", "ALTER TABLE messages ADD COLUMN reply_to VARCHAR(12) NOT NULL DEFAULT ''"},
+	{"机器人标记", "ALTER TABLE users ADD COLUMN is_bot TINYINT NOT NULL DEFAULT 0"},
+	{"成员加入位置", "ALTER TABLE conv_members ADD COLUMN joined_after CHAR(12) NOT NULL DEFAULT ''"},
+	{"会话置顶", "ALTER TABLE conv_members ADD COLUMN pinned_at BIGINT NOT NULL DEFAULT 0"},
+	{"机器人形象", "ALTER TABLE bots ADD COLUMN avatar_preset TINYINT NOT NULL DEFAULT 0"},
+	{"机器人头像", "ALTER TABLE bots ADD COLUMN avatar_image CHAR(12) NOT NULL DEFAULT ''"},
+	// v2.8.0：机器人自带哪个供应商的哪个模型（provider.go）
+	{"机器人用的供应商", "ALTER TABLE bots ADD COLUMN provider_id CHAR(12) NOT NULL DEFAULT ''"},
+	{"机器人用的模型", "ALTER TABLE bots ADD COLUMN model VARCHAR(200) NOT NULL DEFAULT ''"},
+}
 
 // OpenStore connects to MariaDB and makes sure the schema exists.
 func newDBStore(dsn, dir string) (*dbStore, error) {
@@ -147,45 +181,11 @@ func newDBStore(dsn, dir string) (*dbStore, error) {
 			return nil, fmt.Errorf("初始化表结构: %w", err)
 		}
 	}
-	// Existing databases predate unread_count; a duplicate-column error means
-	// the migration has already been applied.
-	if _, err := db.Exec("ALTER TABLE conv_members ADD COLUMN unread_count INT NOT NULL DEFAULT 0"); err != nil && sqlErrCode(err) != 1060 {
-		db.Close()
-		return nil, fmt.Errorf("初始化未读计数: %w", err)
-	}
-	if _, err := db.Exec("ALTER TABLE users ADD COLUMN disabled_plugins TEXT NULL"); err != nil && sqlErrCode(err) != 1060 {
-		db.Close()
-		return nil, fmt.Errorf("初始化插件开关: %w", err)
-	}
-	if _, err := db.Exec("ALTER TABLE conv_members ADD COLUMN project_id CHAR(12) NOT NULL DEFAULT ''"); err != nil && sqlErrCode(err) != 1060 {
-		db.Close()
-		return nil, fmt.Errorf("初始化项目分组: %w", err)
-	}
-	for _, column := range []string{"archived_at", "deleted_at"} {
-		if _, err := db.Exec("ALTER TABLE conv_members ADD COLUMN " + column + " BIGINT NOT NULL DEFAULT 0"); err != nil && sqlErrCode(err) != 1060 {
+	// 老库升级：只往已有的表上加列。重复加列的错误（1060）说明早就加过了，不算错
+	for _, m := range dbMigrations {
+		if _, err := db.Exec(m.sql); err != nil && sqlErrCode(err) != 1060 {
 			db.Close()
-			return nil, err
-		}
-	}
-	if _, err := db.Exec("ALTER TABLE messages ADD COLUMN reply_to VARCHAR(12) NOT NULL DEFAULT ''"); err != nil && sqlErrCode(err) != 1060 {
-		return nil, err
-	}
-	if _, err := db.Exec("ALTER TABLE users ADD COLUMN is_bot TINYINT NOT NULL DEFAULT 0"); err != nil && sqlErrCode(err) != 1060 {
-		db.Close()
-		return nil, fmt.Errorf("初始化机器人标记: %w", err)
-	}
-	if _, err := db.Exec("ALTER TABLE conv_members ADD COLUMN joined_after CHAR(12) NOT NULL DEFAULT ''"); err != nil && sqlErrCode(err) != 1060 {
-		db.Close()
-		return nil, fmt.Errorf("初始化成员加入位置: %w", err)
-	}
-	if _, err := db.Exec("ALTER TABLE conv_members ADD COLUMN pinned_at BIGINT NOT NULL DEFAULT 0"); err != nil && sqlErrCode(err) != 1060 {
-		db.Close()
-		return nil, fmt.Errorf("初始化会话置顶: %w", err)
-	}
-	for _, column := range []string{"avatar_preset TINYINT NOT NULL DEFAULT 0", "avatar_image CHAR(12) NOT NULL DEFAULT ''"} {
-		if _, err := db.Exec("ALTER TABLE bots ADD COLUMN " + column); err != nil && sqlErrCode(err) != 1060 {
-			db.Close()
-			return nil, fmt.Errorf("初始化机器人头像: %w", err)
+			return nil, fmt.Errorf("初始化%s: %w", m.what, err)
 		}
 	}
 	return &dbStore{db: db, dir: dir}, nil
@@ -201,7 +201,7 @@ func (s *dbStore) Dir() string { return s.dir }
 
 // Fresh empties every table; used by the test harness between servers.
 func (s *dbStore) Fresh() error {
-	for _, table := range []string{"messages", "conv_members", "convs", "custom_models", "images", "tokens", "bots", "users"} {
+	for _, table := range []string{"messages", "conv_members", "convs", "custom_models", "images", "tokens", "bots", "users", "model_providers", "site_settings"} {
 		if _, err := s.db.Exec("DELETE FROM " + table); err != nil {
 			return err
 		}
@@ -1442,11 +1442,13 @@ func (s *dbStore) SetPluginDisabled(userID, plugin string, disabled bool) error 
 
 // botCols 机器人档案的查询列（b = bots，u = 对应的 users 行）。
 const botCols = `b.id, b.owner_id, COALESCE(u.nickname,''), COALESCE(b.emoji,''), COALESCE(b.bio,''),
-	COALESCE(b.persona,''), b.is_public, COALESCE(b.avatar_preset,0), COALESCE(b.avatar_image,''), b.created_at`
+	COALESCE(b.persona,''), b.is_public, COALESCE(b.avatar_preset,0), COALESCE(b.avatar_image,''), b.created_at,
+	COALESCE(b.provider_id,''), COALESCE(b.model,'')`
 
 func scanBot(row interface{ Scan(dest ...any) error }) (*Bot, error) {
 	var b Bot
-	err := row.Scan(&b.ID, &b.OwnerID, &b.Name, &b.Emoji, &b.Bio, &b.Persona, &b.Public, &b.AvatarPreset, &b.AvatarImage, &b.CreatedAt)
+	err := row.Scan(&b.ID, &b.OwnerID, &b.Name, &b.Emoji, &b.Bio, &b.Persona, &b.Public, &b.AvatarPreset, &b.AvatarImage, &b.CreatedAt,
+		&b.ProviderID, &b.Model)
 	if err != nil {
 		return nil, err
 	}
@@ -1508,10 +1510,11 @@ func (s *dbStore) CreateBot(ownerID, name string, p BotProfile) (*Bot, error) {
 		return nil, err
 	}
 	b := &Bot{ID: id, OwnerID: ownerID, Name: name, Emoji: p.Emoji, Bio: p.Bio, Persona: p.Persona,
-		Public: p.Public, AvatarPreset: p.AvatarPreset, AvatarImage: p.AvatarImage, CreatedAt: u.CreatedAt}
-	if _, err := tx.Exec(`INSERT INTO bots (id, owner_id, emoji, bio, persona, is_public, avatar_preset, avatar_image, created_at)
-		VALUES (?,?,?,?,?,?,?,?,?)`,
-		b.ID, b.OwnerID, b.Emoji, b.Bio, nullStr(b.Persona), b.Public, b.AvatarPreset, b.AvatarImage, b.CreatedAt); err != nil {
+		Public: p.Public, AvatarPreset: p.AvatarPreset, AvatarImage: p.AvatarImage, CreatedAt: u.CreatedAt,
+		ProviderID: p.ProviderID, Model: p.Model}
+	if _, err := tx.Exec(`INSERT INTO bots (id, owner_id, emoji, bio, persona, is_public, avatar_preset, avatar_image, created_at, provider_id, model)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+		b.ID, b.OwnerID, b.Emoji, b.Bio, nullStr(b.Persona), b.Public, b.AvatarPreset, b.AvatarImage, b.CreatedAt, b.ProviderID, b.Model); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -1595,6 +1598,14 @@ func (s *dbStore) UpdateBot(botID, actorID string, patch BotPatch) (*Bot, error)
 	if patch.AvatarPreset != nil || patch.AvatarImage != nil {
 		// 两个一起写：头像只能是图片或预设形象之一，设了一个另一个就清掉
 		sets, args = append(sets, "avatar_preset=?", "avatar_image=?"), append(args, prof.AvatarPreset, prof.AvatarImage)
+	}
+	if patch.ProviderID != nil {
+		// 自带的模型：两个一起换；都是空串 = 不再自带，改用站点默认
+		model := ""
+		if patch.Model != nil {
+			model = *patch.Model
+		}
+		sets, args = append(sets, "provider_id=?", "model=?"), append(args, *patch.ProviderID, model)
 	}
 	if len(sets) > 0 {
 		args = append(args, botID)

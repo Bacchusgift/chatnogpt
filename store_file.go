@@ -20,6 +20,8 @@ type fileStore struct {
 	mu  sync.Mutex
 	dir string
 	d   *fileData
+	// pv 模型供应商和站点默认模型，单独放在 providers.json 里（见 provider_file.go）；和 d 共用上面那把锁
+	pv *fileProviders
 }
 
 type fileData struct {
@@ -97,6 +99,9 @@ func newFileStore(dir string) (*fileStore, error) {
 	if fs.d.Images == nil {
 		fs.d.Images = map[string]imageRecord{}
 	}
+	if err := fs.loadProviders(); err != nil {
+		return nil, err
+	}
 	return fs, nil
 }
 
@@ -115,6 +120,10 @@ func (s *fileStore) Fresh() error {
 		Projects: map[string]*Project{}, Bots: map[string]*Bot{},
 	}
 	s.saveLocked()
+	// 供应商和站点默认模型一起清掉；文件也删掉（里面是密钥）
+	s.pv = &fileProviders{Providers: map[string]*Provider{}}
+	_ = os.Remove(s.providersPath())
+	_ = os.Remove(s.providersPath() + ".tmp")
 	return nil
 }
 
@@ -1307,7 +1316,8 @@ func (s *fileStore) CreateBot(ownerID, name string, p BotProfile) (*Bot, error) 
 	u.Salt = base64.StdEncoding.EncodeToString(randomBytes(16))
 	u.Hash = base64.StdEncoding.EncodeToString(randomBytes(32))
 	b := &Bot{ID: id, OwnerID: ownerID, Emoji: p.Emoji, Bio: p.Bio, Persona: p.Persona,
-		Public: p.Public, AvatarPreset: p.AvatarPreset, AvatarImage: p.AvatarImage, CreatedAt: u.CreatedAt}
+		Public: p.Public, AvatarPreset: p.AvatarPreset, AvatarImage: p.AvatarImage, CreatedAt: u.CreatedAt,
+		ProviderID: p.ProviderID, Model: p.Model}
 	s.d.Users[id] = u
 	s.d.ByName[u.Username] = id
 	s.d.ByNick[strings.ToLower(name)] = id
@@ -1382,6 +1392,13 @@ func (s *fileStore) UpdateBot(botID, actorID string, patch BotPatch) (*Bot, erro
 			s.botLeaveGroupsLocked(botID)
 		}
 		b.Public = *patch.Public
+	}
+	if patch.ProviderID != nil {
+		// 自带的模型：两个一起换；都是空串 = 不再自带，改用站点默认
+		b.ProviderID, b.Model = *patch.ProviderID, ""
+		if patch.Model != nil {
+			b.Model = *patch.Model
+		}
 	}
 	s.saveLocked()
 	return s.withName(b), nil

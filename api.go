@@ -136,7 +136,8 @@ func (s *server) handleMe(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	projects := s.store.ListProjects(u.ID)
-	writeJSON(w, http.StatusOK, map[string]any{"user": publicUserOf(u), "plugins": enabled, "projects": projects})
+	// is_admin：是不是管理员（每次现算，见 provider.go 的 isAdmin）——界面上据此给不给「模型供应商」那一项
+	writeJSON(w, http.StatusOK, map[string]any{"user": publicUserOf(u), "plugins": enabled, "projects": projects, "is_admin": s.isAdmin(u)})
 }
 
 func (s *server) handleConversations(w http.ResponseWriter, r *http.Request) {
@@ -204,7 +205,7 @@ func (s *server) handleModels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	models := s.store.ListModels(u.ID)
-	if !s.llm.Enabled() {
+	if !s.botsAvailable() {
 		kept := models[:0]
 		for _, m := range models {
 			if !m.IsBot {
@@ -232,7 +233,7 @@ func (s *server) handleUsers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	users := s.store.SearchUsers(r.URL.Query().Get("q"), u.ID)
-	if !s.llm.Enabled() {
+	if !s.botsAvailable() {
 		kept := users[:0]
 		for _, x := range users {
 			if !x.IsBot {

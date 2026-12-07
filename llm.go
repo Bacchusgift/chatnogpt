@@ -1,7 +1,12 @@
 package main
 
-// 模型接入：服务端读一份 llm.json（OpenAI 兼容的 chat/completions 接口），所有机器人
-// 共用。没有这个文件时整个机器人功能关闭。只用标准库 net/http，不引入第三方依赖。
+// 模型接入：OpenAI 兼容的 chat/completions 接口。只用标准库 net/http，不引入第三方依赖。
+//
+// 来源有两个（机器人用哪个见 provider.go 的 botModel）：
+//   - llm.json：可选的「内置来源」。文件在，它就人人可用、不能改不能删；管理员没有另设站点默认时它就是默认。
+//     文件在运行期间被修改或删除时会自动重新读取（换模型、改密钥、临时关掉都不用重启）。
+//     它不在时机器人功能照样可以开——只要管理员在界面里配了模型供应商；两边都没有才整个关闭。
+//   - 模型供应商：管理员在界面里添加的（provider.go），每个机器人可以自带其中一个模型。
 
 import (
 	"bytes"
@@ -98,14 +103,15 @@ func (c *llmConfig) displayName() string {
 	return name
 }
 
-// endpoint 把接口地址补成完整的 chat/completions 地址：填到 /v1 或 /v1/ 都可以，
-// 直接填完整的 .../chat/completions 也行。
+// llmRoot 接口地址的根：填到 /v1 或 /v1/ 都可以，直接填完整的 .../chat/completions 也认。
+// llm.json 和界面里添加的模型供应商（provider.go）用的是同一种写法。
+func llmRoot(baseURL string) string {
+	return strings.TrimSuffix(strings.TrimRight(strings.TrimSpace(baseURL), "/"), "/chat/completions")
+}
+
+// endpoint 把接口地址补成完整的 chat/completions 地址。
 func (c *llmConfig) endpoint() string {
-	u := strings.TrimRight(strings.TrimSpace(c.BaseURL), "/")
-	if strings.HasSuffix(u, "/chat/completions") {
-		return u
-	}
-	return u + "/chat/completions"
+	return llmRoot(c.BaseURL) + "/chat/completions"
 }
 
 func (c *llmConfig) validate() error {
@@ -154,7 +160,8 @@ func loadLLMSettings(path string) *llmSettings {
 	if l.cfg != nil {
 		log.Printf("bots enabled (llm: %s, model: %s)", l.cfg.endpoint(), l.cfg.Model)
 	} else {
-		log.Printf("bots disabled: %s not found or invalid; copy llm.example.json to enable", path)
+		// 这里不再说「机器人功能关闭」：管理员还可以在界面里配模型供应商，开没开要看整份名册（server.botsAvailable）
+		log.Printf("no built-in model config: %s not found or invalid (optional; add model providers in the settings, or copy llm.example.json)", path)
 	}
 	return l
 }

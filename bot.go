@@ -7,7 +7,8 @@ package main
 // 样子和其他人的完全一样，“思考中 / 已思考 N 秒”和打字机都是现成的。
 //
 //   - 同一个会话同时只有一个生成任务；生成期间新的触发先合并，当前这轮结束后
-//     最多再补一轮（用最新历史）。全局并发数取自 llm.json。
+//     最多再补一轮（用最新历史）。并发名额按模型算：用同一个来源（llm.json，或者同一个供应商）的
+//     机器人共用它的「同时生成数」，不同供应商之间互不占用。
 //   - 生成期间每隔几秒以机器人身份广播一次 typing，前端的“思考中”就不会消失。
 //   - 任务只在内存里：服务重启后不恢复。
 //   - 机器人自己的消息不再触发任何机器人。
@@ -23,6 +24,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -41,6 +43,8 @@ var (
 var (
 	errBotGone    = errors.New("机器人已不可用")
 	errBotExpired = errors.New("触发排队超时")
+	// errBotNoModel 这个机器人现在没有能用的模型：自带的那个已经不在供应商的名单里，站点又没有默认模型
+	errBotNoModel = errors.New("没有可用的模型")
 )
 
 type botTaskKind int
@@ -73,18 +77,20 @@ type botEngine struct {
 	convs   map[string]*botConv // 有待办任务的会话
 	pumping map[string]bool     // 正在跑任务的会话（每个会话一个协程）
 	once    map[string]bool     // 做过开场白 / 进群介绍的 会话+机器人
-	sem     chan struct{}
+	// sems 每个模型来源一个并发名额（键见 modelChoice.key）：llm.json 一个，界面里配的每个供应商各一个，互不占用
+	sems map[string]chan struct{}
 }
 
 func newBotEngine(s *server) *botEngine {
 	return &botEngine{
 		srv: s, llm: s.llm,
 		convs: map[string]*botConv{}, pumping: map[string]bool{}, once: map[string]bool{},
-		sem: make(chan struct{}, llmDefaultConcurrency),
+		sems: map[string]chan struct{}{},
 	}
 }
 
-func (e *botEngine) enabled() bool { return e.llm.Enabled() }
+// enabled 这个站点现在有没有能用的模型（llm.json 在，或者有哪个模型供应商带着模型）。没有时机器人不回话。
+func (e *botEngine) enabled() bool { return e.srv.botsAvailable() }
 
 // ---- 触发 ----
 
@@ -354,6 +360,12 @@ func (e *botEngine) abort(convID string, t *botTask, err error) {
 		e.errorEvent(convID, t.botID, "gone")
 		return
 	}
+	if errors.Is(err, errBotNoModel) && t.kind == botTaskReply {
+		// 它没有能用的模型了（自带的那一个不在名单里，站点又没有默认）：只把思考行收起，不卡着。
+		// 创建者会在设置面板里看到提示和「重新选择」；开场白和进群介绍走下面那条固定文案
+		e.errorEvent(convID, t.botID, "gone")
+		return
+	}
 	if t.kind != botTaskReply {
 		// 开场白 / 进群介绍在模型不可用时用固定文案
 		if bot, ok := e.srv.store.BotByID(t.botID); ok {
@@ -363,8 +375,22 @@ func (e *botEngine) abort(convID string, t *botTask, err error) {
 		e.errorEvent(convID, t.botID, "gone")
 		return
 	}
-	log.Printf("bot %s in %s: %v", t.botID, convID, err)
+	log.Printf("bot %s in %s: %v", t.botID, convID, modelErrText(err))
 	e.errorEvent(convID, t.botID, "unavailable")
+}
+
+// modelErrText 调模型失败的原因，写日志用。不带接口地址，只留最后一段原因：
+// 关于模型供应商，日志里只写供应商的名称和模型名，别的东西（地址、那边回的原文）一律不进日志。
+func modelErrText(err error) string {
+	var se *llmStatusError
+	if errors.As(err, &se) {
+		return se.Error()
+	}
+	var ue *url.Error
+	if errors.As(err, &ue) && ue.Err != nil {
+		return ue.Err.Error()
+	}
+	return err.Error()
 }
 
 // errorEvent 让前端收起这个机器人的“思考中”；reason=unavailable 时顺带提示稍后再试。
@@ -419,24 +445,34 @@ func (e *botEngine) typing(convID, botID string, started time.Time) {
 
 // ---- 生成 ----
 
-func (e *botEngine) semaphore(n int) chan struct{} {
+// semaphore 这个模型来源的并发名额。上限变了就换一个新的通道：还在名额里的那几轮手里拿着旧的，放完就完了。
+func (e *botEngine) semaphore(key string, n int) chan struct{} {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if cap(e.sem) != n {
-		e.sem = make(chan struct{}, n)
+	if sem, ok := e.sems[key]; ok && cap(sem) == n {
+		return sem
 	}
-	return e.sem
+	sem := make(chan struct{}, n)
+	e.sems[key] = sem
+	return sem
 }
 
-// generate 等全局并发名额、按最新历史拼提示词、调模型，返回要发送的文本。
+// generate 等这个模型所属来源的并发名额、按最新历史拼提示词、调模型，返回要发送的文本。
+// 这个机器人用哪个模型见 server.botModel：自己带的优先，没有就用站点默认。
 func (e *botEngine) generate(convID string, t *botTask) (string, error) {
-	s := e.srv.store
-	cfg, ok := e.llm.Get()
+	bot, ok := e.srv.store.BotByID(t.botID)
 	if !ok {
 		return "", errBotGone
 	}
+	def, hasDef := e.srv.defaultModelChoice()
+	choice, _, ok := e.srv.botModel(bot, def, hasDef)
+	if !ok {
+		// 一个能用的模型都没有：不卡着，交给 abort 收尾（开场白用固定文案，回复走出错事件）
+		return "", errBotNoModel
+	}
+	cfg := choice.cfg
 
-	sem := e.semaphore(cfg.concurrency())
+	sem := e.semaphore(choice.key, cfg.concurrency())
 	// 等名额；排队超过 TTL 的触发直接丢弃
 	if remaining := botQueueTTL - time.Since(t.enqueued); remaining > 0 {
 		timer := time.NewTimer(remaining)
@@ -450,13 +486,18 @@ func (e *botEngine) generate(convID string, t *botTask) (string, error) {
 		return "", errBotExpired
 	}
 	defer func() { <-sem }()
-	if !e.llm.Enabled() {
-		return "", errBotGone // 等着等着功能被关掉了
+	if !e.enabled() {
+		return "", errBotGone // 等着等着站点一个能用的模型都没有了
 	}
-	bot, ok := s.BotByID(t.botID)
-	if !ok {
+	// 排队期间创建者可能给它改了模型：轮到它了再看一眼现在用哪个
+	if bot, ok = e.srv.store.BotByID(t.botID); !ok {
 		return "", errBotGone
 	}
+	def, hasDef = e.srv.defaultModelChoice()
+	if choice, _, ok = e.srv.botModel(bot, def, hasDef); !ok {
+		return "", errBotNoModel
+	}
+	cfg = choice.cfg
 	// 排队期间可能又有新消息：轮到它了才取历史
 	prompt, err := e.buildPrompt(convID, bot, t, cfg)
 	if err != nil {
@@ -684,7 +725,7 @@ func maySpeakIn(bot *Bot, d convOut) bool {
 // say 以机器人的身份把回复发进会话。走的是和人发消息同一个函数。
 func (e *botEngine) say(convID, botID, text string) {
 	bot, ok := e.srv.store.BotByID(botID)
-	if !ok || !e.llm.Enabled() {
+	if !ok || !e.enabled() {
 		e.errorEvent(convID, botID, "gone")
 		return
 	}
@@ -701,29 +742,34 @@ func (e *botEngine) say(convID, botID, text string) {
 
 // ---- HTTP：/api/bots ----
 
-// modelName 机器人背后那个模型在界面上的名字（llm.json 的 display_name，没写就是「本地模型」）。
-// 现在所有机器人共用一个模型，所以每个机器人的这个名字都一样。
-func (s *server) modelName() string {
-	if cfg, ok := s.llm.Get(); ok {
-		return cfg.displayName()
-	}
-	return llmDefaultDisplayName
-}
-
-// botView 一个机器人给前端的样子。modelName 是它用的模型在界面上的名字。
+// botView 一个机器人给前端的样子。
+// model_name 是它用的模型在界面上叫什么——别人只看得到这个：供应商的 id 和真正的模型名不出服务端，地址和密钥更不出。
 // 头像两项总会带着：avatar_image 非空就用这张图（/api/images/{id}），否则看 avatar_preset（预设形象的编号），都没有就是还没选。
-func botView(b *Bot, actorID, modelName string) map[string]any {
+// def、hasDef 是站点默认模型：一次请求里算一遍就够，免得名册里每个机器人都去问一遍。
+// 创建者另外拿到三样（和人设一样只给它自己看）：provider_id、model（它自带的模型，空 = 跟着站点默认）、
+// model_ok（自带的那个还在不在供应商的名单里；不在了界面上提示「重新选择」）。
+func (s *server) botView(b *Bot, actorID string, def modelChoice, hasDef bool) map[string]any {
+	choice, usable, _ := s.botModel(b, def, hasDef)
 	v := map[string]any{
 		"id": b.ID, "name": b.Name, "emoji": b.Emoji, "bio": b.Bio,
 		"public": b.Public, "owner_id": b.OwnerID,
 		"avatar_preset": b.AvatarPreset, "avatar_image": b.AvatarImage,
-		"model_name": modelName,
+		"model_name": modelNameOf(choice),
 		"mine":       b.OwnerID == actorID, "created_at": b.CreatedAt,
 	}
 	if b.OwnerID == actorID {
 		v["persona"] = b.Persona // 人设只给创建者看
+		v["provider_id"], v["model"], v["model_ok"] = b.ProviderID, b.Model, usable
 	}
 	return v
+}
+
+// modelNameOf 这个模型在界面上叫什么。一个能用的模型都没有时（name 是空的）就是「本地模型」。
+func modelNameOf(c modelChoice) string {
+	if c.name == "" {
+		return llmDefaultDisplayName
+	}
+	return c.name
 }
 
 // checkBotAvatar 头像图片得是这个人自己用 /api/images 传上来的（所以一定是验过的 WebP），
@@ -743,7 +789,10 @@ func (s *server) checkBotAvatar(actorID, imageID string) error {
 	return nil
 }
 
-// handleBots GET 列出我能用的机器人并告知功能是否开启；POST 新建。
+// handleBots GET 列出我能用的机器人；POST 新建。
+// GET 回的三样：enabled（这个人现在有没有能用的模型：站点有默认，或者有他能选到的；没有时名册也一并不给，
+// 界面当机器人功能关着）、has_default（站点有没有默认模型——没有的话新建机器人时「模型」就得选）、
+// model_name（站点默认模型在界面上叫什么，只有显示名）。
 func (s *server) handleBots(w http.ResponseWriter, r *http.Request) {
 	u := s.authUser(r)
 	if u == nil {
@@ -752,20 +801,19 @@ func (s *server) handleBots(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.Method {
 	case http.MethodGet:
-		if !s.llm.Enabled() {
-			writeJSON(w, http.StatusOK, map[string]any{"enabled": false, "bots": []any{}})
+		if !s.anyModelFor(u) {
+			writeJSON(w, http.StatusOK, map[string]any{"enabled": false, "bots": []any{}, "has_default": false})
 			return
 		}
+		def, hasDef := s.defaultModelChoice()
 		list := s.store.ListBots(u.ID)
-		model := s.modelName()
 		out := make([]map[string]any, 0, len(list))
 		for i := range list {
-			out = append(out, botView(&list[i], u.ID, model))
+			out = append(out, s.botView(&list[i], u.ID, def, hasDef))
 		}
-		// model_name：这个站点的机器人用的是哪个模型（只有显示名）。还没有机器人时，新建的表单也靠它显示
-		writeJSON(w, http.StatusOK, map[string]any{"enabled": true, "bots": out, "model_name": model})
+		writeJSON(w, http.StatusOK, map[string]any{"enabled": true, "bots": out, "model_name": modelNameOf(def), "has_default": hasDef})
 	case http.MethodPost:
-		if !s.llm.Enabled() {
+		if !s.anyModelFor(u) {
 			writeErr(w, http.StatusNotFound, ErrBotDisabled)
 			return
 		}
@@ -777,6 +825,9 @@ func (s *server) handleBots(w http.ResponseWriter, r *http.Request) {
 			Public       bool   `json:"public"`
 			AvatarPreset int    `json:"avatar_preset"`
 			AvatarImage  string `json:"avatar_image"`
+			// 自带的模型：供应商 id 和它名单里的一个模型名。都不传 = 不自带，用站点默认
+			ProviderID string `json:"provider_id"`
+			Model      string `json:"model"`
 		}
 		if err := readJSON(r, &req); err != nil {
 			writeErr(w, http.StatusBadRequest, err)
@@ -786,9 +837,14 @@ func (s *server) handleBots(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusBadRequest, err)
 			return
 		}
+		if err := s.checkBotModel(u, req.ProviderID, req.Model, false); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
 		bot, err := s.store.CreateBot(u.ID, req.Name, BotProfile{
 			Emoji: req.Emoji, Bio: req.Bio, Persona: req.Persona, Public: req.Public,
 			AvatarPreset: req.AvatarPreset, AvatarImage: req.AvatarImage,
+			ProviderID: req.ProviderID, Model: req.Model,
 		})
 		if err != nil {
 			writeErr(w, statusOf(err), err)
@@ -800,20 +856,22 @@ func (s *server) handleBots(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusInternalServerError, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"bot": botView(bot, u.ID, s.modelName()), "conversation": conv})
+		def, hasDef := s.defaultModelChoice()
+		writeJSON(w, http.StatusOK, map[string]any{"bot": s.botView(bot, u.ID, def, hasDef), "conversation": conv})
 	default:
 		writeErr(w, http.StatusMethodNotAllowed, errors.New("method not allowed"))
 	}
 }
 
 // handleBotSub PATCH 修改、DELETE 删除（都只有创建者可以）。
+// PATCH 可以带 provider_id + model 换掉它自带的模型：服务端核对供应商存在、模型在它的名单里、这个账号现在能选它。
 func (s *server) handleBotSub(w http.ResponseWriter, r *http.Request) {
 	u := s.authUser(r)
 	if u == nil {
 		writeErr(w, http.StatusUnauthorized, ErrUnauthorized)
 		return
 	}
-	if !s.llm.Enabled() {
+	if !s.botsAvailable() {
 		writeErr(w, http.StatusNotFound, ErrBotDisabled)
 		return
 	}
@@ -832,14 +890,27 @@ func (s *server) handleBotSub(w http.ResponseWriter, r *http.Request) {
 			Public       *bool   `json:"public"`
 			AvatarPreset *int    `json:"avatar_preset"`
 			AvatarImage  *string `json:"avatar_image"`
+			// 两个一起给：换成这个供应商的这个模型；provider_id 给空串 = 不再自带，改用站点默认
+			ProviderID *string `json:"provider_id"`
+			Model      *string `json:"model"`
 		}
 		if err := readJSON(r, &req); err != nil {
 			writeErr(w, http.StatusBadRequest, err)
 			return
 		}
 		if req.Name == nil && req.Emoji == nil && req.Bio == nil && req.Persona == nil && req.Public == nil &&
-			req.AvatarPreset == nil && req.AvatarImage == nil {
+			req.AvatarPreset == nil && req.AvatarImage == nil && req.ProviderID == nil {
 			writeErr(w, http.StatusBadRequest, errors.New("没有要修改的内容"))
+			return
+		}
+		// 要改它，先得看得到它、而且是创建者（和存储层同一个规矩）：别人的一律当成不存在
+		cur, ok := s.store.BotByID(id)
+		if !ok || !botUsableBy(cur, u.ID) {
+			writeErr(w, http.StatusNotFound, ErrNotFound)
+			return
+		}
+		if cur.OwnerID != u.ID {
+			writeErr(w, http.StatusForbidden, ErrNotBotOwner)
 			return
 		}
 		if req.AvatarImage != nil {
@@ -848,9 +919,22 @@ func (s *server) handleBotSub(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		if req.ProviderID != nil {
+			if req.Model == nil {
+				empty := ""
+				req.Model = &empty
+			}
+			// 和它现在带的是同一个就不重新核对：取消共享、移出名单只影响以后能不能选，已经在用的照常
+			same := cur.ProviderID == *req.ProviderID && cur.Model == *req.Model
+			if err := s.checkBotModel(u, *req.ProviderID, *req.Model, same); err != nil {
+				writeErr(w, http.StatusBadRequest, err)
+				return
+			}
+		}
 		patch := BotPatch{
 			Name: req.Name, Emoji: req.Emoji, Bio: req.Bio, Persona: req.Persona, Public: req.Public,
 			AvatarPreset: req.AvatarPreset, AvatarImage: req.AvatarImage,
+			ProviderID: req.ProviderID, Model: req.Model,
 		}
 		// 头像只能是图片或预设形象之一：这次设了其中一个，另一个跟着清掉
 		switch {
@@ -866,7 +950,8 @@ func (s *server) handleBotSub(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, botStatusOf(err), err)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"bot": botView(bot, u.ID, s.modelName())})
+		def, hasDef := s.defaultModelChoice()
+		writeJSON(w, http.StatusOK, map[string]any{"bot": s.botView(bot, u.ID, def, hasDef)})
 	case http.MethodDelete:
 		if err := s.store.DeleteBot(id, u.ID); err != nil {
 			writeErr(w, botStatusOf(err), err)
@@ -887,9 +972,9 @@ func botStatusOf(err error) int {
 	return statusOf(err)
 }
 
-// botFeatureOff 机器人功能关闭时，“把机器人选进会话”的请求一律当作找不到。
+// botFeatureOff 机器人功能关闭时（站点一个能用的模型都没有），“把机器人选进会话”的请求一律当作找不到。
 func (s *server) botFeatureOff(botID string) bool {
-	if s.llm.Enabled() {
+	if s.botsAvailable() {
 		return false
 	}
 	_, isBot := s.store.BotByID(botID)
@@ -897,16 +982,16 @@ func (s *server) botFeatureOff(botID string) bool {
 }
 
 func (s *server) botFeatureOffByName(name string) bool {
-	if s.llm.Enabled() {
+	if s.botsAvailable() {
 		return false
 	}
 	_, isBot := s.store.BotByName(name)
 	return isBot
 }
 
-// splitDisabledBots 机器人功能关闭时，从邀请名单里拿出机器人：它们不该被拉进新群。
+// splitDisabledBots 机器人功能关闭时（站点一个能用的模型都没有），从邀请名单里拿出机器人：它们不该被拉进新群。
 func (s *server) splitDisabledBots(names []string) (kept, dropped []string) {
-	if s.llm.Enabled() {
+	if s.botsAvailable() {
 		return names, nil
 	}
 	kept, dropped = []string{}, []string{}
