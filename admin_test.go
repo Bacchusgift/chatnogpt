@@ -398,10 +398,19 @@ func TestAdminDeactivate(t *testing.T) {
 	if m := msgs[0].(map[string]any); m["sender_deactivated"] != true || m["content"] != "注销前的一句话" {
 		t.Fatalf("历史消息没有 sender_deactivated：%v", m)
 	}
-	// 名字可以让新账号再用（查重的键换成了占位）
+	// 名字照旧占着（机主 2026-12-09 定的）：注销的账号它的模型名称不让别人拿去注册，免得顶着老成员的名字冒充。
+	// 按模型名称注册走「被占用就自动分配另一个」的老规矩：新账号拿到的不是这个名字；
+	// 旧式注册（用户名 + 昵称）直接被拒，说明「已被使用」。
 	code, out = doJSON(t, "POST", ts.URL+"/api/register", "", map[string]any{"name": "测试丙", "password": "password123"})
 	if code != http.StatusOK {
-		t.Fatalf("注销后同名的名字应当可以再用：%d %v", code, out)
+		t.Fatalf("注册本身不应当失败：%d %v", code, out)
+	}
+	if got := out["user"].(map[string]any)["nickname"]; got == "测试丙" {
+		t.Fatalf("注销的名字被新账号拿去了：%v", out)
+	}
+	code, out = doJSON(t, "POST", ts.URL+"/api/register", "", map[string]any{"username": "impersonator", "nickname": "测试丙", "password": "password123"})
+	if code != http.StatusBadRequest || !strings.Contains(out["error"].(string), "已被使用") {
+		t.Fatalf("旧式注册应当被拒并说明名字已被使用：%d %v", code, out)
 	}
 	_ = peerID
 }

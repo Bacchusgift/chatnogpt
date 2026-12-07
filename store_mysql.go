@@ -450,11 +450,6 @@ func (s *dbStore) Login(name, password string) (*User, string, error) {
 		WHERE nickname_lc=? OR username_lc=? LIMIT 1`, key, key)
 	if err := row.Scan(&u.ID, &u.Username, &u.Nickname, &u.Salt, &u.Hash, &u.CreatedAt, &disabled, &u.IsBot, &bannedAt, &deactivatedAt, &u.IsAdmin); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			// 名字对上了注销的账号：说「已注销」，不当成普通的密码错误
-			var one int
-			if s.db.QueryRow(`SELECT 1 FROM users WHERE COALESCE(deactivated_at,0)<>0 AND (nickname=? OR username=?) LIMIT 1`, strings.TrimSpace(name), strings.TrimSpace(name)).Scan(&one) == nil {
-				return nil, "", ErrDeactivated
-			}
 			return nil, "", ErrBadAccount
 		}
 		return nil, "", err

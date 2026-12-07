@@ -91,11 +91,8 @@ func newFileStore(dir string) (*fileStore, error) {
 			continue
 		}
 		// 已删除的机器人不占用名字：它的名字可以被新账号重新使用
+		// 注销了的账号相反：名字照旧占着（不让别人顶着老成员的名字注册）
 		if v.IsBot && fs.botLiveLocked(v.ID) == nil {
-			continue
-		}
-		// 注销了的账号同样不占用名字
-		if v.DeactivatedAt != 0 {
 			continue
 		}
 		fs.d.ByName[strings.ToLower(v.Username)] = v.ID
@@ -432,13 +429,6 @@ func (s *fileStore) Login(name, password string) (*User, string, error) {
 		id, ok = s.d.ByName[key]
 	}
 	if !ok {
-		// 名字对上了注销的账号：说「已注销」，不当成普通的密码错误（注销的查重键已换成占位，这里按原名找）
-		for _, u := range s.d.Users {
-			if u != nil && u.DeactivatedAt != 0 &&
-				(strings.ToLower(u.Nickname) == key || strings.ToLower(u.Username) == key) {
-				return nil, "", ErrDeactivated
-			}
-		}
 		return nil, "", ErrBadAccount
 	}
 	u := s.d.Users[id]

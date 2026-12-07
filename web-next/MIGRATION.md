@@ -1090,7 +1090,8 @@ CHATNOGPT_E2E_NEXT=1 go test -timeout 30m -run TestWebNextEndToEnd .  # 在仓�
   环境变量没配时最早注册的账号一直是管理员。取消最后一名会被拒；环境变量点名的要在环境变量里改；
   唯一的管理员也不能封禁 / 注销（按现在生效的集合算，含兜底的最早账号）。
 - 封禁：`users.banned_at`。登录被拒、令牌全部作废、WS 踢下线、名册 / 搜索 / 建群候选里消失；解封恢复。
-- 注销：`users.deactivated_at`，查重用的 `nickname_lc / username_lc` 换成 `@deactivated@<id>` 占位（名字可以再用）。
+- 注销：`users.deactivated_at`。名字照旧占着（机主 2026-12-09 定的）：查重键不动，注销的账号它的模型名称和
+  昵称都不让别人拿去注册（顶着老成员的名字冒充不行）；按模型名称注册走「被占用就自动分配另一个」的老规矩。
   别人和它的私聊只读（摘要、详情带 `peer_deactivated`，发送被拒）；历史消息带 `sender_deactivated`，前端显示成「已注销的模型」。
   新表 `admin_ops`（操作记录）、`plugin_plays`（插件用量）、`assets`（素材清单），站点设置沿用 `site_settings`。
   都只加不减：回滚到旧版本不用动数据。

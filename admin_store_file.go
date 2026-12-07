@@ -103,9 +103,8 @@ func (s *fileStore) DeactivateUser(id string) error {
 	}
 	u.DeactivatedAt = now()
 	u.BannedAt = 0
-	// 名字释放：nickname 原样留着给历史消息看，查重用的索引里摘掉，名字可以让新账号再用
-	delete(s.d.ByNick, strings.ToLower(u.Nickname))
-	delete(s.d.ByName, strings.ToLower(u.Username))
+	// 名字照旧占着（机主 2026-12-09 定的）：注销的账号它的模型名称和昵称都不让别人拿去注册，
+	// 否则有人可以顶着老成员的名字冒充他。查重索引不动，注册时照常提示「已被使用」。
 	s.dropUserTokensLocked(id)
 	s.saveLocked()
 	return nil

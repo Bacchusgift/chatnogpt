@@ -72,9 +72,9 @@ func (s *dbStore) SetUserBanned(id string, banned bool) error {
 }
 
 func (s *dbStore) DeactivateUser(id string) error {
-	// 名字释放：nickname 原样留着给历史消息看，查重用的 nickname_lc 换成不会撞车的占位，名字可以让新账号再用
-	res, err := s.db.Exec(`UPDATE users SET deactivated_at=?, banned_at=0,
-		nickname_lc=CONCAT('@deactivated@', id), username_lc=CONCAT('@deactivated@', id)
+	// 名字照旧占着（机主 2026-12-09 定的）：查重键 nickname_lc / username_lc 不动，
+	// 注销的账号它的模型名称和昵称都不让别人拿去注册，否则有人可以顶着老成员的名字冒充他。
+	res, err := s.db.Exec(`UPDATE users SET deactivated_at=?, banned_at=0
 		WHERE id=? AND COALESCE(is_bot,0)=0 AND COALESCE(deactivated_at,0)=0`, now(), id)
 	if err != nil {
 		return err
