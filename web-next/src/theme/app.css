@@ -1522,6 +1522,14 @@
   line-height: 1.7;
   color: var(--cngp-t3);
 }
+/* 空的群聊：群里有谁（不含自己），一枚一枚排开 */
+.cx-welcome-members {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: -12px;
+}
 .cx-prompt-list {
   display: flex;
   flex-direction: column;

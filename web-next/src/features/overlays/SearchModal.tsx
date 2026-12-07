@@ -5,6 +5,7 @@ import { api, errMsg } from '../../api/http';
 import { app, flashMessage, MODE } from '../../store/app';
 import type { Conv } from '../../store/types';
 import { convName } from '../chat/display';
+import { relativeTime } from '../../lib/time';
 import { useModal } from '../ui/ModalTitle';
 
 const cls = (...parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join(' ');
@@ -19,6 +20,8 @@ interface Hit {
   before: string;
   match: string;
   after: string;
+  /** unix 秒 */
+  ts: number;
 }
 
 /**
@@ -33,7 +36,7 @@ function hitWho(conv: Conv | undefined, nickname: string, mine: boolean): string
 type Scope = 'all' | 'conv';
 
 /** 把一条消息截出命中前后的那一段。 */
-function cut(text: string, needle: string): Omit<Hit, 'convId' | 'convTitle' | 'msgId' | 'nickname' | 'who'> {
+function cut(text: string, needle: string): Omit<Hit, 'convId' | 'convTitle' | 'msgId' | 'nickname' | 'who' | 'ts'> {
   const idx = text.toLowerCase().indexOf(needle.toLowerCase());
   const at = idx < 0 ? 0 : idx;
   const start = Math.max(0, at - 20);
@@ -51,7 +54,7 @@ function cut(text: string, needle: string): Omit<Hit, 'convId' | 'convTitle' | '
  */
 async function searchServer(scope: Scope, convId: string | null, needle: string): Promise<Hit[]> {
   const base = scope === 'conv' && convId ? `/api/conversations/${encodeURIComponent(convId)}/search` : '/api/search';
-  const d = await api<{ hits: { conv_id: string; title: string; message: { id: string; sender_id?: string; nickname: string; content: string } }[] }>(
+  const d = await api<{ hits: { conv_id: string; title: string; message: { id: string; sender_id?: string; nickname: string; content: string; ts?: number } }[] }>(
     base + '?q=' + encodeURIComponent(needle),
   );
   const s = app.get();
@@ -64,6 +67,7 @@ async function searchServer(scope: Scope, convId: string | null, needle: string)
       msgId: h.message.id,
       nickname: h.message.nickname,
       who: hitWho(conv, h.message.nickname, !!h.message.sender_id && h.message.sender_id === meId),
+      ts: h.message.ts ?? 0,
       ...cut((h.message.content ?? '').replace(/\s+/g, ' '), needle),
     };
   });
@@ -76,6 +80,8 @@ export function SearchModal() {
   const activeId = app.use(s => s.activeId);
   const convs = app.use(s => s.convs);
   const messages = app.use(s => s.messages);
+  // 思考伪装开着：结果里不显示命中的那一句，只写在哪儿、谁说的、多久以前（打开以后用圆孔看）
+  const covered = app.use(s => s.effort === 'max');
   const [scope, setScope] = useState<Scope>('all');
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
@@ -106,6 +112,7 @@ export function SearchModal() {
           msgId: m.id,
           nickname: m.nickname,
           who: hitWho(c, m.nickname, m.senderId === app.get().me.id),
+          ts: m.ts,
           ...cut(m.text.replace(/\s+/g, ' '), needle),
         });
         if (out.length >= 60) return out;
@@ -224,25 +231,36 @@ export function SearchModal() {
           ) : hits.length === 0 ? (
             <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有找到相关消息" />
           ) : (
-            hits.map((hit, i) => (
-              <button
-                key={hit.convId + hit.msgId}
-                type="button"
-                className={cls('cx-search-hit', active === i && 'is-active')}
-                onMouseEnter={() => setActive(i)}
-                onClick={() => openHit(hit)}
-              >
-                <span className="cx-search-hit-conv cngp-ellipsis">
-                  {hit.convTitle}
-                  {hit.who ? <span className="cx-search-hit-who">{hit.who}</span> : null}
-                </span>
-                <span className="cx-search-hit-text cngp-ellipsis">
-                  {hit.before}
-                  <mark>{hit.match}</mark>
-                  {hit.after}
-                </span>
-              </button>
-            ))
+            <>
+              {covered ? <div className="cx-search-note">伪装开着：这里不显示内容，打开后把鼠标移到消息上看</div> : null}
+              {hits.map((hit, i) => (
+                <button
+                  key={hit.convId + hit.msgId}
+                  type="button"
+                  className={cls('cx-search-hit', active === i && 'is-active', covered && 'is-covered')}
+                  onMouseEnter={() => setActive(i)}
+                  onClick={() => openHit(hit)}
+                >
+                  <span className="cx-search-hit-conv cngp-ellipsis">
+                    {hit.convTitle}
+                    {hit.who ? <span className="cx-search-hit-who">{hit.who}</span> : null}
+                  </span>
+                  {covered ? (
+                    // 最高档：不显示命中的那一句，只写多久以前
+                    <span className="cx-search-hit-text is-time" data-shot="search-hit-when">
+                      {relativeTime(hit.ts)}
+                      <span className="cx-search-hit-go">打开</span>
+                    </span>
+                  ) : (
+                    <span className="cx-search-hit-text cngp-ellipsis">
+                      {hit.before}
+                      <mark>{hit.match}</mark>
+                      {hit.after}
+                    </span>
+                  )}
+                </button>
+              ))}
+            </>
           )}
         </div>
 

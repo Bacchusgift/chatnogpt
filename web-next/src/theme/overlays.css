@@ -536,6 +536,21 @@
   color: var(--cngp-accent);
   font-weight: 600;
 }
+/* 思考伪装开着：结果里不显示命中的那一句，那一行只写多久以前 */
+.cx-search-note {
+  padding: 8px 12px 4px;
+  font-size: 12px;
+  color: var(--cngp-t3);
+}
+.cx-search-hit-text.is-time {
+  font-size: 13px;
+  color: var(--cngp-t2);
+}
+.cx-search-hit-go {
+  margin-left: 10px;
+  font-size: 12px;
+  color: var(--cngp-t3);
+}
 .cx-search-foot {
   display: flex;
   gap: 16px;

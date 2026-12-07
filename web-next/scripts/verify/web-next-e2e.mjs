@@ -2084,7 +2084,7 @@ try {
     await A.mouse.move(700, 832);
     await sleep(300);
 
-    // 搜索结果：最高档下是原文。旧界面这里也没盖住，等拍板，这一轮不改，只记一笔
+    // 搜索结果：最高档下那一行不显示命中的那一句，只写谁说的、哪个会话、多久以前；打开以后用圆孔看。其它档照旧显示那一句
     await A.keyboard.down('Control');
     await A.keyboard.press('p');
     await A.keyboard.up('Control');
@@ -2092,12 +2092,49 @@ try {
     await clickReal(A, '.cx-search-bar .ant-segmented-item', '当前会话', '范围');
     await A.type('.cx-search-input input', '附带一句');
     await until(A, () => document.querySelectorAll('.cx-search-hit').length >= 1, '搜到带图那条', 10000);
-    const hitText = await textOf(A, '.cx-search-hit');
+    // 最高档下结果里不显示命中的那一句：那一行只写哪个会话、谁说的、多久以前
+    const hitCovered = await A.evaluate(() => {
+      const el = document.querySelector('.cx-search-hit');
+      const list = document.querySelector('.cx-search-results');
+      return {
+        row: (el?.innerText ?? '').replace(/\s+/g, ' ').trim(),
+        list: (list?.innerText ?? '').replace(/\s+/g, ' ').trim(),
+        hasMark: !!el?.querySelector('mark'),
+        snippetShown: !!el?.querySelector('.cx-search-hit-text:not(.is-time)'),
+      };
+    });
+    check(
+      !hitCovered.list.includes(CAPTION) && !hitCovered.list.includes('附带一句') && !hitCovered.hasMark && !hitCovered.snippetShown && hitCovered.row.includes(NAME_B) && hitCovered.row.includes('今天'),
+      '最高档下搜索：结果里不显示命中的那一句，那一行只写哪个会话、谁说的、多久以前',
+      hitCovered.row,
+    );
     await shot(A, '67-a-cover-search');
-    await A.keyboard.press('Escape');
+    // 回车打开：跳到那条消息。它还是盖着的，鼠标移上去才用圆孔看得到
+    await A.keyboard.press('Enter');
     await until(A, () => !document.querySelector('.cx-search'), '面板关上');
+    const openedHit = await until(
+      A,
+      cap => {
+        // 滚到眼前的那条：在视口中间附近、带着那张图的消息
+        const el = [...document.querySelectorAll('.cx-msg-own')].find(e => {
+          const r = e.getBoundingClientRect();
+          return r.top > 60 && r.bottom < innerHeight - 80 && (e.querySelector('.cx-real')?.textContent ?? '').includes(cap);
+        });
+        if (!el) return null;
+        const st = el.querySelector('.cx-stack');
+        const r = st.getBoundingClientRect();
+        return { covered: st.classList.contains('is-covered'), plain: (el.innerText ?? '').includes(cap), x: r.left + Math.min(80, r.width / 2), y: r.top + 14 };
+      },
+      '打开以后跳到搜到的那条消息',
+      10000,
+      CAPTION,
+    ).then(h => h.jsonValue());
+    check(openedHit.covered && !openedHit.plain, '打开以后跳到搜到的那条消息：它还是盖着的，不在搜索结果里露出来，也不在这里露出来', JSON.stringify(openedHit));
+    await A.mouse.move(openedHit.x, openedHit.y, { steps: 6 });
+    await until(A, cap => [...document.querySelectorAll('.cx-msg-own.is-reveal, .cx-msg-own .cx-stack.is-reveal')].some(e => (e.querySelector('.cx-real')?.textContent ?? '').includes(cap)), '圆孔亮了', 5000, CAPTION);
+    check(true, '鼠标移上去：圆孔里才是搜到的那一句');
+    await A.mouse.move(700, 832);
     await sleep(300);
-    say(`  （记一笔，这一轮不改）最高档下搜索结果里是原文：${hitText.replace(/\s+/g, ' ').slice(0, 50)}`);
 
     // 编辑自己发过的消息：编辑框里是自己那句的原文（旧界面也是这样，记一笔）
     await hoverBubble(A, 'own', CAPTION);
@@ -2994,6 +3031,17 @@ try {
       '谁是卧底：群里只有 2 个真人时，开局面板出来了，「开始游戏」不可点，面板写着「至少 3 名真人成员才能开局…还差 1 人」',
       (await panelText(A)).slice(0, 150),
     );
+    // 空的群聊有自己的欢迎页：不写「给某某发第一条消息」
+    const roomWelcome = await A.evaluate(() => ({
+      text: (document.querySelector('.cx-welcome.is-room')?.innerText ?? '').replace(/\s+/g, ' '),
+      avatars: document.querySelectorAll('[data-shot="welcome-members"] .ant-avatar').length,
+    }));
+    check(
+      roomWelcome.text.includes('群里还没有消息') && roomWelcome.text.includes('被 @ 或被引用时回应') && !roomWelcome.text.includes('会话会自动创建') && roomWelcome.avatars === 1,
+      '空的群聊有自己的欢迎页：写着群里还没有消息、机器人只在被 @ 或被引用时回应，下面是群里的其他人（这个群里只有乙）',
+      `${roomWelcome.text.slice(0, 60)}｜头像 ${roomWelcome.avatars} 个`,
+    );
+    await shot(A, '86b-a-room-welcome');
 
     const UC = '找出卧底';
     const ucID = await createRoom(UC, '谁是卧底', { openOthers: false });

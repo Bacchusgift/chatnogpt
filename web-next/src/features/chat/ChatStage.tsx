@@ -14,7 +14,7 @@ import {
 import { Welcome } from '@ant-design/x';
 import { greetingWord } from '../../lib/time';
 import { who } from '../../store/who';
-import type { Bot } from '../../store/types';
+import type { Bot, Conv } from '../../store/types';
 import { busyIn } from './processing';
 import { convName } from './display';
 import {
@@ -26,6 +26,7 @@ import { NotifRow } from './MessageParts';
 import { BotProfilePanel } from '../panels/BotProfilePanel';
 import { BotAvatar } from '../ui/BotAvatar';
 import { BotTag } from '../ui/BotTag';
+import { PersonAvatar } from '../ui/PersonAvatar';
 import { PluginDrawer } from '../../compat/host';
 
 // 插件面板（设计稿里以海龟汤为例）连同它的假数据单独打成一个包：只有遇到带面板的会话才下载
@@ -134,21 +135,40 @@ const PROMPTS = [
   { key: 'movie', icon: <VideoCameraOutlined />, label: '推荐一部最近的电影', desc: '吃完火锅可以一起聊的那种' },
 ];
 
-/** 空会话的欢迎页：一句按时段变化的问候 + 几行点一下就能填进输入框的开场白。 */
-function WelcomePage() {
+/**
+ * 空会话的欢迎页：一句按时段变化的问候 + 几行点一下就能填进输入框的开场白。
+ * 空的群聊另有一份说法：不写「给某某发第一条消息」，换成群里有谁、机器人在群里什么时候会回应。
+ */
+function WelcomePage({ conv }: { conv: Conv | null | undefined }) {
   const targetId = app.use(s => s.targetId);
   const notifBanner = app.use(s => s.notifBanner);
   const me = app.use(s => s.me);
   const target = targetId ? who(targetId) : null;
+  const room = conv?.kind === 'room';
+  // 群成员名单是打开会话时另外取的：还没取到就先不放头像
+  const others = room ? (conv.memberIds ?? []).filter(id => id !== me.id) : [];
 
   return (
-    <div className="cx-welcome" data-shot="welcome">
+    <div className={cls('cx-welcome', room && 'is-room')} data-shot="welcome">
       <Welcome
         className="cx-welcome-main"
         variant="borderless"
         title={`${greetingWord()}，${me.nickname}。`}
-        description={target ? `给 ${target.nickname} 发第一条消息，会话会自动创建。` : '在下方选择一个模型，发送第一条消息。'}
+        description={
+          room
+            ? '群里还没有消息。在下面发第一条，大家都看得到；群里的机器人只在被 @ 或被引用时回应。'
+            : target
+              ? `给 ${target.nickname} 发第一条消息，会话会自动创建。`
+              : '在下方选择一个模型，发送第一条消息。'
+        }
       />
+      {room && others.length ? (
+        <div className="cx-welcome-members" data-shot="welcome-members">
+          {others.slice(0, 8).map(id => (
+            <PersonAvatar key={id} id={id} size={40} />
+          ))}
+        </div>
+      ) : null}
       <div className="cx-prompt-list" data-shot="prompts">
         {PROMPTS.map(p => (
           <button key={p.key} type="button" className="cx-prompt" onClick={() => setPrefill(p.label)}>
@@ -240,7 +260,7 @@ export function ChatStage({ isMobile }: { isMobile: boolean }) {
           ) : botChat && bot ? (
             <BotWelcome bot={bot} />
           ) : (
-            <WelcomePage />
+            <WelcomePage conv={conv} />
           )}
         </div>
         <div className="cx-composer-zone" ref={zoneRef}>
