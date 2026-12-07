@@ -361,9 +361,10 @@ func (e *botEngine) abort(convID string, t *botTask, err error) {
 		return
 	}
 	if errors.Is(err, errBotNoModel) && t.kind == botTaskReply {
-		// 它没有能用的模型了（自带的那一个不在名单里，站点又没有默认）：只把思考行收起，不卡着。
-		// 创建者会在设置面板里看到提示和「重新选择」；开场白和进群介绍走下面那条固定文案
-		e.errorEvent(convID, t.botID, "gone")
+		// 它没有能用的模型了（自带的那一个不在名单里，站点又没有默认）：不发消息，思考行收起，不卡着。
+		// 页面上照实说一句「它现在没有可用的模型」（nomodel，谁都看得到的是同一句中性的话）；
+		// 创建者另在设置面板里看到提示和「重新选择」。开场白和进群介绍走下面那条固定文案
+		e.errorEvent(convID, t.botID, "nomodel")
 		return
 	}
 	if t.kind != botTaskReply {
@@ -393,7 +394,8 @@ func modelErrText(err error) string {
 	return err.Error()
 }
 
-// errorEvent 让前端收起这个机器人的“思考中”；reason=unavailable 时顺带提示稍后再试。
+// errorEvent 让前端收起这个机器人的“思考中”，不发消息。
+// reason：gone（它被删除或移出了会话，页面只收起不提示）、unavailable（提示稍后再试）、nomodel（提示它现在没有可用的模型）。
 func (e *botEngine) errorEvent(convID, botID, reason string) {
 	name := ""
 	if bot, ok := e.srv.store.BotByID(botID); ok {

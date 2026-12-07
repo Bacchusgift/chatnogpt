@@ -32,7 +32,7 @@ function defaultLabel() {
   return s.builtinModel ?? '';
 }
 
-/** 删除前的确认里写明有几个机器人在用、删除后它们会变成什么（它就是站点默认时写明它们将不再回复）。 */
+/** 删除前的确认里写明有几个机器人在用、删除后它们会变成什么（之后没有模型可用的，写明它们将不再回复）。 */
 function deleteText(p: Provider) {
   const s = app.get();
   const n = p.botsUsing ?? 0;
@@ -42,8 +42,12 @@ function deleteText(p: Provider) {
       ? `有 ${n} 个机器人在用它，它又是站点默认模型的来源。删除以后这些机器人将不再回复，直到你另外设一个默认模型。确定删除？`
       : '它现在是站点默认模型的来源，删除以后站点就没有默认模型了。确定删除？';
   }
+  if (n === 0) return '确定删除这个供应商？接口地址和密钥一起删掉。';
+  // 站点没有默认模型时，「改用站点默认」就是没有模型可用：照实说
   const name = defaultLabel();
-  return n > 0 ? `有 ${n} 个机器人在用它。删除后它们改用站点默认模型${name ? `（${name}）` : ''}。确定删除？` : '确定删除这个供应商？接口地址和密钥一起删掉。';
+  return name
+    ? `有 ${n} 个机器人在用它。删除后它们改用站点默认模型（${name}）。确定删除？`
+    : `有 ${n} 个机器人在用它，站点现在又没有默认模型。删除以后这些机器人将不再回复，直到你设一个默认模型。确定删除？`;
 }
 
 function elapsed(ms?: number) {
@@ -76,13 +80,10 @@ function ProviderCard({ p, onEdit }: { p: Provider; onEdit: (id: string) => void
     setRemoving(true);
     try {
       const r = await deleteProvider(p.id);
-      if (r.wasDefault) {
-        message.warning(r.defaultless > 0 ? `已删除。${r.defaultless} 个机器人现在没有模型可用，直到你另设一个默认模型` : '已删除。站点现在没有默认模型了');
-      } else if (r.moved > 0) {
-        message.success(`已删除。${r.moved} 个机器人改用了站点默认模型`);
-      } else {
-        message.success('已删除');
-      }
+      // 有机器人因此没有模型可用最要紧，先说它；其次才是「改用了站点默认」
+      if (r.defaultless > 0) message.warning(`已删除。${r.defaultless} 个机器人现在没有模型可用，直到你另设一个默认模型`);
+      else if (r.moved > 0) message.success(`已删除。${r.moved} 个机器人改用了站点默认模型`);
+      else message.success('已删除');
     } catch (e) {
       message.error(errMsg(e));
     } finally {

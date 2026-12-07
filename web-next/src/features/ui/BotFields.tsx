@@ -8,6 +8,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Input, Segmented, Select } from 'antd';
 import { app } from '../../store/app';
 import { modelLabel } from '../../store/real/format';
+import { refreshBots } from '../../store/real/bots';
+import { refreshProviders } from '../../store/real/providers';
 import { BOT_VISIBILITY, modelPickOf, parseModelPick, type Bot } from '../../store/types';
 import { BOT_AVATARS, DEFAULT_BOT_AVATAR } from '../../assets/avatars';
 import { BotAvatar } from './BotAvatar';
@@ -86,6 +88,13 @@ function ModelField({ value, current, error, onChange, repickAt }: { value: stri
   const ref = useRef<React.ComponentRef<typeof Select>>(null);
   const [forcedOpen, setForcedOpen] = useState(false);
 
+  // 每次画出来都对一遍供应商和名册：管理员刚添加（或者刚取消共享）的供应商、刚设的站点默认，
+  // 已经登录着的别人不用刷新页面就选得到
+  useEffect(() => {
+    void refreshProviders();
+    void refreshBots();
+  }, []);
+
   useEffect(() => {
     if (!repickAt) return;
     ref.current?.nativeElement?.scrollIntoView({ block: 'center', behavior: 'smooth' });
@@ -103,7 +112,9 @@ function ModelField({ value, current, error, onChange, repickAt }: { value: stri
   const defaultName = modelName || DEFAULT_MODEL_NAME;
   const options = [
     ...(hasDefault ? [{ label: '站点', options: [{ value: '', label: `站点默认（${defaultName}）` }] }] : []),
-    ...(value && !known ? [{ label: '正在用的', options: [{ value, label: current || '正在用的模型' }] }] : []),
+    // 它带着的那个模型已经不在能选的范围里了（被移出名单、供应商取消了共享）：也列一项，照旧显示它正在用的。
+    // 写它自己的模型名：这时后端给的 model_name 是「本地模型」（它现在一个能用的都没有），不是它原来那一个
+    ...(value && !known ? [{ label: '正在用的', options: [{ value, label: parseModelPick(value)?.modelId || current || '正在用的模型' }] }] : []),
     ...groups,
   ];
 
@@ -127,7 +138,7 @@ function ModelField({ value, current, error, onChange, repickAt }: { value: stri
           if (!open) setForcedOpen(false);
         }}
       />
-      <div className="cx-field-desc">
+      <div className="cx-field-desc" data-shot="bot-model-desc">
         {hasDefault ? `不选就用站点默认（${defaultName}）。地址和密钥由站点保管。` : '这个站点还没有默认模型，要选一个。地址和密钥由站点保管。'}
       </div>
       {error ? <div className="cx-field-error">{error}</div> : null}

@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -39,7 +40,7 @@ type fakeGateway struct {
 	otherHits   int
 	latency     time.Duration // 生成回得这么慢
 	modelsDelay time.Duration // /models 拖这么久才回
-	echoKey     bool          // /models 回 401，并把请求头里那把密钥原样回显在报错里
+	echoKey     bool          // 回 401，并把请求头里那把密钥原样回显在报错里（/models 和 chat/completions 都是）
 	redirect    string        // /models 跳转到这个地址
 }
 
@@ -95,7 +96,14 @@ func newFakeGateway(t *testing.T, key string, models ...string) *fakeGateway {
 			latency := g.latency
 			g.mu.Unlock()
 			if req.Auth != "Bearer "+g.key {
+				g.mu.Lock()
+				echo := g.echoKey
+				g.mu.Unlock()
 				w.WriteHeader(http.StatusUnauthorized)
+				if echo {
+					_, _ = fmt.Fprintf(w, `{"error":{"message":"Incorrect API key provided: %s"}}`, strings.TrimPrefix(req.Auth, "Bearer "))
+					return
+				}
 				_, _ = w.Write([]byte(`{"error":{"message":"Incorrect API key provided"}}`))
 				return
 			}
@@ -882,7 +890,30 @@ func TestBotModelUnavailableFallsBack(t *testing.T) {
 		t.Fatalf("取消默认：%d %v", code, out)
 	}
 	env.tick()
+	// 页面靠这一条把思考行收起来，照实说一句「它现在没有可用的模型」：bot_error，reason = nomodel，不发消息
+	wa := wsDial(t, ts, convID, adminTok)
+	defer wa.conn.Close()
 	env.send(adminTok, convID, "这一句没人回", "")
+	sawNoModel := false
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline) && !sawNoModel; {
+		ev, ok := readEventWithin(t, wa, 5*time.Second)
+		if !ok {
+			break
+		}
+		if ev["type"] == "msg" && ev["sender_id"] == botID {
+			t.Fatalf("没有可用模型时不该有回复：%v", ev)
+		}
+		if ev["type"] != "bot_error" {
+			continue
+		}
+		if ev["sender_id"] != botID || ev["conv_id"] != convID || ev["reason"] != "nomodel" {
+			t.Fatalf("没有可用模型时的 bot_error = %v", ev)
+		}
+		sawNoModel = true
+	}
+	if !sawNoModel {
+		t.Fatal("没有可用模型的时候没有发出 bot_error（页面上的思考行收不起来）")
+	}
 	if !env.srv.bots.waitIdle(5 * time.Second) {
 		t.Fatal("没有可用模型的时候机器人回复器卡住了")
 	}
@@ -936,8 +967,8 @@ func TestProviderDeleteMovesBotsToDefault(t *testing.T) {
 		t.Fatalf("bots_using = %v", p["bots_using"])
 	}
 
-	// 删网关乙：自带它的那个机器人改用站点默认
-	if code, out := doJSON(t, "DELETE", ts.URL+"/api/providers/"+p2, adminTok, nil); code != http.StatusOK || out["bots_moved"] != float64(1) || out["has_default"] != true {
+	// 删网关乙：自带它的那个机器人改用站点默认（站点有默认，没有一个机器人因此没有模型）
+	if code, out := doJSON(t, "DELETE", ts.URL+"/api/providers/"+p2, adminTok, nil); code != http.StatusOK || out["bots_moved"] != float64(1) || out["defaultless"] != float64(0) || out["has_default"] != true {
 		t.Fatalf("删除网关乙：%d %v", code, out)
 	}
 	_, out := doJSON(t, "GET", ts.URL+"/api/bots", adminTok, nil)
@@ -954,9 +985,29 @@ func TestProviderDeleteMovesBotsToDefault(t *testing.T) {
 	if p := findProvider(t, env.adminList(adminTok), "网关甲"); p["bots_using"] != float64(2) {
 		t.Fatalf("删了网关乙以后 bots_using = %v", p["bots_using"])
 	}
+	// 删的不是站点默认那一个、可站点这时没有默认：自带它模型的机器人「改用默认」就没有模型可用了，回里要写明（defaultless）
+	gw3 := newFakeGateway(t, keyA, "m-a")
+	p3 := findProvider(t, env.addProvider(adminTok, map[string]any{"name": "网关丙", "base_url": gw3.url(), "api_key": keyA, "models": []map[string]any{{"id": "m-a"}}}), "网关丙")["id"].(string)
+	if code, out := doJSON(t, "DELETE", ts.URL+"/api/providers/default", adminTok, nil); code != http.StatusOK || out["has_default"] != false {
+		t.Fatalf("取消默认：%d %v", code, out)
+	}
+	_, own3 := env.createBot(adminTok, map[string]any{"name": "自带网关丙的机器人", "provider_id": p3, "model": "m-a"})
+	if code, out := doJSON(t, "DELETE", ts.URL+"/api/providers/"+p3, adminTok, nil); code != http.StatusOK || out["bots_moved"] != float64(1) || out["was_default"] != false || out["defaultless"] != float64(1) || out["has_default"] != false {
+		t.Fatalf("没有默认时删除网关丙：%d %v", code, out)
+	}
+	own3ID, own3Conv := botIDOf(own3), convIDOf(own3)
+	env.tick()
+	env.send(adminTok, own3Conv, "没人回的了", "")
+	if !env.srv.bots.waitIdle(5*time.Second) || len(contentsOf(env.history(adminTok, own3Conv), own3ID)) != 0 {
+		t.Fatal("没有默认时删掉供应商：自带它模型的机器人回复不了，但也不卡住")
+	}
+	// 默认设回网关甲
+	if code, out := doJSON(t, "PUT", ts.URL+"/api/providers/default", adminTok, map[string]any{"provider_id": p1, "model": "only-model"}); code != http.StatusOK || out["has_default"] != true {
+		t.Fatalf("设回默认：%d %v", code, out)
+	}
 	// 删的是站点默认那一个（网关甲）：默认跟着没了，不会自动挪给别人；
-	// 没带模型的机器人回复不了、也不卡住；这时不选模型建不了新的
-	if code, out := doJSON(t, "DELETE", ts.URL+"/api/providers/"+p1, adminTok, nil); code != http.StatusOK || out["has_default"] != false || out["bots_moved"] != float64(0) || out["was_default"] != true || out["defaultless"] != float64(2) {
+	// 没带模型的 3 个机器人（一直没带的、网关乙和网关丙删掉以后改用默认的）回复不了、也不卡住；这时不选模型建不了新的
+	if code, out := doJSON(t, "DELETE", ts.URL+"/api/providers/"+p1, adminTok, nil); code != http.StatusOK || out["has_default"] != false || out["bots_moved"] != float64(0) || out["was_default"] != true || out["defaultless"] != float64(3) {
 		t.Fatalf("删除网关甲：%d %v", code, out)
 	}
 	if _, has := env.st.DefaultModel(); has {
@@ -1044,6 +1095,13 @@ func TestBuiltinLLMCoexistsWithProviders(t *testing.T) {
 	}
 	if replies := env.ask(adminTok, convIDOf(plain), botIDOf(plain), "第三回"); len(replies) != 3 || !strings.Contains(replies[2], "这是机器人的回复") {
 		t.Fatalf("取消默认以后应该回到 llm.json：%v", replies)
+	}
+	// 删掉这个供应商（它带着一个自带它模型的机器人）：llm.json 接着当默认，没有一个机器人因此没有模型
+	if code, out := doJSON(t, "DELETE", ts.URL+"/api/providers/"+gwID.(string), adminTok, nil); code != http.StatusOK || out["bots_moved"] != float64(1) || out["defaultless"] != float64(0) || out["has_default"] != true {
+		t.Fatalf("有 llm.json 时删除供应商：%d %v", code, out)
+	}
+	if replies := env.ask(adminTok, convIDOf(own), botIDOf(own), "你还在吧"); len(replies) != 2 || !strings.Contains(replies[1], "这是机器人的回复") {
+		t.Fatalf("删了供应商以后自带它模型的机器人回到 llm.json：%v", replies)
 	}
 }
 
@@ -1244,5 +1302,65 @@ func TestRedactKey(t *testing.T) {
 		if got := redactKey(c.text, c.key); got != c.want {
 			t.Errorf("redactKey(%q, %q) = %q，要的是 %q", c.text, c.key, got, c.want)
 		}
+	}
+}
+
+// ---- 日志 ----
+
+// 日志里不能出现密钥，也不写接口地址：拉模型、测试连接、保存、机器人回复（失败和成功）、设默认、删除各走一遍，
+// 把这一段的日志原文接出来找。对方故意把密钥回显在报错里。日志里只有供应商的名称和模型个数。
+func TestProviderLogsNoKey(t *testing.T) {
+	env := newProviderEnv(t)
+	ts := env.ts
+	adminTok := firstAdmin(env, "first-user", "测试甲")
+	const wrong = "sk-test-wrong-0009"
+	gw := newFakeGateway(t, keyB, "only-model")
+	var buf bytes.Buffer
+	prev := log.Writer()
+	log.SetOutput(&buf)
+	defer log.SetOutput(prev)
+
+	gw.setEchoKey(true)
+	for _, path := range []string{"fetch-models", "test"} {
+		if code, out := doJSON(t, "POST", ts.URL+"/api/providers/"+path, adminTok, map[string]any{"base_url": gw.url(), "api_key": wrong}); code != http.StatusOK || out["ok"] != false {
+			t.Fatalf("%s：%d %v", path, code, out)
+		}
+	}
+	// 先存一把错的密钥：机器人回复时网关回 401（报错里带着这把密钥），这一条失败会写日志
+	out := env.addProvider(adminTok, map[string]any{"name": "网关甲", "base_url": gw.url(), "api_key": wrong, "models": []map[string]any{{"id": "only-model"}}})
+	p1 := findProvider(t, out, "网关甲")["id"].(string)
+	_, created := env.createBot(adminTok, map[string]any{"name": "用错密钥的机器人"})
+	botID, convID := botIDOf(created), convIDOf(created)
+	env.ask(adminTok, convID, botID, "密钥是错的")
+	gw.setEchoKey(false)
+	if code, out := doJSON(t, "POST", ts.URL+"/api/providers/test", adminTok, map[string]any{"base_url": gw.url(), "api_key": keyB}); code != http.StatusOK || out["ok"] != true {
+		t.Fatalf("用对的密钥测试连接：%d %v", code, out)
+	}
+	// 改对密钥以后照常回复；设默认、取消默认、删除也都写日志
+	if code, out := doJSON(t, "PATCH", ts.URL+"/api/providers/"+p1, adminTok, map[string]any{"api_key": keyB}); code != http.StatusOK {
+		t.Fatalf("改密钥：%d %v", code, out)
+	}
+	if replies := env.ask(adminTok, convID, botID, "密钥改对了"); len(replies) != 1 || !strings.Contains(replies[0], "only-model") {
+		t.Fatalf("改对密钥以后应该回复：%v", replies)
+	}
+	if code, out := doJSON(t, "PUT", ts.URL+"/api/providers/default", adminTok, map[string]any{"provider_id": p1, "model": "only-model"}); code != http.StatusOK {
+		t.Fatalf("设默认：%d %v", code, out)
+	}
+	if code, out := doJSON(t, "DELETE", ts.URL+"/api/providers/default", adminTok, nil); code != http.StatusOK {
+		t.Fatalf("取消默认：%d %v", code, out)
+	}
+	if code, out := doJSON(t, "DELETE", ts.URL+"/api/providers/"+p1, adminTok, nil); code != http.StatusOK {
+		t.Fatalf("删除供应商：%d %v", code, out)
+	}
+	raw := buf.String()
+	assertNoSecret(t, raw, "这一段的日志", keyA, keyB, wrong, gw.ts.URL)
+	for _, want := range []string{"model provider 网关甲: 1 model(s) saved", "default model: 网关甲 / only-model", "model provider 网关甲 removed", "default model cleared", "model provider probe ok"} {
+		if !strings.Contains(raw, want) {
+			t.Errorf("日志里应当有 %q。日志：\n%s", want, raw)
+		}
+	}
+	// 机器人回复失败的那一条也在（只写最后一段原因，没有地址、没有那边的原文）
+	if !strings.Contains(raw, "bot "+botID+" in "+convID+": ") {
+		t.Errorf("日志里应当有机器人回复失败的那一条。日志：\n%s", raw)
 	}
 }

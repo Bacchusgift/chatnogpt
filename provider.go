@@ -919,20 +919,27 @@ func (s *server) handleProviderDelete(w http.ResponseWriter, r *http.Request, id
 		writeErr(w, http.StatusNotFound, ErrNotFound)
 		return
 	}
-	// 自带它的机器人会改用站点默认（bots_moved）；它要是站点默认，靠默认的那些机器人之后就没有模型了（defaultless）
+	// 自带它的模型的机器人会改用站点默认（bots_moved）。
+	// 删完以后没有模型可用的机器人（defaultless）：站点接下来没有默认模型时（管理员设的默认不是它，llm.json 也不在），
+	// 它就是默认的话靠默认的那些全算，再加上自带它模型的——它们「改用默认」，可默认已经没有了。
+	// 页面据此说清楚「删除以后变成什么」（还有默认的写「改用站点默认模型」，没有的写「将不再回复」）
 	moved := s.store.BotsUsingProvider(id)
 	def, hasDef := s.store.DefaultModel()
 	wasDefault := hasDef && def.ProviderID == id
+	stillDefault := (hasDef && !wasDefault) || s.llm.Enabled()
 	defaultless := 0
-	if wasDefault {
-		defaultless = s.store.BotsWithoutModel()
+	if !stillDefault {
+		if wasDefault {
+			defaultless = s.store.BotsWithoutModel()
+		}
+		defaultless += moved
 	}
 	if err := s.store.DeleteProvider(id); err != nil {
 		writeErr(w, http.StatusInternalServerError, errors.New("没有删除成功，请稍后再试"))
 		return
 	}
 	s.providersChanged()
-	log.Printf("model provider %s removed (%d bot(s) fall back to the default model)", p.Name, moved)
+	log.Printf("model provider %s removed (%d bot(s) fall back to the default model, %d left without one)", p.Name, moved, defaultless)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok": true, "bots_moved": moved, "was_default": wasDefault, "defaultless": defaultless, "has_default": s.hasDefaultModel(),
 	})

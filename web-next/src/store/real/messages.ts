@@ -504,8 +504,10 @@ function onBotError(convId: string, ev: WsEvent) {
   // 它这一轮没生成出来：思考行收起（排着的不受影响）
   playerFailed(convId, sender);
   app.set(s => (s.typingIn.includes(sender) ? { typingIn: s.typingIn.filter(id => id !== sender) } : {}));
-  // gone = 机器人被删除或移出了会话，那时只收起不提示
-  if (ev.reason !== 'gone') toast.info('模型暂时没有回应，请稍后再试');
+  // gone = 机器人被删除或移出了会话，那时只收起不提示；
+  // nomodel = 它现在没有能用的模型（自带的那个被移出了名单，站点也没有默认模型）：照实说一句，谁都看到同一句，不引导谁去配置
+  if (ev.reason === 'nomodel') toast.info('它现在没有可用的模型，暂时不能回复');
+  else if (ev.reason !== 'gone') toast.info('模型暂时没有回应，请稍后再试');
 }
 
 // ---------- 发送 ----------
