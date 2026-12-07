@@ -367,6 +367,27 @@ func TestProviderAdmins(t *testing.T) {
 		t.Fatal("名单里没有的账号不是管理员")
 	}
 
+	// 界面上注册的账号（/api/register 带模型名称）：中文名在内部另有一个 slug 当 username，登录时填的是模型名称。
+	// CHATNOGPT_ADMINS 里写的是登录时填的那个名字，或者用户 id
+	_, uiReg := doJSON(t, "POST", ts.URL+"/api/register", "", map[string]any{"name": "管理员丙", "password": "password123"})
+	uiTok, _ := uiReg["token"].(string)
+	uiID, _ := uiReg["user"].(map[string]any)["id"].(string)
+	if uiTok == "" || uiID == "" || me(uiTok) {
+		t.Fatalf("界面上注册的账号：%v", uiReg)
+	}
+	t.Setenv("CHATNOGPT_ADMINS", "管理员丙")
+	if !me(uiTok) || me(firstTok) || me(secondTok) {
+		t.Fatalf("CHATNOGPT_ADMINS 里写模型名称：新账号=%v，原来的两个=%v %v", me(uiTok), me(firstTok), me(secondTok))
+	}
+	t.Setenv("CHATNOGPT_ADMINS", " 管理员丙,second-user")
+	if !me(uiTok) || !me(secondTok) || me(firstTok) {
+		t.Fatalf("名单里两个，逗号两边可以有空格：%v %v %v", me(uiTok), me(secondTok), me(firstTok))
+	}
+	t.Setenv("CHATNOGPT_ADMINS", uiID)
+	if !me(uiTok) || me(firstTok) || me(secondTok) {
+		t.Fatal("写用户 id 也认")
+	}
+
 	// 管理员和机器人的 owner 是两回事：管理员改不了别人的机器人（当成不存在）
 	t.Setenv("CHATNOGPT_ADMINS", "first-user")
 	gw := newFakeGateway(t, keyA, "only-model")

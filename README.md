@@ -162,7 +162,7 @@ chatnogpt -db-dsn "..." -migrate-from data/data.json
 **模型供应商（在界面里配，v2.8.0 起）**
 
 1. 管理员打开「个人设置 → 模型供应商 → 添加供应商」。管理员是环境变量 `CHATNOGPT_ADMINS` 里列出的账号
-   （逗号分隔的登录名或用户 id）；没配时最早注册的账号是管理员。
+   （逗号分隔：登录时填的模型名称，或者用户 id）；没配时最早注册的账号是管理员。
 2. 填名称、接口地址（OpenAI 兼容，一般以 `/v1` 结尾）、API 密钥，点「获取模型」勾上要用的（也能手动添加），保存。
    「测试连接」在密钥旁边。「高级」里是同时生成数（默认 1）、超时（默认 120 秒）、额外请求参数。
 3. 建机器人和机器人设置里「模型」可以选：不选就用站点默认，站点没有默认模型时必须选。管理员看得到全部供应商，
@@ -380,7 +380,7 @@ WorkingDirectory=/opt/chatnogpt
 ExecStart=/opt/chatnogpt/chatnogpt -addr 127.0.0.1:8080 -data /opt/chatnogpt/data -open=false
 Restart=always
 RestartSec=3
-# 谁是管理员（能添加模型供应商）：逗号分隔的登录名或用户 id。不写就是最早注册的账号。改了要 daemon-reload 并重启
+# 谁是管理员（能添加模型供应商）：逗号分隔，写登录时填的模型名称或用户 id。不写就是最早注册的账号。改了要 daemon-reload 并重启
 Environment=CHATNOGPT_ADMINS=
 
 [Install]

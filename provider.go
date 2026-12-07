@@ -111,7 +111,7 @@ func (p *Provider) config(model string) *llmConfig {
 
 // ---- 管理员 ----
 
-// adminList CHATNOGPT_ADMINS 里列的账号（逗号分隔）：登录名（不分大小写）和用户 id 都认。
+// adminList CHATNOGPT_ADMINS 里列的账号（逗号分隔）：登录时填的名字（不分大小写）和用户 id 都认。
 // 每次现读环境变量：改了它不用重启。
 func adminList() (names, ids map[string]bool) {
 	names, ids = map[string]bool{}, map[string]bool{}
@@ -128,13 +128,16 @@ func adminList() (names, ids map[string]bool) {
 
 // isAdmin 这个人是不是管理员：CHATNOGPT_ADMINS 列了的账号；没配这个变量时，最早注册的账号是管理员。
 // 每次现算，不在启动时定死。机器人的 owner 和管理员是两回事：谁建的机器人归谁改，管理员不因此能改别人的机器人。
+//
+// 「登录时填的名字」是界面上注册时起的那个模型名称（Nickname）：中文名（「测试甲」）在内部另有一个 slug 当 Username
+// （u-xxxx），登录时填的是模型名称，所以名单里写的也该是它。Username 也认，兼容直接写 slug 的。
 func (s *server) isAdmin(u *User) bool {
 	if u == nil || u.IsBot {
 		return false
 	}
 	names, ids := adminList()
 	if len(names) > 0 {
-		return ids[u.ID] || names[strings.ToLower(u.Username)]
+		return ids[u.ID] || names[strings.ToLower(u.Username)] || names[strings.ToLower(u.Nickname)]
 	}
 	first := s.store.EarliestUser()
 	return first != nil && first.ID == u.ID

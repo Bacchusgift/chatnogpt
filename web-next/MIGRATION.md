@@ -978,7 +978,8 @@ CHATNOGPT_E2E_NEXT=1 go test -timeout 30m -run TestWebNextEndToEnd .  # 在仓�
 
 ### 11.1 谁是管理员
 
-- `CHATNOGPT_ADMINS`：环境变量，逗号分隔的登录名或用户 id（登录名不分大小写）。每次请求现读，改了不用重启。
+- `CHATNOGPT_ADMINS`：环境变量，逗号分隔：登录时填的名字或用户 id（不分大小写）。每次请求现读，改了不用重启。
+  「登录时填的名字」就是注册时起的模型名称（`nickname`）：中文名在内部另有一个 slug 当 `username`（`u-xxxx`），名单里不写那个。
 - 没配这个变量时，最早注册的账号是管理员。先后按 `created_at` → `signup_seq` → `id` 排：`created_at` 只记到秒，
   同一秒注册的靠 `signup_seq` 分先后（数据库里是自增列；文件模式是用户上的一项，v2.8.0 以前的账号都是 0）。
 - `/api/me` 多回一项 `is_admin`。

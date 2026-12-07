@@ -4679,22 +4679,49 @@ try {
       if (facts.rect) {
         const dpr = await Q.evaluate(() => devicePixelRatio);
         const clip = { x: Math.max(0, facts.rect.x), y: Math.max(0, facts.rect.y), width: facts.rect.w, height: Math.min(facts.rect.h, facts.vh - Math.max(0, facts.rect.y)) };
-        const before = await Q.screenshot({ clip });
-        await Q.evaluate(() => {
-          const o = document.createElement('div');
-          o.id = '__underlay';
-          o.style.cssText = 'position:fixed;inset:0;z-index:900;background:#ff00ff;pointer-events:none';
-          document.body.appendChild(o);
-        });
-        await sleep(400);
-        const after = await Q.screenshot({ clip });
-        await Q.evaluate(() => document.getElementById('__underlay')?.remove());
         const rect = { x0: clip.x * dpr, y0: clip.y * dpr, x1: (clip.x + clip.width) * dpr, y1: (clip.y + clip.height) * dpr };
-        const a = readPNG(before);
-        const b = readPNG(after);
-        const leak = changedRatio(a, b, rect);
-        const glow = colorfulRatio(a, rect);
-        check(leak < 0.005, '手机抽屉不透底：底下铺一块洋红色，抽屉这一块的截图一点没变', `${(leak * 100).toFixed(2)}% 的像素变了`);
+        const underlay = on =>
+          Q.evaluate(on => {
+            document.getElementById('__underlay')?.remove();
+            if (!on) return;
+            const o = document.createElement('div');
+            o.id = '__underlay';
+            o.style.cssText = 'position:fixed;inset:0;z-index:900;background:#ff00ff;pointer-events:none';
+            document.body.appendChild(o);
+          }, on);
+        // 三帧：没垫（a）→ 垫了洋红（b）→ 又撤掉（c）。抽屉不透底时三帧一模一样。
+        // a 和 c 不一样，说明这几百毫秒里抽屉自己的内容动了（慢的后端上列表、头像还在到）——这一回比不出来，隔一下再比；
+        // a 和 c 一样、b 和它们不一样，才是真漏了底
+        let leak = null;
+        const tried = [];
+        for (let attempt = 0; attempt < 4 && leak === null; attempt++) {
+          const a = readPNG(await Q.screenshot({ clip }));
+          await underlay(true);
+          await sleep(400);
+          const b = readPNG(await Q.screenshot({ clip }));
+          await underlay(false);
+          await sleep(400);
+          const c = readPNG(await Q.screenshot({ clip }));
+          const ab = changedRatio(a, b, rect);
+          const ac = changedRatio(a, c, rect);
+          tried.push(`${(ab * 100).toFixed(2)}%／前后自己动了 ${(ac * 100).toFixed(2)}%`);
+          if (ac < 0.005) leak = ab;
+          else await sleep(800);
+        }
+        if (leak === null || leak >= 0.005) {
+          // 没比成或者真漏了：把三帧留下来，看是哪里在变
+          await underlay(false);
+          const a = await Q.screenshot({ clip });
+          await underlay(true);
+          await sleep(400);
+          const b = await Q.screenshot({ clip });
+          await underlay(false);
+          fs.writeFileSync(path.join(SHOTS, '99-leak-a.png'), a);
+          fs.writeFileSync(path.join(SHOTS, '99-leak-b.png'), b);
+          say(`  （三帧里的两帧留在 99-leak-a.png（没垫）和 99-leak-b.png（垫了洋红））`);
+        }
+        check(leak !== null && leak < 0.005, '手机抽屉不透底：底下铺一块洋红色，抽屉这一块的截图一点没变', `${leak === null ? '比了四回，抽屉里的内容一直在动，没比成' : `${(leak * 100).toFixed(2)}% 的像素变了`}（各回：${tried.join('；')}）`);
+        const glow = colorfulRatio(readPNG(await Q.screenshot({ clip })), rect);
         check(glow > 0.02, '手机抽屉里有壁纸的光晕（带颜色的像素占一定比例）', `${(glow * 100).toFixed(1)}%`);
       }
     }
