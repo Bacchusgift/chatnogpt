@@ -6,7 +6,7 @@
 const { app, ipcMain, nativeTheme } = require('electron');
 const { EventEmitter } = require('events');
 const path = require('path');
-const { BRAND, DEFAULT_URL, FONT_STACK, paths, resolveURL } = require('./config');
+const { BRAND, DEFAULT_URL, FONT_STACK, WINDOWS_APP_ID, paths, resolveURL } = require('./config');
 const { resolveShell } = require('./platform');
 const { applyShell, createMainWindow } = require('./main-window');
 const { splashPageURL } = require('./pages');
@@ -38,6 +38,8 @@ function boot({ url = resolveURL(), material = process.env.CHATNOGPT_MATERIAL ||
   }
 
   const state = { win: null, loader: null, splash: null, splashCovering: false, tray: null, quitting: false };
+  // 通知横幅上要显示“ChatNoGPT”和它的图标，靠的是这个标识（见 config.js）
+  if (process.platform === 'win32') app.setAppUserModelId(WINDOWS_APP_ID);
   const indicator = createIndicator();
   const currentShell = () => resolveShell({ reducedTransparency: nativeTheme.prefersReducedTransparency, override: material });
   let shell = currentShell();

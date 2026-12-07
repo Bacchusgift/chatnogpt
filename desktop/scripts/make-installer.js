@@ -18,12 +18,13 @@ const path = require('path');
 
 const ROOT = path.join(__dirname, '..');
 const pkg = require('../package.json');
+const { WINDOWS_APP_ID } = require('../lib/config');
 const NAME = pkg.productName;
 const VERSION = pkg.version;
 const DIST = path.join(ROOT, 'dist');
 const STAGING = path.join(DIST, 'installer-staging');
 const TEMPLATE_DIR = path.join(ROOT, 'installer');
-const SCRIPTS = ['chatnogpt-setup.cmd', 'chatnogpt-setup.ps1', 'chatnogpt-uninstall.cmd', 'chatnogpt-uninstall.ps1'];
+const SCRIPTS = ['chatnogpt-setup.cmd', 'chatnogpt-setup.ps1', 'chatnogpt-uninstall.cmd', 'chatnogpt-uninstall.ps1', 'set-shortcut-appid.ps1'];
 
 if (process.platform !== 'win32') {
   console.error(`安装包只能在 Windows 上做，这台电脑是 ${process.platform}。`);
@@ -43,7 +44,10 @@ const crlf = text => text.replace(/\r?\n/g, '\r\n');
 fs.rmSync(STAGING, { recursive: true, force: true });
 fs.mkdirSync(STAGING, { recursive: true });
 for (const file of SCRIPTS) {
-  const text = crlf(fs.readFileSync(path.join(TEMPLATE_DIR, file), 'utf8').replace(/\{\{VERSION\}\}/g, VERSION).replace(/\{\{NAME\}\}/g, NAME));
+  const text = crlf(fs.readFileSync(path.join(TEMPLATE_DIR, file), 'utf8')
+    .replace(/\{\{VERSION\}\}/g, VERSION)
+    .replace(/\{\{NAME\}\}/g, NAME)
+    .replace(/\{\{APP_ID\}\}/g, WINDOWS_APP_ID));
   if (file.endsWith('.ps1')) fs.writeFileSync(path.join(STAGING, file), '\uFEFF' + text, 'utf8');
   else fs.writeFileSync(path.join(STAGING, file), text, 'latin1');
 }

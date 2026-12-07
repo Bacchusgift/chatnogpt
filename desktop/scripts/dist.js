@@ -16,10 +16,11 @@ const packager = require('electron-packager');
 
 const ROOT = path.join(__dirname, '..');
 const pkg = require('../package.json');
+const { BUNDLE_ID } = require('../lib/config');
 
 const TARGETS = {
   win: { platform: 'win32', arch: 'x64', icon: 'icon.ico', title: 'Windows 便携版（x64）', folder: 'win32-x64', archive: 'win32-x64' },
-  mac: { platform: 'darwin', arch: 'universal', icon: 'icon.icns', title: 'macOS 通用二进制', appBundleId: 'cn.autowired.chatnogpt', folder: 'darwin-universal', archive: 'macos-universal' },
+  mac: { platform: 'darwin', arch: 'universal', icon: 'icon.icns', title: 'macOS 通用二进制', appBundleId: BUNDLE_ID, folder: 'darwin-universal', archive: 'macos-universal' },
 };
 
 // 不进安装包的东西：构建产物、验收脚本、生成图标和做安装包的脚本、安装包用的脚本、写给前端看的约定文档，

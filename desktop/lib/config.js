@@ -37,4 +37,12 @@ const paths = {
   preload: path.join(__dirname, '..', 'preload.js'),
 };
 
-module.exports = { DEFAULT_URL, resolveURL, BRAND, FONT_STACK, paths };
+// macOS 程序包的标识
+const BUNDLE_ID = 'cn.autowired.chatnogpt';
+
+// Windows 上程序发通知时带着的应用标识。系统靠它在开始菜单里找到对应的快捷方式，
+// 通知横幅上才显示得出程序的名字和图标；找不到时横幅上就只写这一串。
+// 安装包建开始菜单的快捷方式时写的是同一个标识（installer/chatnogpt-setup.ps1）。
+const WINDOWS_APP_ID = 'ChatNoGPT.Desktop';
+
+module.exports = { DEFAULT_URL, resolveURL, BRAND, FONT_STACK, paths, BUNDLE_ID, WINDOWS_APP_ID };
