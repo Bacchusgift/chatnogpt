@@ -1360,13 +1360,29 @@ try {
     await A.keyboard.press('Escape');
     await sleep(400);
     await A.keyboard.press('Escape');
-    await until(A, () => !document.querySelector('.cx-members'), '群成员抽屉关掉', 5000).catch(() => undefined);
-    await until(A, () => ![...document.querySelectorAll('.ant-drawer')].some(d => d.getClientRects().length > 0), '群成员抽屉的动画走完', 5000).catch(() => undefined);
+    // 冷启动（机器刚醒、第一次跑）时抽屉的退出动画能超过五秒，这里的等待放宽到十五秒
+    await until(A, () => !document.querySelector('.cx-members'), '群成员抽屉关掉', 15000).catch(() => undefined);
+    await until(A, () => ![...document.querySelectorAll('.ant-drawer')].some(d => d.getClientRects().length > 0), '群成员抽屉的动画走完', 15000).catch(() => undefined);
     // 抽屉退出时有时把焦点留在它自己的关闭按钮上（那棵树已经藏起来了）：真键盘事件全落在别处，一个字也进不了输入框。
     // 等焦点离开抽屉那棵树，再把输入框点回来、确认拿到焦点，才往下打字
-    await until(A, () => !document.activeElement?.closest('.ant-drawer'), '焦点从抽屉里出来', 5000).catch(() => undefined);
-    await A.focus(inputOf(A));
-    await until(A, sel => document.activeElement === document.querySelector(sel), '输入框拿到焦点', 3000, inputOf(A)).catch(() => undefined);
+    await until(A, () => !document.activeElement?.closest('.ant-drawer'), '焦点从抽屉里出来', 15000).catch(() => undefined);
+    /** 把焦点真正放进输入框：focus 不奏效（焦点陷阱还扣着关闭按钮）就用真鼠标点一下，直到确认拿到焦点 */
+    const focusComposer = async () => {
+      for (let i = 0; i < 30; i++) {
+        await A.focus(inputOf(A)).catch(() => undefined);
+        if (await A.evaluate(sel => document.activeElement === document.querySelector(sel), inputOf(A))) return true;
+        const pt = await A.evaluate(sel => {
+          const el = document.querySelector(sel);
+          if (!el) return null;
+          const r = el.getBoundingClientRect();
+          return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+        }, inputOf(A));
+        if (pt) await A.mouse.click(pt.x, pt.y).catch(() => undefined);
+        await sleep(200);
+      }
+      return false;
+    };
+    await focusComposer();
     await sleep(300);
 
     /** 候选面板里现在高亮的那一行（key 是成员 id，name 是昵称；只看看得见的那个面板，没有高亮时是 null） */
@@ -1391,7 +1407,7 @@ try {
         return e ? `${e.tagName}.${String(e.className).slice(0, 40)}` : '（没有）';
       })}，输入框有焦点=${await A.evaluate(sel => document.activeElement === document.querySelector(sel), inputOf(A))}，输入框=${JSON.stringify(await inputText(A))}`);
       await clearDraft(A);
-      await A.focus(inputOf(A));
+      await focusComposer();
       // 有的几回里，前面搜索成员那一串输入会让渲染进程留着一个没结束的输入法组合：真键盘事件全被它吞掉，
       // insertText 却照常进去（「@」丢、「回」在）。显式结束一次组合再敲
       await ime.send('Input.imeSetComposition', { text: '', selectionStart: 0, selectionEnd: 0 }).catch(() => undefined);
