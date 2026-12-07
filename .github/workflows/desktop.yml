@@ -54,8 +54,10 @@ jobs:
           cache: npm
           cache-dependency-path: desktop/package-lock.json
 
+      # 两个系统上都用 bash 来写这一步：Windows 的打包机默认用 PowerShell，这句写法在那里的结果不一样（第一次运行时版本号就是空的）
       - name: 读版本号
         id: version
+        shell: bash
         run: echo "version=$(node -p "require('./desktop/package.json').version")" >> "$GITHUB_OUTPUT"
 
       - name: 装依赖
