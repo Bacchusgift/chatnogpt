@@ -19,6 +19,7 @@ import './compat/plugin-surface.css';
 import { App } from './App';
 import { app, MODE } from './store/app';
 import { boot } from './store/real/session';
+import { initInstall } from './lib/install';
 import { applyCssVars, buildTheme } from './theme/tokens';
 import './size-probe';
 
@@ -29,7 +30,8 @@ if (MODE === 'demo') {
   const { applyScenario } = await import('./mock/scenarios');
   applyScenario(new URLSearchParams(location.search).get('s'));
 } else {
-  // 正式界面：拿着上次的登录态去认一下这个人
+  // 正式界面：拿着上次的登录态去认一下这个人；顺便开始听浏览器给不给「安装到桌面」的提示（见 lib/install.ts）
+  initInstall();
   void boot();
 }
 

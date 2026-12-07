@@ -8,6 +8,7 @@ import { ACCENTS, type AccentId } from '../../theme/tokens';
 import { ModalTitle, useModal } from '../ui/ModalTitle';
 import { signOut } from '../../store/real/session';
 import { notifDeniedText, notifState, requestNotif, type NotifState } from '../../store/real/notify';
+import { installState, onInstallChange, promptInstall, type InstallState } from '../../lib/install';
 import { convName } from '../chat/display';
 
 /** 修改会话标题：只影响自己看到的标题。 */
@@ -138,6 +139,22 @@ export function SettingsModal() {
       message.warning(res.text ?? notifDeniedText());
     }
   };
+  // 安装到桌面：什么时候给安装提示由浏览器说了算，给了才能装
+  const [install, setInstall] = useState<InstallState>(() => installState());
+  useEffect(() => onInstallChange(() => setInstall(installState())), []);
+  const installDesc =
+    install === 'ready'
+      ? '装成一个独立窗口，从桌面直接打开，不用先开浏览器'
+      : install === 'ios'
+        ? '在 Safari 里点「分享」，再点「添加到主屏幕」'
+        : install === 'none'
+          ? '浏览器给出安装提示以后才能装（Chrome、Edge 地址栏右边那一枚图标）'
+          : '';
+  const doInstall = async () => {
+    const outcome = await promptInstall();
+    setInstall(installState());
+    if (outcome === 'accepted') message.success('已安装到桌面');
+  };
 
   return (
     <Modal
@@ -162,14 +179,14 @@ export function SettingsModal() {
             <Button onClick={() => void enableNotif()} data-shot="setting-notif-enable">开启</Button>
           ) : null}
         </div>
-        <div className="cx-setting-row">
+        <div className="cx-setting-row" data-shot="setting-sound">
           <span className="cx-setting-main">
             <span className="cx-setting-name">新消息提示音</span>
             <span className="cx-setting-desc">收到消息时响一声，可以在「思考强度」菜单里随时关掉</span>
           </span>
           <Switch checked={sound} onChange={v => app.set({ sound: v })} />
         </div>
-        <div className="cx-setting-row">
+        <div className="cx-setting-row" data-shot="setting-effort">
           <span className="cx-setting-main">
             <span className="cx-setting-name">思考伪装</span>
             <span className="cx-setting-desc">最高档下对话显示为技术文稿，鼠标移上去用圆孔看原文</span>
@@ -193,7 +210,7 @@ export function SettingsModal() {
         <div className="cx-setting-row">
           <span className="cx-setting-main">
             <span className="cx-setting-name">强调色</span>
-            <span className="cx-setting-desc">设计稿专用：切换后整个界面跟着变，方便比较</span>
+            <span className="cx-setting-desc">电蓝（默认）或紫：自己的气泡、发送键、未读点跟着变</span>
           </span>
           <Segmented<string>
             value={accent}
@@ -204,12 +221,26 @@ export function SettingsModal() {
 
         <Divider className="cx-form-divider" />
 
-        <div className="cx-setting-row">
+        <div className="cx-setting-row" data-shot="setting-install">
           <span className="cx-setting-main">
-            <span className="cx-setting-name">安装到桌面</span>
-            <span className="cx-setting-desc">独立窗口、常驻托盘，后台也能收到通知</span>
+            <span className="cx-setting-name">{install === 'app' ? '已经是独立的应用' : '安装到桌面'}</span>
+            <span className="cx-setting-desc">
+              {install === 'app' ? '桌面端，或者已经从浏览器装过了' : installDesc}
+            </span>
           </span>
-          <Button icon={<DesktopOutlined />}>安装应用</Button>
+          {install === 'ready' ? (
+            <Button icon={<DesktopOutlined />} onClick={() => void doInstall()} data-shot="setting-install-btn">
+              安装应用
+            </Button>
+          ) : null}
+        </div>
+
+        <Divider className="cx-form-divider" />
+        <div className="cx-setting-row" data-shot="setting-about">
+          <span className="cx-setting-main">
+            <span className="cx-setting-name">关于</span>
+            <span className="cx-setting-desc">ChatNoGPT v{__APP_VERSION__}。自己部署的 AI 助手。</span>
+          </span>
         </div>
 
         {archived.length ? (

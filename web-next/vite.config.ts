@@ -1,5 +1,6 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import pkg from './package.json';
 
 // 设计稿阶段的打包配置。
 // - base 固定为 '/'：正式迁移时 Go 把整个 dist/ 内嵌在站点根路径下（见 MIGRATION.md）。
@@ -9,7 +10,8 @@ import react from '@vitejs/plugin-react';
 export default defineConfig({
   plugins: [react()],
   // 正常构建里是 false；只有 scripts/size.mjs 量「全量引入」的体积时才设成 true
-  define: { __IMPORT_ALL__: false },
+  // __APP_VERSION__：package.json 的版本号（和产品的版本号是同一个），「关于」那一行显示它
+  define: { __IMPORT_ALL__: false, __APP_VERSION__: JSON.stringify(pkg.version) },
   base: '/',
   build: {
     outDir: 'dist',

@@ -31,6 +31,8 @@ const GIVEN = process.env.BASE || '';
 /** Go 测试铺好的一段样例账号：几段会话的最后一条分别在几天前、几周前。拿它的令牌进去看侧栏的相对天数 */
 const SEED_TOKEN = process.env.SEED_TOKEN || '';
 const LLM_DELAY = 1500;
+/** web-next/package.json 里的版本号：「关于」那一行写的就是它 */
+const PKG_VERSION = JSON.parse(fs.readFileSync(path.join(HERE, '..', '..', 'package.json'), 'utf8')).version;
 const PAUSE = Number(process.env.PAUSE || 0);
 
 const out = [];
@@ -2762,6 +2764,113 @@ try {
       check(p.badges === 0 && p.title === 'ChatNoGPT', `${who}的窗口：没去动应用角标，标题一直是站名`, `${p.title}｜角标 ${p.badges} 次`);
     }
     for (const page of [N, K, S, T, G]) await page.close();
+  });
+
+
+  // ================= 个人设置（其余页面） =================
+  await run('个人设置：提示音、思考伪装、安装到桌面、关于、归档的会话', async () => {
+    await A.bringToFront();
+    await ensureUncovered(A);
+    const openSettings = async page => {
+      await tap(page, '[data-shot="account"]');
+      await clickText(page, '.ant-dropdown-menu-item', '个人设置', '账号菜单');
+      await until(page, () => !!document.querySelector('[data-shot="setting-about"]'), '个人设置', 8000);
+      await sleep(400);
+    };
+    const closeSettings = async page => {
+      await tap(page, '.ant-modal-close');
+      await sleep(500);
+    };
+    const rowText = (page, which) => page.evaluate(s => (document.querySelector(`[data-shot="${s}"]`)?.innerText ?? '').replace(/\s+/g, ' ').trim(), which);
+    const soundOn = page => page.evaluate(() => !!document.querySelector('[data-shot="setting-sound"] .ant-switch-checked'));
+    const storedSound = page => page.evaluate(() => localStorage.getItem('cngp_sound'));
+
+    // 归档用的会话：新建一段和乙的对话，发一句，从会话菜单归档
+    await tap(A, '[data-shot="nav-new"]');
+    await until(A, () => !!document.querySelector('.cx-pick-row'), '「新建会话」的面板');
+    await clickText(A, '.cx-pick-row', NAME_B, '候选里的乙', false);
+    await until(A, () => /发第一条消息/.test(document.querySelector('.cx-welcome')?.innerText ?? ''), '欢迎页', 20000);
+    await send(A, '设置里归档用的会话');
+    await waitCount(A, '设置里归档用的会话', 1, '发出去');
+    let archivedID = '';
+    for (let i = 0; i < 80 && !archivedID; i++) {
+      const list = (await apiAs(A, 'GET', '/api/conversations')).json.conversations ?? [];
+      archivedID = list.find(c => (c.last_preview ?? '').includes('设置里归档用的会话'))?.id ?? '';
+      if (!archivedID) await sleep(300);
+    }
+    if (!archivedID) throw new Error('列表里没找到刚建的那段会话');
+    await rowMenu(A, `[data-shot="conv-${archivedID}"]`, '归档');
+    await sleep(700);
+    check(!(await A.evaluate(id => !!document.querySelector(`[data-shot="conv-${id}"]`), archivedID)), '会话菜单里的「归档」：这段会话从列表里收起来');
+
+    await openSettings(A);
+    check((await rowText(A, 'setting-about')).includes(`ChatNoGPT v${PKG_VERSION}`), '「关于」：写着版本号', await rowText(A, 'setting-about'));
+    // 归档的会话：列在这里，能恢复
+    const archivedRows = await A.evaluate(() => [...document.querySelectorAll('.cx-archive-row')].map(e => e.innerText.replace(/\s+/g, ' ').trim()));
+    check(archivedRows.some(t => t.includes(NAME_B)), '归档的会话：刚归档的那段列在「个人设置」里', JSON.stringify(archivedRows).slice(0, 120));
+    await shot(A, '79-a-settings');
+    await clickReal(A, '.cx-archive-row .ant-btn', '恢复', '恢复归档的会话');
+    await until(A, name => [...document.querySelectorAll('.cx-archive-row')].every(e => !e.innerText.includes(name)), '从归档里恢复', 8000, NAME_B);
+    const stillArchived = (await apiAs(A, 'GET', '/api/conversations')).json.conversations.find(c => c.id === archivedID)?.archived_at;
+    check(!stillArchived, '点「恢复」：这段会话回到列表里（服务端那边的归档也取消了）', String(stillArchived));
+
+    // 提示音：设置里的开关、「思考强度」那一块里的开关是同一个，存在本机
+    const sound0 = await soundOn(A);
+    await tap(A, '[data-shot="setting-sound"] .ant-switch');
+    await sleep(400);
+    check(sound0 === false && (await soundOn(A)) === true && (await storedSound(A)) === '1', '新消息提示音：开关一开就存进本机（cngp_sound = 1）', `原来 ${sound0}｜现在 ${await soundOn(A)}｜本机 ${await storedSound(A)}`);
+
+    // 思考伪装：在设置里也能开关；开到最高时多出「透视范围可见度」的滑杆
+    await clickReal(A, '[data-shot="setting-effort"] .ant-segmented-item', '最高', '设置里的思考伪装');
+    await until(A, () => document.querySelector('.cx-work')?.getAttribute('data-effort') === 'max', '设置里开到最高档', 8000);
+    const sliderShown = await A.evaluate(() => !!document.querySelector('.cx-setting-slider')?.getClientRects().length);
+    await shot(A, '79b-a-settings-cover');
+    await clickReal(A, '[data-shot="setting-effort"] .ant-segmented-item', '关闭', '设置里的思考伪装');
+    await until(A, () => document.querySelector('.cx-work')?.getAttribute('data-effort') === 'off', '设置里关掉', 8000);
+    check(sliderShown, '思考伪装：在设置里也能开关，开到最高时多出「透视范围可见度」的滑杆');
+
+    // 安装到桌面：浏览器给安装提示之前没有按钮；给了以后点「安装应用」是调浏览器留的那一次
+    await A.evaluate(() => {
+      const e = new Event('beforeinstallprompt', { cancelable: true });
+      e.prompt = () => {
+        window.__installPrompted = (window.__installPrompted ?? 0) + 1;
+        return Promise.resolve();
+      };
+      e.userChoice = Promise.resolve({ outcome: 'accepted' });
+      window.dispatchEvent(e);
+    });
+    await until(A, () => !!document.querySelector('[data-shot="setting-install-btn"]'), '浏览器给了安装提示：「安装应用」的按钮出来了', 5000);
+    await clickReal(A, '[data-shot="setting-install-btn"]', '安装应用', '安装应用');
+    await waitToast(A, '已安装到桌面', '装好以后的提示', 5000);
+    const installed = await A.evaluate(() => ({ prompted: window.__installPrompted, button: !!document.querySelector('[data-shot="setting-install-btn"]') }));
+    check(installed.prompted === 1 && !installed.button, '点「安装应用」：调浏览器留的那一次安装提示（调了一次），按钮收起', JSON.stringify(installed));
+    await A.evaluate(() => window.dispatchEvent(new Event('appinstalled')));
+    await sleep(400);
+    check((await rowText(A, 'setting-install')).includes('已经是独立的应用'), '装好以后（浏览器派发 appinstalled）：这一行写「已经是独立的应用」', await rowText(A, 'setting-install'));
+    await closeSettings(A);
+
+    // 「思考强度」那一块里的开关是同一个；刷新以后提示音的设置还在
+    await openTool(A, 'tool-effort');
+    await until(A, () => !!document.querySelector('[data-shot="popup-settings"]'), '思考强度那一块');
+    const popupSwitch = await A.evaluate(() => !!document.querySelector('[data-shot="popup-settings"] .ant-switch-checked'));
+    check(popupSwitch, '「思考强度」那一块里的「新消息提示音」是同一个开关：设置里开着，这里也开着');
+    await A.mouse.click(700, 150);
+    await sleep(500);
+    await A.reload({ waitUntil: 'domcontentloaded' });
+    await authed(A);
+    await sleep(1200);
+    await openSettings(A);
+    check((await soundOn(A)) === true, '刷新以后提示音的设置还在');
+    await tap(A, '[data-shot="setting-sound"] .ant-switch');
+    await sleep(300);
+    await closeSettings(A);
+    // 刚才那段归档用的会话删掉，别留在后面的步骤里
+    await until(A, id => !!document.querySelector(`[data-shot="conv-${id}"]`), '恢复过的那段会话回到了列表里', 8000, archivedID);
+    await rowMenu(A, `[data-shot="conv-${archivedID}"]`, '删除会话…');
+    await sleep(400);
+    await confirmOk(A, '删除');
+    await sleep(600);
+    check(!(await A.evaluate(id => !!document.querySelector(`[data-shot="conv-${id}"]`), archivedID)), '删掉刚才归档用的那段会话（只影响自己的列表）');
   });
 
   await run('桌面端（照约定模拟标记）：真玻璃、拖动区、给系统按钮让位', async () => {

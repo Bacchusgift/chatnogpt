@@ -1,7 +1,7 @@
 {
   "name": "chatnogpt-web-next",
   "base": "/next/",
-  "version": "0.1.0+f7cd8410cc8d",
+  "version": "0.1.0+c37d5ac2caca",
   "sources": {
     "index.html": "ff442bd9a9dbb79ca3f853bdd995db70dad194a9e2c4a15a841e2c0f5550cee1",
     "package-lock.json": "6a73dc1d0d3f03c0485196e31ed816a87494f890f106afd474f25c04ca7999ac",
@@ -56,7 +56,7 @@
     "src/features/overlays/NewBotModal.tsx": "b10ac1eb2f1d02b98d5b63ae5a7bacc8476f37d6431b7d428a8271ecb670825f",
     "src/features/overlays/NewConvModal.tsx": "d57d101daac7a17aca01e5451c0c0eb66920e393accc56a087fa07ea97671ae2",
     "src/features/overlays/SearchModal.tsx": "95da7fc9335343d67f3c31158d09e96b3512762e5d5bf03494faaec49db5fb46",
-    "src/features/overlays/SmallModals.tsx": "be379000e0bc86b3a4965161c53f11ee96b514d3d927764eeddf857c9731947a",
+    "src/features/overlays/SmallModals.tsx": "c85e44aef6adedba4aacd50813f279ec4313cec85c540411dfd26b5f648d577b",
     "src/features/pages/BotsPanel.tsx": "f011bf8f4308bd390a40b8816203e089f9250cbc8ce3ca60419728e338f25ee8",
     "src/features/pages/PluginsPanel.tsx": "611a2749b056015fef5f2d26f145c095a360cd9ad1bd9c810697f9ad14b99331",
     "src/features/panels/BotProfilePanel.tsx": "908cb4e8882382660b9d7d17783b099adca1a56ad1a7eee89291c5f3ded61b2e",
@@ -68,13 +68,14 @@
     "src/features/ui/ModalTitle.tsx": "ec8a86f0f7232bc35973d541e3702d0db3a2a26133da758da4b76203864ca4c5",
     "src/features/ui/PersonAvatar.tsx": "9d131479275e254084bbe29171964d1f25ad0f51b014dc2e0eb26c0f55b81595",
     "src/lib/coverLines.ts": "9c5310ca948f627c8b56d045cfc0aa128c183ebfa9ab96302b285d902c44511e",
+    "src/lib/install.ts": "e6d0434aee8fe60b704cd73448f70823344b0691596f64704dde53257d361374",
     "src/lib/settings.ts": "4188f27a97b0012fb0458a567dcf8598ffba7e8dd489e5b8dc8bdbcc3ae93aaa",
     "src/lib/store.ts": "764ae044fab127f02a0befb9e6cff186126365e08160a11de44b3997b1e6287e",
     "src/lib/thought.ts": "cb9ac802ff4472f36097ec20ac3dcb03003224823a1c94fa0b2efe0a7a38562c",
     "src/lib/time.ts": "250be964f610bb7c255bfe12703658d87ec126c1c9078a226d805ff1491b5ac9",
     "src/lib/toast.ts": "89675fd14407adec890fcd65bdd8be52521016950d1bbe4ac2f15d6e3194288d",
     "src/lib/typing.ts": "6afee436de3938527b07251fda6d93dac52337161682fe2e1af4212be56cfe2c",
-    "src/main.tsx": "728485e8a59fffaa08ba9974ce5bb12a5688be67a2fbadec231df7595b482122",
+    "src/main.tsx": "40a3a5396c2303f0e8ebafd6ca82c6a6c332d3fb2854f1096caccfa5743d1761",
     "src/mock/data.ts": "076bc6f9cb90552e71a2e69f02662ac3a1cbc5b048757e19fd565b300f7900c3",
     "src/mock/scenarios.ts": "c0e00ccc11f6bd6983578844a0afc8d07ac14d7fe2a86ae947844e35f8d6e43d",
     "src/size-probe.ts": "c9fbd3dfc71d0281d705862195f8da15c5cedfcb66b9d1ad284b4a823cd98966",
@@ -102,9 +103,9 @@
     "src/theme/names.ts": "17f11cdc1ea58793eee2dde50ff8f6d4c0591b6ce199006794b8a7bbf3a4115b",
     "src/theme/overlays.css": "16de65573c33379d227eb327fdad5cd3f8e401783aecba66905535bd83c1c0e8",
     "src/theme/tokens.ts": "b32321f4b9e16d7ae063fed68306452ce19d71df59d124774bcb4fbe81b6dac7",
-    "src/vite-env.d.ts": "d5177185e54f7b482ad0788007f1c20e64798452e9e74555dc14b56931e337e5",
+    "src/vite-env.d.ts": "6ab538dd1e4f8dafcac26960449f8b9c9e65ea0a570717e535ca5bd77356459b",
     "tsconfig.json": "1aa3953fdedeb70d669b8fc6f64686d417b9a81fe704262104215a477f3ecb30",
-    "vite.config.ts": "e398875c05307ab86b6bf438f81348e1ebb3e714a63011537f260201c5dd6b17"
+    "vite.config.ts": "9d7636d0962771d29493734780db2a256be6ef02c7cf1d1eccf6de3871a48567"
   },
   "files": {
     "assets/BotTag-Bm5or9T_.js": "0c8c73fbc002f1cdb155715ed7489f8b7b0b3e0caa7ff9e00bfa0a14dac495a5",
@@ -164,9 +165,9 @@
     "assets/index-BwjIdYnh.css": "d93509b390afaaaa2efd67abbd6e71665b6982b07bc95c5d8afd54474c8130ee",
     "assets/index-BwjIdYnh.css.br": "453e9e462f89e92d753a467fb1e128e0115bae902cd140b06d528a1b70f2ffac",
     "assets/index-BwjIdYnh.css.gz": "52fb252073d01ccbb19a5d9a1b88f65bd4457b8410922fcfabe85f2e1a009abe",
-    "assets/index-CXt5Ly_Z.js": "16211aba3fa0d79e36b9bfbbaa3a55b891406ff10473aca8101ed13919f6727a",
-    "assets/index-CXt5Ly_Z.js.br": "060ee055be5f62956d55af6681b475ce3872ce763b7ac488e2d422b28288b018",
-    "assets/index-CXt5Ly_Z.js.gz": "c5958e93b64ed6cc4eb0a2b53fff509c2700a3cd063b2e64aec6115a2fcada3c",
+    "assets/index-bPpi8pPU.js": "c93b19abd3274360a793deeef53fb503aa2a91e5e6ffde7fdff08ddfd9bdd797",
+    "assets/index-bPpi8pPU.js.br": "144462e22f0aa3eb91e1028a6293587e3dec6dbfe6f0de199a6d0bf263ad3dc8",
+    "assets/index-bPpi8pPU.js.gz": "66eac6acd1db3f8af8c497b93c52446c3cc950a7c3d3e2ccaf3db22526f8019f",
     "assets/inter-latin-ext-wght-normal-DO1Apj_S.woff2": "34b9c504cab7a73e37b746343a449132e56cf7b5481af2cb81dc74dcff25c956",
     "assets/inter-latin-wght-normal-Dx4kXJAl.woff2": "3100e775e8616cd2611beecfa23a4263d7037586789b43f035236a2e6fbd4c62",
     "assets/noto-sans-sc-100-wght-normal-DluiXYzi.woff2": "2c5ddf9cdfad73afb5235e06bc8ed3b5c627849200d673978148700c78f84160",
@@ -283,9 +284,9 @@
     "assets/who-BUgvkLtF.js": "e5e89a9daa3eb076d28b67099bd6b967ccfd68e3edc2c078196e7f80de43349b",
     "assets/who-BUgvkLtF.js.br": "8db15a04edeadda8f2b113720d93e9b9e40665e9a22862ec1508fa36e67d6515",
     "assets/who-BUgvkLtF.js.gz": "4afa8911e4f2e0b5a05d913f2dd3fb520a3f9d2ce89b99ede4e9b32813076af5",
-    "index.html": "569bca8622ab0d47c1a1692ae2e71b2750a74978c9218afcbf82563eca98d311",
-    "index.html.br": "958cdf831bced16d2f0e2762c13efb24fdf77c30e0690c06877ba7b58045a48d",
-    "index.html.gz": "007f79316e2fa063553660b6152b2f33e054c9fed6a750347da6e5a8f190c137",
+    "index.html": "dd703f9f5e8dfaf9e5703b50d0c9cf4b545905ba582d5ab6d4d29c44466cb4b0",
+    "index.html.br": "7aac26f29149626020f7ebbac0eea5602acd6ab4b6a7aeb9f813bbc23315107c",
+    "index.html.gz": "05a5e091e9183c94fdb4a3e41edf3f7b70996890f15cb39663df14d77e5e2230",
     "samples/hotpot.svg": "c47e5bcaa06a6947c574c0655bae257a5c7f50fb6b9550e9ec99770543123f45",
     "samples/hotpot.svg.br": "f01337e1853affd28d1b5b06e4cf1c83d04b7198ba3909dc356c0c0ca9cdd852",
     "samples/hotpot.svg.gz": "bbd544d913b6ca5f7ed05e563639d133cf1b1c2860652d415eb93aa2bd1a6490",
@@ -298,8 +299,8 @@
     "samples/sunrise.svg": "c34425a26d058eedfa26e7a80d0aee39379aa589182b3844e77a432414278851",
     "samples/sunrise.svg.br": "1b4fc697c3baff9c950a92194a2368cb81af68337503b8e24752953a10939f35",
     "samples/sunrise.svg.gz": "e2a64309993c85c362f8b3010efb05253ab4c23ba2ae0a756950e2d769047cf2",
-    "sw.js": "67f86111e4d23a99c9cea91947a810b8bcb9acb2dd520c5766e32f8bf738dbef",
-    "sw.js.br": "f64a2d9e4bb7b407530557f766a4157b1a0cfc61fedbde12cc95c74ddf045086",
-    "sw.js.gz": "837a848da8ea30ce341c51c00c8843e0626524b8f16f538627c78044521a1d3a"
+    "sw.js": "41abbee73df6ce9706a72b1a3644757ddaeca938340ef0526d1d898e30cf9e1a",
+    "sw.js.br": "c2a3f0d7ef3a89e509442b928b06923f4e45d307799d7132328bea94aef6b85b",
+    "sw.js.gz": "30d7452eb39ebc8f324bdf188c6086cd3da9f19858d3bbcdda5e69d7b81aa0dc"
   }
 }
