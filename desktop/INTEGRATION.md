@@ -117,7 +117,8 @@ desktop.setUnread(false);  // 都看过了
 通知照常发，页面自己的 `onclick` 照常生效：
 
 ```js
-const notification = new Notification('柚子', { tag: `conv:${conversationId}`, body: text });
+// 标题固定是站名，正文固定写「你有一条新消息」：不带对方的名字，不带原文
+const notification = new Notification('ChatNoGPT', { tag: `conv:${conversationId}`, body: '你有一条新消息' });
 if (window.chatnogptDesktop) {
   window.chatnogptDesktop.onNotificationClick(({ title, tag }) => {
     // 走到这里时窗口已经显示到最前。tag 是发通知时给的那个，用它找到会话并打开
