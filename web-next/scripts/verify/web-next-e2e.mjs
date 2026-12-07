@@ -408,6 +408,22 @@ async function waitRow(page, name, what = `侧栏里出现「${name}」`) {
   }
   throw new Error(`等不到：${what}`);
 }
+/**
+ * 等侧栏里这一行排到它那一组的最上面。刚发过一句的会话用得上：列表的先后是服务端按最后一条消息的时间定的，页面 5 秒取一次，
+ * 新发的那一句要等下一轮列表，这一行才从底下跳到最上面。趁它还没跳的时候去点它右边的菜单，跳的那一下会把开着的菜单带走。
+ */
+async function waitRowOnTop(page, rowSel, what = '这一行排到最上面', timeout = 15000) {
+  for (let i = 0; i < timeout / 100; i++) {
+    const ok = await page.evaluate(sel => {
+      const el = document.querySelector(sel);
+      const list = el?.closest('.ant-conversations');
+      return !!list && list.querySelector('.cx-conv-label') === el;
+    }, rowSel);
+    if (ok) return;
+    await sleep(100);
+  }
+  throw new Error(`等不到：${what}`);
+}
 /** 侧栏那一行现在的样子：组名、相对天数、摘要、未读点、处理中 */
 async function rowInfo(page, rowSel) {
   return page.evaluate(sel => {
@@ -603,6 +619,28 @@ async function clickReal(page, selector, text, what = text, exact = true) {
       if (stable >= 2) {
         await page.mouse.move(p.x, p.y, { steps: 4 });
         await sleep(120);
+        // 按下去之前再核一眼这个点还在不在它身上。这 100 多毫秒里它要是挪了地方（侧栏刚好重排，把开着的菜单带走了），
+        // 这一下就不能按：按到菜单外面等于把它关掉，等的那一项就再也不会出来，还会点到底下的东西。挪了就回去重新等它停稳
+        const still = await page.evaluate(
+          (selector, text, exact, x, y) => {
+            const flat = s => (s || '').replace(/\s+/g, '').trim();
+            const label = e => flat(e.textContent) || flat(e.getAttribute('aria-label'));
+            const hits = [...document.querySelectorAll(selector)].filter(e => (exact ? label(e) === flat(text) : label(e).includes(flat(text))));
+            const el = hits.find(e => e.getClientRects().length > 0 && !e.closest('.ant-dropdown-hidden'));
+            return !!el && el.contains(document.elementsFromPoint(x, y)[0]);
+          },
+          selector,
+          text,
+          exact,
+          p.x,
+          p.y,
+        );
+        if (!still) {
+          last = '';
+          stable = 0;
+          await sleep(120);
+          continue;
+        }
         await page.mouse.down();
         await page.mouse.up();
         await sleep(200);
@@ -1537,7 +1575,8 @@ try {
     // 归档
     await sleep(600);
     await rowMenu(A, row, '归档');
-    await sleep(800);
+    // 它从列表里收起来（等到它收起为止，不按固定的时间等）
+    await until(A, name => ![...document.querySelectorAll('.cx-conv-label')].some(e => (e.querySelector('.cx-conv-name')?.textContent ?? '').includes(name)), '归档的那一行收起来', 8000, '上线检查');
     check((await rowOf(A, '上线检查')) === null, '「归档」：从列表里收起来');
     await tap(A, '.cx-archive-toggle');
     await sleep(400);
@@ -3012,6 +3051,9 @@ try {
     await openConv(N, NS);
     await waitCount(N, '先说一句', 1, '铃甲收到第一句');
     await front(N);
+    // 提示音有 0.45 秒，探针要等它放完才记上一笔：等第一句的那一声记完再开始数
+    // （这一句有时候是列表带到的、有时候是连接上直接收到的，哪一种都不影响下面几项）
+    await sleep(700);
     const here = await N.evaluate(() => ({ hidden: document.hidden, focus: document.hasFocus() }));
     const before1 = await probeOf(N);
     await send(S, '眼前的这一条');
@@ -3211,6 +3253,8 @@ try {
       if (!archivedID) await sleep(300);
     }
     if (!archivedID) throw new Error('列表里没找到刚建的那段会话');
+    // 刚发了第一句：等下一轮列表把这一行排到最上面（见 waitRowOnTop），再去点它右边的菜单
+    await waitRowOnTop(A, `[data-shot="conv-${archivedID}"]`);
     await rowMenu(A, `[data-shot="conv-${archivedID}"]`, '归档');
     await sleep(700);
     check(!(await A.evaluate(id => !!document.querySelector(`[data-shot="conv-${id}"]`), archivedID)), '会话菜单里的「归档」：这段会话从列表里收起来');
