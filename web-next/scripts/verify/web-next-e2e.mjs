@@ -3518,9 +3518,14 @@ try {
       if (!archivedID) await sleep(300);
     }
     if (!archivedID) throw new Error('列表里没找到刚建的那段会话');
-    await rowMenu(A, `[data-shot="conv-${archivedID}"]`, '归档');
-    await sleep(700);
-    check(!(await A.evaluate(id => !!document.querySelector(`[data-shot="conv-${id}"]`), archivedID)), '会话菜单里的「归档」：这段会话从列表里收起来');
+    // 行菜单的「归档」偶尔点不进（下拉刚出来的淡入里点了一下没生效）：没收起来就再点一次，最多三回
+    let archivedGone = false;
+    for (let attempt = 0; attempt < 3 && !archivedGone; attempt++) {
+      await rowMenu(A, `[data-shot="conv-${archivedID}"]`, '归档');
+      archivedGone = await until(A, id => !document.querySelector(`[data-shot="conv-${id}"]`), `归档后从列表里收起来（第 ${attempt + 1} 次）`, 6000, archivedID).then(() => true).catch(() => false);
+      await sleep(300);
+    }
+    check(archivedGone, '会话菜单里的「归档」：这段会话从列表里收起来');
 
     await openSettings(A);
     check((await rowText(A, 'setting-about')).includes(`ChatNoGPT v${PKG_VERSION}`), '「关于」：写着版本号', await rowText(A, 'setting-about'));
