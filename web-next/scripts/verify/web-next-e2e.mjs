@@ -1152,6 +1152,196 @@ try {
     await shot(A, '08-after-reload-desktop');
   });
 
+  // ================= 输入框与回车 =================
+  await run('输入框与回车：回车发送、Shift+回车换行、组字中的回车不发送、@ 候选的回车是选人', async () => {
+    /** 对话区里自己发的消息条数 */
+    const ownCount = page => page.evaluate(() => document.querySelectorAll('.cx-msg-own').length);
+    /** 自己最后一条消息的正文（对照「发出去的正是上屏的那串字」用） */
+    const lastOwnText = page => page.evaluate(() => [...document.querySelectorAll('.cx-msg-own .cx-text')].at(-1)?.textContent.trim() ?? '');
+    const mentionPopup = page => page.evaluate(() => [...document.querySelectorAll('.cx-mention-popup')].some(e => e.getClientRects().length > 0));
+    /** 把一个输入框里的字换成给定的（真键盘：全选靠 setSelectionRange，避免碰到全局快捷键） */
+    const fillField = async (page, selector, text) => {
+      await page.evaluate(s => {
+        const el = document.querySelector(s);
+        el.focus();
+        el.select();
+      }, selector);
+      await page.keyboard.press('Backspace');
+      await page.type(selector, text);
+    };
+    /** 清空输入框草稿（真键盘：光标里的字全选后退格） */
+    const clearDraft = async page => {
+      await page.focus(inputOf(page));
+      await page.evaluate(sel => {
+        const el = document.querySelector(sel);
+        el.setSelectionRange(0, el.value.length);
+      }, inputOf(page));
+      await page.keyboard.press('Backspace');
+      await sleep(200);
+    };
+    /** 等某个区域出现这段文字（本地的 waitText：waitText 在⑦机器人那一步的作用域里） */
+    const waitTextIn = async (page, selector, needle, what, timeout = 20000) => {
+      for (let i = 0; i < timeout / 100; i++) {
+        if ((await textOf(page, selector)).includes(needle)) return;
+        await sleep(100);
+      }
+      throw new Error(`等不到：${what}（${selector} 现在是：${(await textOf(page, selector)).replace(/\n+/g, ' | ').slice(-200)}）`);
+    };
+    /** 点侧栏的一行，把那段会话打开 */
+    const openRow = async (page, name) => {
+      const row = await waitRow(page, name);
+      await page.evaluate(sel => document.querySelector(sel)?.click(), `[data-shot="${row}"]`);
+      await until(page, sel => !!document.querySelector(sel), `打开「${name}」后的输入框`, 10000, inputOf(page));
+      await sleep(600);
+    };
+
+    // 准备：甲进入和乙的对话（整套跑时①建好了；单跑这一段时现建）
+    if (!(await rowOf(A, NAME_B))) {
+      await tap(A, '[data-shot="nav-new"]');
+      await until(A, () => !!document.querySelector('.cx-pick-row'), '「新建会话」的面板');
+      await clickText(A, '.cx-pick-row', NAME_B, '候选里的乙', false);
+      await until(A, sel => !!document.querySelector(sel), '和乙的输入框', 20000, inputOf(A));
+    } else {
+      await openRow(A, NAME_B);
+    }
+
+    // ---------- 1 打字后按回车：消息发出去、输入框清空（真键盘：focus + keyboard.type + press Enter） ----------
+    const before1 = await ownCount(A);
+    await typeIn(A, '回车发送的第一条');
+    await A.keyboard.press('Enter');
+    const sent1 = await until(A, n => document.querySelectorAll('.cx-msg-own').length > n, '回车发出去的那条出现', 8000, before1).catch(() => false);
+    check(!!sent1, '打字后按回车：消息发出去', sent1 ? '…' : `没发出去（输入框里还是：${JSON.stringify(await inputText(A))}）`);
+    const cleared1 = await until(A, sel => (document.querySelector(sel)?.value ?? 'x') === '', '输入框清空', 5000, inputOf(A)).catch(() => false);
+    check(!!cleared1, '发出以后输入框清空了', JSON.stringify(await inputText(A)));
+
+    // ---------- 2 Shift+回车：换行，不发；带换行的草稿接着用回车照发 ----------
+    const before2 = await ownCount(A);
+    await clearDraft(A);
+    await typeIn(A, '第一行');
+    // puppeteer 的 press 不认「Shift+Enter」这种组合键名：Shift 要单独按住
+    await A.keyboard.down('Shift');
+    await A.keyboard.press('Enter');
+    await A.keyboard.up('Shift');
+    await A.keyboard.type('第二行');
+    await sleep(300);
+    check((await inputText(A)) === '第一行\n第二行', 'Shift+回车在输入框里换行', JSON.stringify(await inputText(A)));
+    check((await ownCount(A)) === before2, 'Shift+回车不发送', `自己的消息还是 ${before2} 条，现在是 ${await ownCount(A)} 条`);
+    await A.keyboard.press('Enter');
+    const sent2 = await waitCount(A, '第二行', 1, '带换行的草稿用回车照发出去', 10000).then(() => true).catch(() => false);
+    check(!!sent2, '带换行的草稿用回车照发出去', sent2 ? '…' : `没发出去（输入框里还是：${JSON.stringify(await inputText(A))}）`);
+    check((await inputText(A)) === '' && (await ownCount(A)) === before2 + 1, '整条发完、输入框清空', `输入框 ${JSON.stringify(await inputText(A))}，自己的消息 ${await ownCount(A)} 条（之前 ${before2} 条）`);
+
+    // ---------- 3 输入法组字（CDP 模拟）：组字中的回车不发送；上屏以后的回车发出去的就是上屏的字 ----------
+    await clearDraft(A);
+    const ime = await A.createCDPSession();
+    // 记下组字期间的原生事件顺序（keydown 带不带 isComposing）：哪一步模拟不出来，如实看这里
+    await A.evaluate(sel => {
+      const ta = document.querySelector(sel);
+      window.__imeProbe = [];
+      ta.addEventListener('compositionstart', () => window.__imeProbe.push('compositionstart'));
+      ta.addEventListener('compositionend', () => window.__imeProbe.push('compositionend'));
+      ta.addEventListener('keydown', e => window.__imeProbe.push(`keydown:${e.key}:isComposing=${e.isComposing}`));
+    }, inputOf(A));
+    await ime.send('Input.imeSetComposition', { text: '你好', selectionStart: 2, selectionEnd: 2 });
+    const started = await until(A, () => (window.__imeProbe ?? []).includes('compositionstart'), '进入组字（compositionstart）', 5000).catch(() => false);
+    check(!!started, 'CDP 组字进入了输入法组合状态', await A.evaluate(() => (window.__imeProbe ?? []).join(' → ')));
+    const before3 = await ownCount(A);
+    await A.keyboard.press('Enter');
+    await sleep(800);
+    check((await ownCount(A)) === before3, '组字中的回车不发送', `自己的消息还是 ${before3} 条；事件 ${await A.evaluate(() => (window.__imeProbe ?? []).join(' → '))}`);
+    // 这枚合成回车的浏览器默认动作会动到输入框（真的输入法里这枚键被输入法吃掉，走不到默认动作）：
+    // 先把可能还开着的组合取消掉，再把输入框收拾干净，然后才「上屏」
+    await ime.send('Input.imeSetComposition', { text: '', selectionStart: 0, selectionEnd: 0 });
+    await sleep(400);
+    await clearDraft(A);
+    const ended = await until(A, () => (window.__imeProbe ?? []).includes('compositionend'), '组合结束（compositionend）', 5000).catch(() => false);
+    check(!!ended, '上屏前组合已经结束（compositionend）', await A.evaluate(() => (window.__imeProbe ?? []).join(' → ')));
+    await ime.send('Input.insertText', { text: '你好，世界' });
+    const landed = await until(A, sel => (document.querySelector(sel)?.value ?? '') === '你好，世界', '上屏的字进了输入框', 5000, inputOf(A)).catch(() => false);
+    check(!!landed, '上屏以后输入框里是上屏的那串字', JSON.stringify(await inputText(A)));
+    await A.keyboard.press('Enter');
+    const sent3 = await waitCount(A, '你好，世界', 1, '上屏以后按回车发出去', 10000).then(() => true).catch(() => false);
+    check(!!sent3 && (await lastOwnText(A)) === '你好，世界', '上屏以后的回车能发送，发出去的正是上屏的字', sent3 ? JSON.stringify(await lastOwnText(A)) : '没发出去');
+
+    // ---------- 5 发送按钮照旧能发（回车修的是键盘这条路，按钮这条路不能被带坏） ----------
+    const before5 = await ownCount(A);
+    await clearDraft(A);
+    await send(A, '按钮发的这一条');
+    await waitCount(A, '按钮发的这一条', 1, '按钮发的那条出现', 10000);
+    check((await inputText(A)) === '' && (await ownCount(A)) === before5 + 1, '发送按钮照旧能发、发完清空');
+
+    // ---------- 6 两个窗口互发：乙实时收到甲用回车发的那条 ----------
+    await openRow(B, NAME_A);
+    const seen6 = await waitCount(B, '回车发送的第一条', 1, '乙打开会话，看到甲前面用回车发的消息', 10000).then(() => true).catch(() => false);
+    check(!!seen6, '乙打开会话：看到甲用回车发的第一条', seen6 ? '…' : '乙那边没有这条');
+    const before6 = await ownCount(A);
+    await clearDraft(A);
+    await typeIn(A, '回车发给乙的');
+    await A.keyboard.press('Enter');
+    const got6 = await waitCount(B, '回车发给乙的', 1, '乙实时收到', 10000).then(() => true).catch(() => false);
+    check(!!got6 && (await ownCount(A)) === before6 + 1, '两个窗口互发：乙实时收到了甲用回车发的那条', got6 ? '…' : '乙没收到');
+    await shot(B, '08b-enter-two-windows');
+
+    // ---------- 4 @ 候选面板：回车是选中那个人，不发送（候选要在有机器人的群里才出得来，现建一个） ----------
+    const ENTER_BOT = '回车助手';
+    const ENTER_ROOM = '回车群';
+    await tap(A, '[data-shot="nav-bots"]');
+    await until(A, () => !!document.querySelector('[data-shot="bots-page"]'), '机器人页');
+    await tap(A, '[data-shot="new-bot"]');
+    await until(A, () => !!document.querySelector('.cx-bot-form'), '新建机器人的窗口');
+    await fillField(A, '.cx-bot-form input[placeholder^="名字"]', ENTER_BOT);
+    await fillField(A, '.cx-bot-form input[placeholder^="显示在名册"]', '回车验收用的机器人');
+    await clickReal(A, '.cx-modal .ant-btn-primary', '创建机器人', '创建机器人');
+    // 建机器人的窗口有个退出动画：没走完就开抽屉，那层还在的遮罩会挡住后面要点的「团队」
+    await until(A, () => !document.querySelector('.cx-bot-form'), '建机器人的窗口关掉', 5000).catch(() => undefined);
+    await waitTextIn(A, '.cx-stage-body', '你好，我是开场白。', '它先打招呼', 25000);
+    // 改成「团队」：群的成员候选里才有它
+    await tap(A, '[data-shot="bot-avatar"]');
+    await until(A, () => !!document.querySelector('.cx-bot-profile'), '资料与设置面板');
+    await until(A, () => !!document.querySelector('.cx-bot-panel .ant-segmented-item'), '可见范围', 5000);
+    await sleep(700);
+    await A.evaluate(() => document.querySelector('.cx-bot-panel .ant-segmented')?.scrollIntoView({ block: 'center' }));
+    await sleep(400);
+    await clickReal(A, '.cx-bot-panel .ant-segmented-item', '团队', '可见范围');
+    await sleep(300);
+    await clickReal(A, '[data-shot="bot-save"]', '保存', '保存');
+    await waitTextIn(A, '.cx-bot-head', '团队', '顶栏的标签变成「团队」');
+    // 建群：把机器人拉进来
+    await tap(A, '[data-shot="nav-new"]');
+    await until(A, () => !!document.querySelector('.cx-pick-row'), '「新建会话」的面板');
+    await clickReal(A, '.cx-pick-link', '创建群聊室', '创建群聊室');
+    await until(A, () => !!document.querySelector('.cx-invite'), '建群的窗口');
+    await fillField(A, '.cx-modal input[placeholder^="给这个群"]', ENTER_ROOM);
+    await A.click('.cx-invite');
+    await A.keyboard.type(ENTER_BOT);
+    await A.waitForFunction(() => [...document.querySelectorAll('.ant-select-dropdown')].some(d => !d.classList.contains('ant-select-dropdown-hidden') && d.querySelector('.ant-select-item-option')), { timeout: 10000 });
+    await A.keyboard.press('Enter');
+    await sleep(400);
+    await A.focus('.cx-modal input[placeholder^="给这个群"]');
+    await sleep(400);
+    await clickReal(A, '.cx-modal .ant-btn-primary', '创建房间', '创建房间');
+    await waitTextIn(A, '[data-shot="head-title"]', ENTER_ROOM, '群建起来', 15000);
+    await waitTextIn(A, '.cx-stage-body', '大家好，我是自我介绍。', '机器人进群的自我介绍', 25000);
+    // 输入 @ 加一个字母，候选面板出来；面板开着的回车被联想拿走——不是发送，也不该把字发出去
+    await typeIn(A, '@回');
+    const popup4 = await until(A, () => [...document.querySelectorAll('.cx-mention-popup')].some(e => e.getClientRects().length > 0), '@ 的候选面板出来', 5000).catch(() => false);
+    check(!!popup4, '输入 @ 加一个字母：候选面板出来');
+    const before4 = await ownCount(A);
+    await shot(A, '08b-enter-mention');
+    await A.keyboard.press('Enter');
+    await sleep(600);
+    check((await inputText(A)) === '@回' && (await mentionPopup(A)) && (await ownCount(A)) === before4, '候选面板开着时按回车：不发送，面板也不关（这枚回车归联想）', `输入框 ${JSON.stringify(await inputText(A))}，面板开着=${await mentionPopup(A)}，自己的消息 ${await ownCount(A)} 条`);
+    // 选人靠点：点候选那一行，输入框变成 @名字 加一个空格
+    await clickReal(A, '.cx-mention-popup .cx-mention-item', ENTER_BOT, '候选里那个人', false);
+    await sleep(600);
+    const picked4 = await inputText(A);
+    check(!(await mentionPopup(A)) && picked4.startsWith(`@${ENTER_BOT} `), '点候选里那个人：输入框变成 @回车助手 ', JSON.stringify(picked4));
+    check((await ownCount(A)) === before4, '选人的这两下都不发送', `自己的消息还是 ${before4} 条，现在是 ${await ownCount(A)} 条`);
+
+    // 回到和乙的对话：后面的步骤（③ 断网）接着用这一段
+    await openRow(A, NAME_B);
+  });
+
   // ================= ③ 断网 =================
   await run('③ 断网 10 秒再连，断开期间的消息按顺序补齐、不重复', async () => {
     const cdp = await A.createCDPSession();
