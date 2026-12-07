@@ -124,8 +124,11 @@
 
   function saveProgress(book) {
     if (!book.chapter) return;
+    // 按书的先后排队（翻章时一前一后两笔进度，后到的要盖住先到的）：接在上一笔后面发
     const body = { chapter_id: String(book.chapter.url || ''), offset: book.index };
-    CNGP.api(API + '/' + encodeURIComponent(book.id) + '/progress', { method: 'PUT', body }).catch(() => {});
+    book.saving = Promise.resolve(book.saving)
+      .then(() => CNGP.api(API + '/' + encodeURIComponent(book.id) + '/progress', { method: 'PUT', body }))
+      .catch(() => {});
   }
 
   // ---- 念段落（经基座替对话方发出去；播放由基座负责） ----

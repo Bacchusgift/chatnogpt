@@ -4161,21 +4161,22 @@ try {
         title: e.querySelector('.cx-plugin-title')?.textContent.trim() ?? '',
         on: !!e.querySelector('.ant-switch-checked'),
         off: !!e.querySelector('.ant-switch-disabled'),
-        note: e.querySelector('.cx-plugin-upgrading')?.textContent.trim() ?? '',
+        action: !!e.querySelector('[data-shot="plugin-action-novel-reader"]'),
       })),
     );
     const byName = Object.fromEntries(cards.map(c => [c.name, c]));
     check(cards.length === 6 && FIVE.every(n => byName[n]?.on && !byName[n]?.off), '插件页接的是 /api/plugins 的目录：六个插件都在，五个游戏插件是启用的、开关能点', cards.map(c => c.title).join(' / '));
     const novel = byName['novel-reader'];
-    check(!!novel && novel.title.includes('升级中') && novel.off && novel.note.includes('阅读功能升级中'), '小说阅读：标着「升级中」，开关点不了，卡片上写了原因', novel?.note ?? '');
+    // 「阅读」回来了（v2.8.2）：启用着、要浏览器扩展、详情页上有「添加书目」的动作按钮
+    check(!!novel && novel.on && !novel.off && novel.title.includes('阅读') && novel.action, '「阅读」插件在目录里：启用着，标了「需浏览器扩展」，带「添加书目」动作按钮', novel ? novel.title : '（没有卡片）');
     const facade = await A.evaluate(() => ({
       five: [window.__tsLoaded, window.__dixitLoaded, window.__ucLoaded, window.__guessNumberLoaded, window.__murderMysteryLoaded],
-      novel: typeof window.novelModels !== 'undefined' || typeof window.novelRenderList === 'function',
+      novel: !!window.__cngpNovelReader,
       version: window.CNGP?.version ?? null,
       modes: (window.cngpRoomModes ?? []).map(m => m.label),
       actions: (window.CNGP?.actionsRegistry ?? []).map(s => s.id),
     }));
-    check(facade.version === 3 && facade.five.every(Boolean) && !facade.novel, '页面里装上了门面（window.CNGP，版本 3），五个游戏插件的脚本真的加载了；小说阅读的脚本没有加载', facade.five.join(','));
+    check(facade.version === 4 && facade.five.every(Boolean) && facade.novel, '页面里装上了门面（window.CNGP，版本 4），五个游戏插件和「阅读」的脚本真的加载了', facade.five.join(','));
     check(facade.modes.join(',') === '海龟汤,只言片语,谁是卧底,剧本杀组局,猜数字' && facade.actions.join(',') === 'ts-verdict-up,ts-verdict-down,ts-verdict-both,ts-verdict-none', '插件通过门面登记了 5 种群聊模式，海龟汤登记了 4 个操作条按钮：都记在门面上，基座不认任何一个插件', `${facade.modes.join('、')}｜${facade.actions.length} 个按钮`);
     await shot(A, '80-a-plugins');
     await tap(A, '[aria-label="返回聊天"]');
@@ -5180,8 +5181,14 @@ try {
     await waitText(A, '.cx-stage-body', '本章已读完', '本章念完提示翻章', 30000);
     await send(A, '下一章');
     await waitText(A, '.cx-stage-body', '第二章的第一段', '「下一章」念出第二章第一段', 30000);
-    const modelRow2 = (await apiAs(A, 'GET', '/api/plugins/novel-reader/models')).json.models?.find(m => m.name === BOOK);
-    check(!!modelRow2 && (modelRow2.chapter_id || '').endsWith('1002') && Number(modelRow2.chapter_offset) === 1, '服务端的进度跟着到了第二章第 1 段', JSON.stringify({ chapter_id: modelRow2?.chapter_id, offset: modelRow2?.chapter_offset }));
+    // 进度的两笔 PUT（翻章清零、念完第一段记 1）按先后排队：等最后一笔落库
+    let modelRow2 = null;
+    for (let i = 0; i < 80 && !modelRow2; i++) {
+      const m = (await apiAs(A, 'GET', '/api/plugins/novel-reader/models')).json.models?.find(x => x.name === BOOK);
+      if (m && (m.chapter_id || '').endsWith('1002') && Number(m.chapter_offset) === 1) modelRow2 = m;
+      else await sleep(100);
+    }
+    check(!!modelRow2, '服务端的进度跟着到了第二章第 1 段', JSON.stringify({ chapter_id: modelRow2?.chapter_id, offset: modelRow2?.chapter_offset }));
 
     // 7. 最高档下它念的段落是密文，圆孔里才是原文
     await openTool(A, 'tool-effort');
