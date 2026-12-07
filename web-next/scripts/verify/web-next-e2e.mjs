@@ -3870,6 +3870,71 @@ try {
     });
     check(!plainAgain.covered && plainAgain.shown === 'visible', '关掉以后：同一块谜底变回明文');
 
+    // ---- 揭晓以后再来一局（只主持人有这个按钮）----
+    check((await buttonState(B, '再来一局')) === 'missing', '揭晓以后：乙（不是主持人）的面板上没有「再来一局」');
+    await clickInPanel(A, 'button', '再来一局', '再来一局');
+    await until(A, () => !!document.querySelector('.cx-picker-body .ts-story'), '再来的选本窗口', 10000);
+    await shot(A, '84b-a-soup-again-picker');
+    const kaiguoBefore = await countIn(A, '海龟汤开锅');
+    await clickReal(A, '.cx-picker-body .ts-btn.primary.pick', '用它开局', '用它开局');
+    await until(A, () => !document.querySelector('.cx-picker'), '选本窗口关上', 10000);
+    await waitCount(A, '海龟汤开锅', kaiguoBefore + 1, '新一锅的开锅消息（新谜面发到了群里）', 15000);
+    await waitPanelText(A, '进行中', '面板回到进行中', 10000);
+    check(true, '揭晓以后主持人点「再来一局」：弹出选本窗口，选完照第一次那样开局——新谜面发到了群里，面板回到进行中');
+    await waitPanelText(B, '进行中', '乙的面板也跟上新一局', 25000);
+    await shot(A, '84c-a-soup-again-playing');
+
+    // ---- 顶栏的插件面板按钮：已有的群也能从这里发起插件游戏 ----
+    const BTN = '[data-shot="head-plugin"]';
+    const problemsPB = problemCount();
+    const PB = '旧群开新锅';
+    await createRoom(PB, null, { openOthers: false });
+    {
+      const placed = await A.evaluate(sel => {
+        const btn = document.querySelector(sel);
+        const more = document.querySelector('[data-shot="head-more"]');
+        return !!btn && !!more && !!(more.compareDocumentPosition(btn) & Node.DOCUMENT_POSITION_PRECEDING);
+      }, BTN);
+      check(placed, '群聊顶栏、「…」的左边有常驻的插件面板按钮（这个群还没挂面板，按钮也在）');
+      await tap(A, BTN, '插件面板按钮');
+      await until(A, () => !!document.querySelector('.ant-dropdown-menu-item-group-title'), '模式列表出来了', 8000);
+      const groupTitle = await textOf(A, '.ant-dropdown-menu-item-group-title');
+      const items = await menuItems(A);
+      check(
+        groupTitle.includes('在这个群里启用') && items.join('/') === '海龟汤/只言片语/谁是卧底/剧本杀组局/猜数字',
+        '没挂面板时点按钮：列表的标题是「在这个群里启用」，列出启用插件贡献的五种群聊模式（建群时选的就是这些）',
+        `${groupTitle}｜${items.join('、')}`,
+      );
+      await shot(A, '88-a-head-plugin-modes');
+      await clickReal(A, '.ant-dropdown-menu-item', '海龟汤', '模式列表里的海龟汤');
+      await until(A, () => !!document.querySelector('.cx-picker-body .ts-story'), '群主弹出的选故事本窗口', 10000);
+      await until(A, () => !!document.querySelector('.cx-work.has-drawer'), '海龟汤的面板挂上来了', 20000);
+      const roomsPOSTs = statusOf('甲', 'POST', '/api/plugins/turtle-soup/rooms');
+      check(
+        roomsPOSTs.length === 2 && roomsPOSTs[1] === 200,
+        '选「海龟汤」：对这个已有的群发了一次 cngp:room-created，插件登记了房间（POST /rooms 200）、挂上了面板，群主这边弹出选故事本的窗口',
+        roomsPOSTs.join(','),
+      );
+      check(problemCount() - problemsPB === 0, '给已有的群启用插件这一步：没有失败的请求、脚本错误或控制台错误', `多了 ${problemCount() - problemsPB} 条`);
+      await shot(A, '88b-a-head-plugin-enabled');
+      await clickReal(A, '.cx-picker-cancel', '取消', '选本窗口的取消');
+      await until(A, () => !document.querySelector('.cx-picker'), '选本窗口关上', 8000);
+      // 面板开着：按钮是选中状态，点它收起、再点展开（「…」菜单里原来那一项保留不动）
+      check((await A.$eval(BTN, e => e.getAttribute('aria-pressed'))) === 'true', '面板开着时按钮是选中状态');
+      await tap(A, BTN, '插件面板按钮（收起）');
+      await until(A, () => !document.querySelector('.cx-work.has-drawer'), '点按钮收起面板', 8000);
+      await tap(A, BTN, '插件面板按钮（展开）');
+      await until(A, () => !!document.querySelector('.cx-work.has-drawer'), '再点按钮展开面板', 8000);
+      await shot(A, '88c-a-head-plugin-toggle');
+    }
+    // 私聊不显示这枚按钮（没挂面板的私聊）
+    await tap(A, '[data-shot="nav-new"]');
+    await until(A, () => !!document.querySelector('.cx-pick-row'), '甲的新建会话');
+    await clickText(A, '.cx-pick-row', NAME_B, '候选里的乙', false);
+    await until(A, () => (document.querySelector('[data-shot="head-title"]')?.textContent ?? '').includes(NAME_B), '打开了和乙的私聊', 15000);
+    await sleep(400);
+    check(await A.evaluate(sel => !document.querySelector(sel), BTN), '私聊顶栏没有这枚按钮（除非它挂着面板）');
+
     // ---- 剧本杀组局：没有面板，建群时替发起人发一句 ----
     const mmID = await createRoom('周末组局', '剧本杀组局');
     await until(A, () => [...document.querySelectorAll('.cx-msg-own')].some(e => (e.querySelector('.cx-text')?.textContent ?? '').includes('剧本杀组局已发起')), '组局的那一句', 10000);

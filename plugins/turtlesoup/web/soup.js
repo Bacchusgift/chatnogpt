@@ -133,6 +133,12 @@
       };
       row.appendChild(end);
     }
+    // 揭晓了还能再来一局：后端本来就支持同一个群直接开局（覆盖上一局），选完故事本照第一次那样开锅
+    if (gs.game.is_host && gs.game.phase === 2) {
+      const again = document.createElement('button'); again.type = 'button'; again.className = 'ts-btn primary'; again.textContent = '再来一局';
+      again.onclick = () => tsOpenStoryPicker(curConv());
+      row.appendChild(again);
+    }
     p.appendChild(row);
   }
 
