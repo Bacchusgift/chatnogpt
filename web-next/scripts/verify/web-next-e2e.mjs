@@ -4286,7 +4286,7 @@ try {
     await tap(A, '[data-shot="nav-new"]');
     await until(A, () => !!document.querySelector('.cx-pick-row'), '甲的新建会话');
     await clickText(A, '.cx-pick-row', NAME_B, '候选里的乙', false);
-    await until(A, () => (document.querySelector('[data-shot="head-title"]')?.textContent ?? '').includes(NAME_B), '打开了和乙的私聊', 15000);
+    await until(A, name => (document.querySelector('[data-shot="head-title"]')?.textContent ?? '').includes(name), '打开了和乙的私聊', 15000, NAME_B);
     await sleep(400);
     check(await A.evaluate(sel => !document.querySelector(sel), BTN), '私聊顶栏没有这枚按钮（除非它挂着面板）');
 
