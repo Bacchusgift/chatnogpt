@@ -1116,5 +1116,7 @@ CHATNOGPT_E2E_NEXT=1 go test -timeout 30m -run TestWebNextEndToEnd .  # 在仓�
 ### 12.5 怎么验收
 
 - Go：`admin_test.go`，两种存储各跑一遍（用例清单见 README 的「测试」一节）。
-- 浏览器：`web-admin/` 的页面各有截图（`Pictures/chatnogpt-admin/shots/`，假数据）；主站的四处改动在
-  `npm run verify:next` 的既有段落里顺带验（已注销显示、私聊只读、注册关闭提示、公告条在第三步加进脚本）。
+- 浏览器：`web-admin/` 的页面各有截图（`Pictures/chatnogpt-admin/shots/`，假数据）；后台全流程和主站的四处改动
+  （已注销显示、私聊只读、注册关闭提示、公告条，加上只言片语读牌库、海龟汤开关、五个插件的用量）
+  由 `npm run verify:admin`（`scripts/verify/admin-flow.mjs`）走一遍：管理员封禁 / 解封 / 停用插件 / 传牌库 / 注销，
+  乙在聊天站点开局看手牌换图、看公告条和只读。

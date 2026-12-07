@@ -344,7 +344,17 @@ func (s *server) buildRoutes(mux *http.ServeMux) {
 	}})
 	pluginbase.Register(dixitPlugin)
 	pluginbase.Register(ucPlugin)
-	pluginbase.Register(murdermystery.New())
+	pluginbase.Register(murdermystery.New(murdermystery.Config{Members: func(convID, userID string) error {
+		// 组局登记的成员校验：调用者得是这个群的成员（和海龟汤的同一套）
+		c, err := s.store.ConvDetail(convID, userID)
+		if err != nil {
+			return err
+		}
+		if c.Kind != 1 {
+			return errors.New("需要群聊")
+		}
+		return nil
+	}}))
 	pluginbase.Register(guessnumber.New(guessnumber.Config{DB: pluginDB, Dir: s.store.Dir(), Members: func(convID, userID string) ([]guessnumber.Player, error) {
 		c, err := s.store.ConvDetail(convID, userID)
 		if err != nil {

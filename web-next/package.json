@@ -17,7 +17,8 @@
     "avatars": "node scripts/avatars.mjs",
     "wallpaper": "node scripts/wallpaper.mjs",
     "verify:api": "node scripts/verify/api-walk.mjs",
-    "verify:next": "node scripts/verify/web-next-e2e.mjs"
+    "verify:next": "node scripts/verify/web-next-e2e.mjs",
+    "verify:admin": "node scripts/verify/admin-flow.mjs"
   },
   "dependencies": {
     "@ant-design/icons": "6.3.4",

@@ -692,6 +692,8 @@ func (p *Plugin) handleStories(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
+		// 后台的开关（v2.9.0）：关着就只看到内置的和自己上传的，别人上传的不在选本名单里（谜底照旧只有主持人可见）
+		showOthers := showPublicStories()
 		type storyView struct {
 			ID     string `json:"id"`
 			Riddle string `json:"riddle"`
@@ -700,6 +702,9 @@ func (p *Plugin) handleStories(w http.ResponseWriter, r *http.Request) {
 		}
 		out := []storyView{}
 		for _, s := range stories {
+			if s.OwnerID != "" && s.OwnerID != user && !showOthers {
+				continue
+			}
 			out = append(out, storyView{ID: s.ID, Riddle: s.Riddle, System: s.OwnerID == "", Mine: s.OwnerID == user})
 		}
 		writeJSONOK(w, map[string]any{"stories": out})
@@ -820,6 +825,8 @@ func (p *Plugin) handleSub(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
+			// 一局开始（v2.9.0 后台管理的用量统计）
+			pluginbase.CurrentHooks().RecordPlay(Name, user, req.ConvID)
 			writeJSONOK(w, map[string]any{"game": g})
 		case len(parts) == 3 && parts[2] == "end" && r.Method == http.MethodPost:
 			if !p.isMember(parts[1], user) {
@@ -863,6 +870,13 @@ func (p *Plugin) handleSub(w http.ResponseWriter, r *http.Request) {
 // ---- 工具 ----
 
 func runes(s string) int { return utf8.RuneCountInString(s) }
+
+// showPublicStories 后台的开关「选故事本时显示别人上传的故事本」（v2.9.0）：
+// 声明见 Meta，存储在站点设置里（按插件分开）；没设置过 = 关（只看内置和自己的）。
+func showPublicStories() bool {
+	v, ok := pluginbase.CurrentHooks().GetSetting(Name, "show_public_stories")
+	return ok && v == "1"
+}
 
 func newID() string {
 	return base64.RawURLEncoding.EncodeToString(randomBytes(9))
