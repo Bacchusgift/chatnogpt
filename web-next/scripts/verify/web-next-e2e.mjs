@@ -294,10 +294,32 @@ let stopped = false;
 let offlineNow = false;
 /** 还开着的窗口，按名字：哪一步出错时把它们都拍下来 */
 const livePages = new Map();
+/**
+ * 「阅读」那段用的假章节字体（https://lf3-awef.bytetos.com/obj/fake-chapter.woff2）：
+ * 浏览器渲染到那几段书真的会去下载它。在这里把它拦下来，用程序自带的一款字体文件顶上
+ * （不碰外网）。每一个新开的窗口都装上——不然别的窗口一打开和书的对话就是一次 404。
+ */
+const READER_FONT_FILE = path.join(REPO, 'web', 'next', 'assets', fs.readdirSync(path.join(REPO, 'web', 'next', 'assets')).find(f => f.endsWith('.woff2')) || 'x');
+let readerFontBody = null;
+const hookFakeFont = async page => {
+  if (page.__fakeFontHooked) return;
+  page.__fakeFontHooked = true;
+  await page.setRequestInterception(true);
+  page.on('request', r => {
+    if (!r.url().endsWith('fake-chapter.woff2')) return r.continue();
+    try {
+      readerFontBody = readerFontBody || fs.readFileSync(READER_FONT_FILE);
+      r.respond({ status: 200, contentType: 'font/woff2', headers: { 'Access-Control-Allow-Origin': '*' }, body: readerFontBody });
+    } catch {
+      r.respond({ status: 404, body: '' });
+    }
+  });
+};
 async function newPage(who, mobile = false) {
   const page = await (await browser.createBrowserContext()).newPage();
   await page.setViewport(mobile ? { width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true } : { width: 1440, height: 900 });
   watch(page, who);
+  await hookFakeFont(page);
   await page.evaluateOnNewDocument(TRACE_SCROLL);
   await page.evaluateOnNewDocument(COVER_GUARD);
   if (process.env.DEBUG) await page.evaluateOnNewDocument(TRACE_NET);
@@ -5053,21 +5075,8 @@ try {
     await ensureUser(B, NAME_B);
     await ensureUncovered(A);
     const BOOK = '三体';
-    // 假的章节字体：浏览器真会去下载这条 @font-face。把假的字体地址拦下来，用程序自己带的一款字体文件顶上（不碰外网）
-    const FONT_FILE = path.join(REPO, 'web', 'next', 'assets', fs.readdirSync(path.join(REPO, 'web', 'next', 'assets')).find(f => f.endsWith('.woff2')) || '');
-    const serveFakeFont = async page => {
-      await page.setRequestInterception(true);
-      page.on('request', r => {
-        if (r.url().endsWith('fake-chapter.woff2')) {
-          try {
-            r.respond({ status: 200, contentType: 'font/woff2', headers: { 'Access-Control-Allow-Origin': '*' }, body: fs.readFileSync(FONT_FILE) });
-          } catch {
-            r.respond({ status: 404, body: '' });
-          }
-        } else r.continue();
-      });
-    };
-    await serveFakeFont(A);
+    // 假的章节字体已在 newPage 里给每个窗口拦好（hookFakeFont）：这里再挂一次也只是幂等
+    await hookFakeFont(A);
     const readPanel = async () =>
       (await A.evaluate(() => (document.querySelector('[data-shot="plugin-panel"]')?.innerText ?? '').replace(/\n+/g, ' | ')));
     /** 假章节：和真扩展同一个协议（url/title/text/fontURL/paragraphs；catalog 给 chapters）。正文全是假的，不碰任何小说网站 */
@@ -5243,7 +5252,7 @@ try {
     // 10. 桌面端（照约定模拟标记）：目录里没有「阅读」，侧栏里没有这本书
     const tokenA = await A.evaluate(() => localStorage.getItem('cngp_token'));
     const DK = await newPage('阅');
-    await serveFakeFont(DK);
+    await hookFakeFont(DK);
     await DK.goto(`${BASE}/?desktop=none`, { waitUntil: 'domcontentloaded' });
     await DK.evaluate(t => localStorage.setItem('cngp_token', t), tokenA);
     await DK.reload({ waitUntil: 'domcontentloaded' });
