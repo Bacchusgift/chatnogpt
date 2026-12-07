@@ -168,6 +168,30 @@ export function Composer({ compact }: { compact: boolean }) {
     document.documentElement.style.setProperty('--reveal-alpha', String(revealOpacity / 100));
   }, [revealOpacity]);
 
+  // ---------- 回车发送 ----------
+  /**
+   * 组字标记：true 表示输入法正在组字。要在原生输入元素上自己听 compositionstart / compositionend 记下它，
+   * 不能只看回车事件上的 isComposing——Safari 确认候选字的那次回车 keydown 先到、compositionend 后到，
+   * 而且那次事件的 isComposing 是假的（Chrome 是真的）。标记只在挂载时接一次：Sender 的 ref 上有原生输入元素。
+   */
+  const composingRef = useRef(false);
+  useEffect(() => {
+    const ta = senderRef.current?.inputElement as HTMLTextAreaElement | null;
+    if (!ta) return undefined;
+    const start = () => {
+      composingRef.current = true;
+    };
+    const end = () => {
+      composingRef.current = false;
+    };
+    ta.addEventListener('compositionstart', start);
+    ta.addEventListener('compositionend', end);
+    return () => {
+      ta.removeEventListener('compositionstart', start);
+      ta.removeEventListener('compositionend', end);
+    };
+  }, []);
+
   const readonly = !!conv?.peerBotDeleted;
   const isRoom = conv?.kind === 'room';
   const target = targetId ? who(targetId) : null;
@@ -175,6 +199,7 @@ export function Composer({ compact }: { compact: boolean }) {
   const myBots = useMemo(() => usableBots(bots, meId), [bots, meId]);
 
   // ---------- @ 联想（只在有机器人的会话里提示：那里才用得上 @） ----------
+  const memberKey = (conv?.memberIds ?? []).join(',');
   const members = useMemo<MemberPick[]>(() => {
     if (!isRoom) return NO_MEMBERS;
     const out = (conv?.memberIds ?? [])
@@ -182,9 +207,10 @@ export function Composer({ compact }: { compact: boolean }) {
       .map(id => ({ id, who: who(id) }))
       .filter((m): m is MemberPick => !!m.who);
     return out.length ? out : NO_MEMBERS;
-    // memberIds 来自 conv，conv 变了它才会变
+    // memberIds 只按内容比（拼成一串）：会话列表每 5 秒刷新都是新的会话对象，按对象比，
+    // 候选名单就每 5 秒重建一次，Suggestion 见到「新的名单」会把高亮拨回第一行——正拿箭头挑人的时候就跳行了
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [conv, isRoom, meId]);
+  }, [memberKey, isRoom, meId]);
   const hasBots = useMemo(() => members.some(m => m.who.isBot), [members]);
   const mention = useMemo(() => (hasBots ? mentionQuery(value, caret) : null), [hasBots, value, caret]);
   const mentionList = useMemo<MemberPick[]>(() => {
@@ -450,11 +476,37 @@ export function Composer({ compact }: { compact: boolean }) {
             onKeyUp={event => setCaret(event.currentTarget.selectionEnd ?? caret)}
             onKeyDown={event => {
               if (event.key === 'Escape' && mention) dismissedAt.current = mention.at;
-              // 联想面板开着时，上下键在候选里移动（这件仍交给 Suggestion）
+              // 联想面板开着时，上下键在候选里挪高亮（这件仍交给 Suggestion）。
+              // 它的类型写的是 void，运行时对「面板开着的回车」会 preventDefault 并返回 false；
+              // 这里看 defaultPrevented 就行：面板开着时只有被它拿走的键会被 preventDefault
               onKeyDown(event);
+              const pickedBySuggestion = event.key === 'Enter' && event.defaultPrevented;
               // 不带修饰键的按键不再往外传：Suggestion 外面套着一层 Cascader，它会把空格键当成「展开」拦下来，字就打不进去了。
               // 带修饰键的（Ctrl+P 搜会话这类全局快捷键）照常往外传
               if (!event.ctrlKey && !event.metaKey && !event.altKey) event.stopPropagation();
+
+              // 候选面板开着的回车是选人：选面板里高亮的那一行（就是箭头挪出来的那个高亮；类名读不到时退回第一个候选）。
+              // 组字中的回车是选字，不是选人（理由见 composingRef）；带修饰键的（Shift/Ctrl/Alt/⌘+回车）不选也不发，这枚键还是归面板。
+              // Suggestion 已经挡住了换行，选完这里也不发、也不让 Sender 再走它自己那条路
+              if (pickedBySuggestion) {
+                if (!composingRef.current && !event.nativeEvent.isComposing && !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey) {
+                  const activeId = document.querySelector('.cx-mention-popup li[class*="menu-item-active"]')?.getAttribute('data-path-key') ?? null;
+                  const picked = (activeId && mentionList.find(m => m.id === activeId)) || mentionList[0];
+                  if (picked) pickMention(picked.id);
+                }
+                return false;
+              }
+
+              // 回车发送：Sender 自己那条回车路是死的（它内部的 submitDisabled 只有自带的发送按钮才会更新，
+              // 这里用的是自己的按钮，所以那开关从挂载起一直是 true），发消息就在这里发，和发送按钮用同一个 submit。
+              // Shift+回车落到下面，不拦，让输入框照常换行；Ctrl / Alt / ⌘+回车也不拦（保持现状，不发送）。
+              if (event.key === 'Enter' && !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey) {
+                // 组字中的回车是选字，不是发送（理由见 composingRef）；返回 false 让 Sender 内部那条路也别再动
+                if (composingRef.current || event.nativeEvent.isComposing) return false;
+                event.preventDefault();
+                void submit(valueRef.current);
+                return false;
+              }
             }}
             onSubmit={submit}
             header={
