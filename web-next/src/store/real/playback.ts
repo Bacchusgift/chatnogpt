@@ -59,6 +59,12 @@ const idleTimers = new Map<string, number>();
 const keyOf = (convId: string, senderId: string) => convId + '|' + senderId;
 /** 排到了、还没开始打字的那一条：这短短一段里思考行演它（「思考中 · Ns」换成「已思考 N 秒」） */
 let staged: { convId: string; senderId: string; nickname: string; since: number } | null = null;
+/**
+ * 已经从队列里拿出来、思考行演着还没开始打字的那一条。
+ * 它不在 queue 里，只被那个「稍等一下开始打字」的定时器拿着：这会儿切走了会话，定时器一撤它就没了，
+ * 所以单独记着，flushPlayback 好把它落定（不然这条回复在这个页面里再也出不来）。
+ */
+let starting: Queued | null = null;
 
 /** 这个人发来的消息要不要播。现在只有机器人；以后要加「虚拟对话方」，在这里认。 */
 function isPlayer(senderId: string): boolean {
@@ -182,6 +188,7 @@ function pump() {
     return;
   }
   playing = true;
+  starting = item;
   const started = item.thinkSec == null ? Date.now() : Date.now() - (item.thinkSec as number) * 1000;
   staged = { convId: item.convId, senderId: item.msg.sender_id, nickname: item.msg.nickname, since: started };
   syncThinking();
@@ -190,6 +197,7 @@ function pump() {
     : START_DELAY_MIN_MS + Math.random() * (START_DELAY_MAX_MS - START_DELAY_MIN_MS);
   timer = window.setTimeout(() => {
     timer = undefined;
+    starting = null;
     if (item.gen !== gen || !playing) return;
     if (!viewing(item.convId)) {
       settle(item);
@@ -258,7 +266,9 @@ function release(convId: string, senderId: string) {
  */
 export function flushPlayback() {
   gen++;
-  const pending = queue;
+  // 排着的，加上已经拿出来、还没开始打字的那一条（它按先后来在最前面）：都要落定
+  const pending = starting ? [starting, ...queue] : queue;
+  starting = null;
   queue = [];
   window.clearTimeout(timer);
   window.clearTimeout(watchdog);

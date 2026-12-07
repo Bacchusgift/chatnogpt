@@ -10,6 +10,7 @@
  *   PAUSE=400 node scripts/verify/web-next-e2e.mjs         # 每步之间停一下，看着它跑（调试用）
  *   SKIP_TO=插件门面 node scripts/verify/web-next-e2e.mjs  # 注册登录完直接跳到名字以这几个字开头的那一步（调试单步用）
  *   DEBUG=1 node scripts/verify/web-next-e2e.mjs           # 出错时多打一些诊断（焦点去了哪、页面里有哪些弹窗、连接和事件）
+ *   LATENCY=400 node scripts/verify/web-next-e2e.mjs       # 给每个请求加这么多毫秒延迟（调试用：在文件后端上模仿慢的后端；好些计时的检查会不过）
  *
  * 也可以让 Go 测试来带着跑（那时服务端和假模型都由测试起，假模型是 httptest 的，还会先铺几段日期不同的会话）：
  *   CHATNOGPT_E2E_NEXT=1 go test -timeout 30m -run TestWebNextEndToEnd .
@@ -257,6 +258,12 @@ async function newPage(who, mobile = false) {
   // 「开启系统通知」那一行只在专门试它的窗口里留着（见「通知和未读」那一段）；这里的窗口都当作点过「暂不」，
   // 别处的断言和截图里不带着它
   await page.evaluateOnNewDocument(() => { try { localStorage.setItem('cngp_notif_banner', '0'); } catch { /* 隐私模式写不进去 */ } });
+  // LATENCY=毫秒：给这个窗口的每个请求加上这么多延迟（调试用：在文件后端上模仿数据库后端那种慢，查和快慢有关的问题）
+  if (process.env.LATENCY) {
+    const cdp = await page.createCDPSession();
+    await cdp.send('Network.enable');
+    await cdp.send('Network.emulateNetworkConditions', { offline: false, latency: Number(process.env.LATENCY), downloadThroughput: -1, uploadThroughput: -1 });
+  }
   livePages.set(who, page);
   page.on('close', () => livePages.delete(who));
   return page;
@@ -516,7 +523,8 @@ async function locate(page, selector, text, exact = true) {
       if (scroller) {
         const sr = scroller.getBoundingClientRect();
         if (b.top < sr.top || b.bottom > sr.bottom) {
-          el.scrollIntoView({ block: 'center' });
+          // 一步到位地滚：让它慢慢地滚的话，滚到最后一丁点儿时看着像停了、其实还在动，点下去就落到隔壁一行
+          el.scrollIntoView({ block: 'center', behavior: 'instant' });
           return { miss: '在滚动容器里看不见，先滚过去' };
         }
       }
@@ -1505,7 +1513,10 @@ try {
 
   // ================= ⑦ 机器人 =================
   /** 对话区里机器人说了几句 */
-  const botSays = page => page.evaluate(name => [...document.querySelectorAll('.cx-msg-ai')].filter(e => e.querySelector('.cx-name-text')?.textContent.trim() === name).length, BOT);
+  /** 对话里机器人说的有几条：按消息根节点上的发送者（cx-from-<id>）数。
+   *  不能按名字那一行数：连着两条都是机器人的话，后一条不再写名字。数据库后端里同一秒内的先后不确定，
+   *  「连发3」和它的回复谁排前面两次读可能不一样，按名字数就会前后差一条 */
+  const botSays = page => page.evaluate(id => [...document.querySelectorAll('.cx-msg-ai')].filter(e => e.classList.contains('cx-from-' + id)).length, state.botID);
   /** 群里现在有几个人（问服务端） */
   const countNow = async who => (await apiAs(who, 'GET', `/api/conversations/${state.roomID}`)).json.conversation?.member_count;
   const toastText = page => page.evaluate(() => [...document.querySelectorAll('.ant-message-notice')].map(e => e.textContent.trim()).join(' | '));
@@ -1993,7 +2004,7 @@ try {
     const countBack = await botSays(A);
     await sleep(2500);
     const later = await lastBubble();
-    check(countBack === baseS + 1 && Array.from(back.text).length === 1000 && !back.typing && !later.typing && (await botSays(A)) === countBack, '④ 切回来：那条长文是完整的（一千字），没有在打的，也没有重放', `${Array.from(back.text).length} 个字`);
+    check(countBack === baseS + 1 && Array.from(back.text).length === 1000 && !back.typing && !later.typing && (await botSays(A)) === countBack, '④ 切回来：那条长文是完整的（一千字），没有在打的，也没有重放', `回去时多了 ${countBack - baseS} 条，最后一条 ${Array.from(back.text).length} 个字${back.typing ? '、还在打字' : ''}；两秒半后${later.typing ? '又在打字' : '没在打字'}，这时一共多了 ${(await botSays(A)) - baseS} 条`);
 
     // 人不在眼前时到的回复：不进队列，直接是完整消息
     await reset();
@@ -2075,11 +2086,13 @@ try {
         .catch(() => false);
       if (!raceServed) await sleep(150);
     }
+    /** 机器人说的最后一条：一共几句（和 botSays 同一个数法）、是不是在打字、写了多少 */
     const lastAi = () =>
-      A.evaluate(() => {
-        const el = [...document.querySelectorAll('.cx-msg-ai')].at(-1);
-        return { n: document.querySelectorAll('.cx-msg-ai').length, typing: el?.classList.contains('is-typing') ?? false, text: el?.querySelector('.cx-text')?.textContent ?? '', thought: el?.querySelector('.cx-thought')?.textContent.trim() ?? '' };
-      });
+      A.evaluate(id => {
+        const mine = [...document.querySelectorAll('.cx-msg-ai')].filter(e => e.classList.contains('cx-from-' + id));
+        const el = mine.at(-1);
+        return { n: mine.length, typing: el?.classList.contains('is-typing') ?? false, text: el?.querySelector('.cx-text')?.textContent ?? '', thought: el?.querySelector('.cx-thought')?.textContent.trim() ?? '' };
+      }, state.botID);
     // 等列表刷新（5 秒一轮）发现手里落后了、把这条补回来：补回来的得是「正在打字」的那一条，不能是整条
     let raceShown = null;
     for (let i = 0; i < 100 && !raceShown; i++) {
@@ -2089,7 +2102,7 @@ try {
     }
     await waitIdle('扣着的那条打完', 30000);
     const raceDone = await lastAi();
-    check(raceServed && !!raceShown && raceShown.typing && raceShown.text.length < 1000, '⑧ 连接上的消息晚到了、列表刷新先看到机器人的回复：它照样从第一个字打起，没有整条一下子冒出来', raceShown ? `刚出现时：${raceShown.typing ? '在打字' : '已经是整条'}，${Array.from(raceShown.text).length} 个字` : '十秒里页面上一直没出现');
+    check(raceServed && !!raceShown && raceShown.typing && raceShown.text.length < 1000, '⑧ 连接上的消息晚到了、列表刷新先看到机器人的回复：它照样从第一个字打起，没有整条一下子冒出来', raceShown ? `刚出现时：${raceShown.typing ? '在打字' : '已经是整条'}，${Array.from(raceShown.text).length} 个字（${raceShown.text.slice(0, 14)}）；之前数到 ${raceBase} 句` : `十秒里页面上一直没出现（之前数到 ${raceBase} 句，服务端${raceServed ? '已经有' : '还没有'}这条回复）`);
     check(raceDone.n === raceBase + 1 && Array.from(raceDone.text).length === 1000 && !raceDone.typing && raceDone.thought.includes('已思考'), '⑧ 打完是完整的一条，带着「已思考 N 秒」', raceDone.thought || '没有「已思考」');
     // 扣着的那一下随后到了：不重复，也不重放
     await A.evaluate(() => {
@@ -2101,6 +2114,35 @@ try {
     const raceAfter = await lastAi();
     check(raceAfter.n === raceBase + 1 && !raceAfter.typing && !(await A.evaluate(() => !!document.querySelector('[data-shot="thinking"]'))), '⑧ 连接上那一下随后到了：不多出一条，也不重放');
     if (raceShown) await shot(A, '49b-a-play-late-ws');
+
+    // ⑨ 回复到了、思考行演着还没开始打字的那一下（几十到几百毫秒）切走了会话：这一条要落成完整的一条，切回来还在，不能丢。
+    // 播放队列里「已经拿出来、还没开始打字」的那一条原先只被一个定时器拿着，切会话时定时器一撤它就没了，页面里再也出不来
+    await A.evaluate(() => {
+      window.__hold.on = true;
+      window.__hold.held = [];
+    });
+    const baseDrop = await botSays(A);
+    await send(A, '连接上晚到就切走');
+    let dropServed = false;
+    for (let i = 0; i < 100 && !dropServed; i++) {
+      dropServed = await apiAs(A, 'GET', `/api/conversations/${raceConv}/messages`)
+        .then(r => (r.json.messages ?? []).filter(m => m.sender_id === state.botID).length > baseDrop)
+        .catch(() => false);
+      if (!dropServed) await sleep(150);
+    }
+    // 把连接上那一下交给应用；100 毫秒后它已经进了播放队列、还没开始打字，这时候切走
+    await A.evaluate(() => {
+      const run = window.__hold.held.splice(0);
+      window.__hold.on = false;
+      for (const deliver of run) deliver();
+    });
+    await sleep(100);
+    await openConv(A, NAME_B);
+    await sleep(600);
+    await openConv(A, BOT);
+    await sleep(800);
+    const dropped = await lastBubble();
+    check(dropServed && (await botSays(A)) === baseDrop + 1 && dropped.text === '回复：连接上晚到就切走' && !dropped.typing, '⑨ 回复刚到、还没开始打字的那一下切走了会话：它落成完整的一条，切回来还在', `${(await botSays(A)) - baseDrop} 条新的，最后一条是「${Array.from(dropped.text).slice(0, 12).join('')}」${dropped.typing ? '、还在打字' : ''}`);
 
     // ⑦ 想得很久（三十秒以上）也不出错
     await reset();

@@ -211,7 +211,8 @@ export function MessageList({ convId }: { convId: string }) {
           tabIndex: 0,
           classNames: {
             // is-typing：这一条正在逐字输出（打字机还没打完）
-            root: cls('cx-msg', 'cx-msg-ai', m.typing && 'is-typing', m.id === lastAiId && !liveThinking && 'is-last', m.id === lastId && 'is-last-any'),
+            // cx-from-<发送者 id>：这条是谁说的。连着两条同一个的人，后一条不再写名字，所以名字那一行不能当成「谁说的」用（验收脚本按这个类数）
+            root: cls('cx-msg', 'cx-msg-ai', `cx-from-${m.senderId}`, m.typing && 'is-typing', m.id === lastAiId && !liveThinking && 'is-last', m.id === lastId && 'is-last-any'),
             header: 'cx-msg-header',
             body: 'cx-msg-body',
             content: 'cx-msg-content',
