@@ -39,8 +39,11 @@ const PAUSE = Number(process.env.PAUSE || 0);
 
 const out = [];
 const say = (...a) => {
-  out.push(a.join(' '));
-  console.log(...a);
+  // 每行前面带上几点几分：出事以后好对着服务端的日志看（app-stderr.log 也带时间）
+  const line = a.join(' ');
+  const text = line && !line.startsWith('\n') ? `[${new Date().toTimeString().slice(0, 8)}] ${line}` : line;
+  out.push(text);
+  console.log(text);
 };
 const results = [];
 let stepName = '（开始）';
@@ -942,6 +945,9 @@ async function run(title, fn) {
         if (process.env.DEBUG) {
           const net = await page.evaluate(() => (window.__net ?? []).slice(-45).map(e => e.join(' '))).catch(() => []);
           if (net.length) say(`  （${who} 的连接记录：${net.join('  ')}）`);
+          // 伪装播放那一步在页面里留了一支笔（思考行的秒数、几条在打字、两帧之间停了多久）：也印出来
+          const pbTail = await page.evaluate(() => (window.__pb ? { events: window.__pb.events.slice(-30).map(e => e.join(' ')), stalls: window.__pb.stalls.map(e => e.join('+')), visible: document.visibilityState, bots: [...document.querySelectorAll('.cx-msg-ai')].length, last: [...document.querySelectorAll('.cx-msg')].slice(-3).map(e => (e.classList.contains('cx-msg-own') ? '我：' : '它：') + (e.querySelector('.cx-text')?.textContent ?? '').slice(0, 12)) } : null)).catch(() => null);
+          if (pbTail) say(`  （${who} 的播放记录：${pbTail.events.join(' ｜ ')}；卡住过：${pbTail.stalls.join(' ') || '没有'}；可见=${pbTail.visible}，机器人说了 ${pbTail.bots} 句，最后三条 ${pbTail.last.join(' / ')}）`);
         }
       } catch {
         /* 拍不到就算了 */
@@ -1814,11 +1820,15 @@ try {
     // 变了才记一笔；正在打字的那条每长一截也记一笔（量打字快慢、句末停多久）
     const rowBot = `[data-shot="conv-${(await rowOf(A, BOT))?.replace('conv-', '')}"]`;
     await A.evaluate(row => {
-      const pb = (window.__pb = { events: [], typing: [], reveals: 0 });
+      const pb = (window.__pb = { events: [], typing: [], reveals: 0, stalls: [] });
       let lastSig = '';
       let lastLen = -1;
+      let lastT = performance.now();
       const loop = () => {
         const t = Math.round(performance.now());
+        // 两帧之间停了这么久：页面的主线程卡住了（排查用）
+        if (t - lastT > 400) pb.stalls.push([t, t - lastT]);
+        lastT = t;
         const th = document.querySelector('[data-shot="thinking"]');
         const typing = [...document.querySelectorAll('.cx-msg.is-typing')];
         const thought = [...document.querySelectorAll('.cx-thought')].at(-1)?.textContent.trim() ?? '';
@@ -1845,7 +1855,7 @@ try {
       };
       requestAnimationFrame(loop);
     }, rowBot);
-    const reset = () => A.evaluate(() => { window.__pb.events.length = 0; window.__pb.typing.length = 0; window.__pb.reveals = 0; });
+    const reset = () => A.evaluate(() => { window.__pb.events.length = 0; window.__pb.typing.length = 0; window.__pb.reveals = 0; window.__pb.stalls = []; });
     const snapshot = () => A.evaluate(() => ({ events: window.__pb.events.slice(), typing: window.__pb.typing.slice(), reveals: window.__pb.reveals }));
     const waitIdle = (what, timeout = 30000) => until(A, () => !document.querySelector('.cx-msg.is-typing') && !document.querySelector('[data-shot="thinking"]'), what, timeout);
     const typingNow = () => A.evaluate(() => document.querySelectorAll('.cx-msg.is-typing').length);
@@ -1993,6 +2003,95 @@ try {
     check((await botSays(A)) === baseAway + 1 && away.text === '回复：人不在的时候问一句' && !away.typing && !away.thought, '回到那段会话：那条已经是完整的，不重放，也没有「已思考」', `${away.thought || '没有「已思考」'}`);
     await sleep(1500);
     check(!(await lastBubble()).typing, '再等一会儿也没有开始打字', '');
+
+    // ⑧ 连接上的那一下消息晚到了、列表刷新先看到机器人的回复：它照样走播放，不会整条一下子冒出来。
+    // 整套验收碰到过一次「等不到：长文开始打字」，查出来就是这个：连接上的事件先攒一小会儿再处理，列表刷新正好轮到的话，
+    // 补拉把那条回复直接放进了界面，播放就跳过去了。这里把连接上别人发来的消息先扣着，照原样再演一遍。
+    await reset();
+    // 以后新建的连接：应用挂在 onmessage 上的那个函数外面多包一层。要扣的帧先攒着，不交给应用
+    await A.evaluate(() => {
+      const Orig = window.WebSocket;
+      const realSetter = Object.getOwnPropertyDescriptor(Orig.prototype, 'onmessage').set;
+      window.__hold = { on: false, held: [] };
+      window.WebSocket = new Proxy(Orig, {
+        construct(target, args) {
+          const ws = new target(...args);
+          let handler = null;
+          Object.defineProperty(ws, 'onmessage', {
+            configurable: true,
+            get: () => handler,
+            set(fn) {
+              handler = fn;
+              realSetter.call(
+                ws,
+                typeof fn === 'function'
+                  ? function (e) {
+                      let ev = null;
+                      try {
+                        ev = JSON.parse(e.data);
+                      } catch {
+                        /* 不是 JSON 的帧照常交给应用（它会忽略） */
+                      }
+                      // 自己发的那条带着 client_msg_id（应用等它来认领），不扣；别人发来的才扣
+                      if (window.__hold.on && ev && ev.type === 'msg' && !ev.client_msg_id) {
+                        window.__hold.held.push(() => fn.call(ws, e));
+                        return;
+                      }
+                      fn.call(this, e);
+                    }
+                  : fn,
+              );
+            },
+          });
+          return ws;
+        },
+      });
+    });
+    await openConv(A, NAME_B);
+    await sleep(400);
+    await openConv(A, BOT);
+    await sleep(800);
+    const raceBase = await botSays(A);
+    const raceConv = (await apiAs(A, 'GET', '/api/conversations')).json.conversations.find(c => c.peer_id === state.botID)?.id;
+    await A.evaluate(() => {
+      window.__hold.on = true;
+      window.__hold.held = [];
+    });
+    await send(A, '长文');
+    // 服务端已经有这条回复了，页面的连接上还扣着没交
+    let raceServed = false;
+    for (let i = 0; i < 100 && !raceServed; i++) {
+      raceServed = await apiAs(A, 'GET', `/api/conversations/${raceConv}/messages`)
+        .then(r => (r.json.messages ?? []).filter(m => m.sender_id === state.botID).length > raceBase)
+        .catch(() => false);
+      if (!raceServed) await sleep(150);
+    }
+    const lastAi = () =>
+      A.evaluate(() => {
+        const el = [...document.querySelectorAll('.cx-msg-ai')].at(-1);
+        return { n: document.querySelectorAll('.cx-msg-ai').length, typing: el?.classList.contains('is-typing') ?? false, text: el?.querySelector('.cx-text')?.textContent ?? '', thought: el?.querySelector('.cx-thought')?.textContent.trim() ?? '' };
+      });
+    // 等列表刷新（5 秒一轮）发现手里落后了、把这条补回来：补回来的得是「正在打字」的那一条，不能是整条
+    let raceShown = null;
+    for (let i = 0; i < 100 && !raceShown; i++) {
+      const s = await lastAi();
+      if (s.n === raceBase + 1) raceShown = s;
+      else await sleep(60);
+    }
+    await waitIdle('扣着的那条打完', 30000);
+    const raceDone = await lastAi();
+    check(raceServed && !!raceShown && raceShown.typing && raceShown.text.length < 1000, '⑧ 连接上的消息晚到了、列表刷新先看到机器人的回复：它照样从第一个字打起，没有整条一下子冒出来', raceShown ? `刚出现时：${raceShown.typing ? '在打字' : '已经是整条'}，${Array.from(raceShown.text).length} 个字` : '十秒里页面上一直没出现');
+    check(raceDone.n === raceBase + 1 && Array.from(raceDone.text).length === 1000 && !raceDone.typing && raceDone.thought.includes('已思考'), '⑧ 打完是完整的一条，带着「已思考 N 秒」', raceDone.thought || '没有「已思考」');
+    // 扣着的那一下随后到了：不重复，也不重放
+    await A.evaluate(() => {
+      const run = window.__hold.held.splice(0);
+      window.__hold.on = false;
+      for (const deliver of run) deliver();
+    });
+    await sleep(1500);
+    const raceAfter = await lastAi();
+    check(raceAfter.n === raceBase + 1 && !raceAfter.typing && !(await A.evaluate(() => !!document.querySelector('[data-shot="thinking"]'))), '⑧ 连接上那一下随后到了：不多出一条，也不重放');
+    if (raceShown) await shot(A, '49b-a-play-late-ws');
 
     // ⑦ 想得很久（三十秒以上）也不出错
     await reset();

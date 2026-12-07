@@ -18,7 +18,7 @@
  */
 
 import { app, listPatch, viewing } from './state';
-import { holdForPlayback, isKnown, noteArrival, unholdForPlayback } from './messages';
+import { heldForPlayback, holdForPlayback, isKnown, noteArrival, unholdForPlayback } from './messages';
 import { rememberThought } from '../../lib/thought';
 import type { ApiMessage } from './format';
 
@@ -147,8 +147,8 @@ export function takeReply(convId: string, m: ApiMessage): boolean {
     if (player) forgetThinking(convId, m.sender_id);
     return false;
   }
-  // 手里已经有了（断线重连补拉的时候放进去的）：这条就当处理过了
-  if (isKnown(convId, m.id)) return true;
+  // 手里已经有了（断线重连补拉的时候放进去的），或者正排在队列里（列表刷新先把它拿来了）：这条就当处理过了
+  if (isKnown(convId, m.id) || heldForPlayback(convId, m.id)) return true;
   const key = keyOf(convId, m.sender_id);
   const g = generating.get(key);
   const since = g?.since;

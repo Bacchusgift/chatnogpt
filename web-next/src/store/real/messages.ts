@@ -4,7 +4,7 @@
  *
  * 流程照着旧界面来：发消息以 WebSocket 为主，连接不在眼前这个会话上就走 HTTP；
  * 断线重连以后按 after_ts 把断开期间的消息补回来，按消息 id 去重。
- * 机器人的回复不直接显示，交给播放队列（playback.ts）：「思考中 → 已思考 → 逐字输出」。人发的、补拉回来的、历史里的照旧直接显示。
+ * 机器人的回复不直接显示，交给播放队列（playback.ts）：「思考中 → 已思考 → 逐字输出」。人发的、断线重连以后补拉回来的、历史里的照旧直接显示。
  */
 
 import { ChatSocket, type WsEvent } from '../../api/ws';
@@ -61,6 +61,8 @@ export const holdForPlayback = (convId: string, msgId: string) => {
 export const unholdForPlayback = (convId: string, msgId: string) => {
   held.get(convId)?.delete(msgId);
 };
+/** 播放队列手里正拿着这一条（排着，或者正在打） */
+export const heldForPlayback = (convId: string, msgId: string) => !!held.get(convId)?.has(msgId);
 
 const byteLen = (text: string) => new TextEncoder().encode(text).length;
 const lastOf = (convId: string) => app.get().messages[convId]?.at(-1);
@@ -228,7 +230,8 @@ export function pruneStale(convs: Conv[]) {
   });
   const current = convs.find(c => c.id === activeId)?.lastMsg;
   const mine = activeId ? lastOf(activeId) : undefined;
-  if (current && sock?.open && mine && (current.ts > mine.ts || current.id !== mine.id)) void syncMissed(activeId as string);
+  // 连接一直开着，所以补回来的机器人回复是「正在发生的」：交给播放队列，不当成补拉回来的历史
+  if (current && sock?.open && mine && (current.ts > mine.ts || current.id !== mine.id)) void syncMissed(activeId as string, true);
 }
 
 // ---------- WebSocket ----------
@@ -312,7 +315,7 @@ function wake() {
   const activeId = app.get().activeId;
   if (!activeId || !prefs.token() || app.get().modal?.kind === 'logout') return;
   if (!document.hidden) markRead(activeId, true);
-  if (sock?.open) void syncMissed(activeId);
+  if (sock?.open) void syncMissed(activeId, true);
   else connect(activeId);
 }
 
@@ -342,8 +345,15 @@ function revealActive() {
   markRead(id, true);
 }
 
-/** 把漏掉的消息补回来：从手里最新那条的时间起（连同一秒的也带上），按 id 去重。 */
-async function syncMissed(convId: string) {
+/**
+ * 把漏掉的消息补回来：从手里最新那条的时间起（连同一秒的也带上），按 id 去重。
+ *
+ * live：连接一直开着、人正看着这段会话（列表刷新发现手里落后了，或者刚切回这个页面）。这时补回来的机器人回复是正在发生的，
+ * 和实时到的一样交给播放队列。连接上来的事件会先攒一小会儿再处理（见 BATCH_MS），那一小会儿里列表刷新正好轮到的话，
+ * 这里会把那条回复先拿来：直接放进界面的话，它就没有「思考中 → 逐字输出」了，整条一下子冒出来。
+ * 断线重连以后补的不播（那时人看到的就是补回来的历史）。
+ */
+async function syncMissed(convId: string, live = false) {
   if (syncing || !prefs.token()) return;
   syncing = true;
   const my = sessionId();
@@ -353,6 +363,8 @@ async function syncMissed(convId: string) {
     if (my !== sessionId() || !app.get().history[convId]?.loaded) return;
     const msgs = [...(d.messages ?? [])].sort((a, b) => a.ts - b.ts);
     for (const m of msgs) if (m.image_id) warmImage(m.image_id);
+    // 不播的（人不在、不是机器人）takeReply 会说不用管，下面照旧并进界面
+    if (live) for (const m of msgs) takeReply(convId, m);
     const added = ingest(convId, msgs);
     // 补进来的别人的消息：正看着就算读了，没在看就记成未读
     const others = added.filter(m => m.sender_id !== app.get().me.id);
