@@ -80,8 +80,7 @@ const SLOW_TAIL = '这一条后面还有几句，好让打字机多打一会儿�
  * （三条回复挤到一起，看排队）。Go 测试里带着跑的时候是同一套规矩。
  */
 function fakeReply(body) {
-  const last = [...(body.messages || [])].reverse().find(m => m.role === 'user')?.content ?? '';
-  const line = last.split('\n').at(-1) ?? '';
+  const line = lastSpokenLine(body.messages);
   if (line.includes('请失败一次')) return { status: 500 };
   if (line.includes('久想')) return { content: '想了很久，总算想完了。', delay: 32000 };
   if (line.includes('长文')) return LONG_TEXT;
@@ -94,6 +93,22 @@ function fakeReply(body) {
         ? `回复：${line}。${SLOW_TAIL}`
         : '回复：' + line.slice(0, 40);
   return line.includes('慢慢想') ? { content: text, delay: 12000 } : text;
+}
+
+/**
+ * 要回的那一句：最后一句真人说的话。
+ * 服务端有个规矩：拼出来的对话里最后一条是机器人自己的回复时（它排着的那一轮开始前又有人发了消息，或者它上一条回复
+ * 和新来的那句落在同一秒、数据库后端把先后排反了），在最后垫一句「（上面还有我没回复到的消息，请接着回应）」。
+ * 那不是谁说的话：真的模型会往前找到要回的那句，假模型也这么找——不然它会去回那句垫话，
+ * 「慢慢想」「连发」这些暗号就都不认了。改一边要改另一边（Go 测试里的 e2eFakeReply）。
+ */
+function lastSpokenLine(messages) {
+  for (let i = (messages || []).length - 1; i >= 0; i--) {
+    if (messages[i].role !== 'user') continue;
+    const lines = String(messages[i].content ?? '').split('\n').filter(l => !l.includes('上面还有我没回复到的消息'));
+    if (lines.length) return lines.at(-1);
+  }
+  return '';
 }
 
 // ---------- 浏览器 ----------
@@ -237,6 +252,31 @@ function TRACE_NET() {
     },
     true,
   );
+}
+/**
+ * 调试接口用（DEBUG 的时候才注入）：页面里每一次 /api/ 请求——什么时候发的、多久回来、状态码是多少。
+ * 只存在页面里；哪一步出错时把那一段的打印出来（「通知和未读」那一段的窗口用的是这一份）。
+ */
+function TRACE_API() {
+  window.__api = [];
+  const orig = window.fetch;
+  window.fetch = async function (input, init) {
+    const url = typeof input === 'string' ? input : input.url;
+    const method = (init && init.method) || (typeof input === 'string' ? 'GET' : input.method);
+    const t = Math.round(performance.now());
+    const note = (status, at) => {
+      if (!url.includes('/api/')) return;
+      window.__api.push([t, at, method, url.replace(location.origin, '').replace(/\/api\/conversations\/[^/?]+/, '/api/conversations/<id>').slice(0, 80), status]);
+    };
+    try {
+      const res = await orig.apply(this, arguments);
+      note(res.status, Math.round(performance.now()));
+      return res;
+    } catch (e) {
+      note('ERR', Math.round(performance.now()));
+      throw e;
+    }
+  };
 }
 /** 跑到名字以这几个字开头的那一步就停（调试单步用）：STOP_AFTER=翻历史 */
 const STOP_AFTER = process.env.STOP_AFTER || '';
@@ -952,16 +992,22 @@ async function run(title, fn) {
         const side = await page.evaluate(() => [...document.querySelectorAll('.cx-conv-label')].map(e => e.innerText.replace(/\n/g, ' ')).join(' ｜ '));
         const name = `99-fail-${String(++failNo).padStart(2, '0')}-${who}`;
         let saved = false;
-        try {
-          await page.screenshot({ path: path.join(SHOTS, name + '.png') });
-          saved = true;
-        } catch {
-          /* 后台的标签页截不了图 */
+        // 后台的窗口不截：截不到，而且这一嗓子要等到超时才回来（一个窗口三分钟），整套验收就卡在这儿
+        const frontmost = await page.evaluate(() => document.visibilityState === 'visible').catch(() => false);
+        if (frontmost) {
+          try {
+            await page.screenshot({ path: path.join(SHOTS, name + '.png') });
+            saved = true;
+          } catch {
+            /* 没截到就算了 */
+          }
         }
-        say(`  （出错时的画面：${saved ? name + '.png' : '这个窗口在后台，没截到图'}；${who} 的侧栏：${side || '（空的）'}）`);
+        say(`  （出错时的画面：${saved ? name + '.png' : '这个窗口在后台，没截图'}；${who} 的侧栏：${side || '（空的）'}）`);
         if (process.env.DEBUG) {
           const net = await page.evaluate(() => (window.__net ?? []).slice(-45).map(e => e.join(' '))).catch(() => []);
           if (net.length) say(`  （${who} 的连接记录：${net.join('  ')}）`);
+          const apiLog = await page.evaluate(() => (window.__api ?? []).slice(-30).map(e => `${e[2]} ${e[3]} → ${e[4]}，${Number(e[1]) - Number(e[0])} 毫秒`)).catch(() => []);
+          if (apiLog.length) say(`  （${who} 的接口记录：${apiLog.join('  ')}）`);
           // 伪装播放那一步在页面里留了一支笔（思考行的秒数、几条在打字、两帧之间停了多久）：也印出来
           const pbTail = await page.evaluate(() => (window.__pb ? { events: window.__pb.events.slice(-30).map(e => e.join(' ')), stalls: window.__pb.stalls.map(e => e.join('+')), visible: document.visibilityState, bots: [...document.querySelectorAll('.cx-msg-ai')].length, last: [...document.querySelectorAll('.cx-msg')].slice(-3).map(e => (e.classList.contains('cx-msg-own') ? '我：' : '它：') + (e.querySelector('.cx-text')?.textContent ?? '').slice(0, 12)) } : null)).catch(() => null);
           if (pbTail) say(`  （${who} 的播放记录：${pbTail.events.join(' ｜ ')}；卡住过：${pbTail.stalls.join(' ') || '没有'}；可见=${pbTail.visible}，机器人说了 ${pbTail.bots} 句，最后三条 ${pbTail.last.join(' / ')}）`);
@@ -2855,6 +2901,7 @@ try {
       await page.evaluateOnNewDocument(COVER_GUARD);
       await page.evaluateOnNewDocument(NOTIF_PROBE);
       if (desktop) await page.evaluateOnNewDocument(DESKTOP_FAKE);
+      if (process.env.DEBUG) await page.evaluateOnNewDocument(TRACE_API);
       livePages.set(who, page);
       page.on('close', () => livePages.delete(who));
       const origin = at(host);
@@ -2876,14 +2923,34 @@ try {
       await authed(page);
       await sleep(1200);
     };
-    /** 在「模型」里选中一个人，发一句（第一句发出去会话就建起来了） */
+    /**
+     * 在「模型」里选中一个人，发一句（第一句发出去会话就建起来了）。
+     * 只对放在最前面的窗口用。后台的标签页里动画帧不跑：面板出来的那一下走不完，until 也只在头一回问的时候看一眼、
+     * 之后不会再醒——界面其实早就对了，脚本却等到超时（数据库后端慢一点，头一眼正好还没好）。所以这个窗口要是排在后台，直接报出来。
+     */
     const sayTo = async (page, nick, text) => {
+      if ((await page.evaluate(() => document.visibilityState)) !== 'visible') throw new Error(`要在「模型」里选「${nick}」的这个窗口排在后台：先把它放到最前面（front）`);
       await tap(page, '[data-shot="model-trigger"]');
       await until(page, () => !!document.querySelector('[data-shot="popup-model"]'), '模型面板');
       await sleep(500); // 面板是弹出来的：等它停稳再点，不然会点到隔壁那一行
       await clickReal(page, '.ant-dropdown-menu-item', nick, `选${nick}`, false);
-      // 点完认一下：欢迎页上写的就是「给某某发第一条消息」（面板没停稳就点会点到隔壁那一行，点错了在这里报出来）
-      await until(page, n => (document.querySelector('.cx-welcome')?.innerText ?? '').includes(`给 ${n} 发第一条消息`), `选中的是${nick}`, 5000, nick);
+      // 点完认一下：欢迎页上写的就是「给某某发第一条消息」（面板没停稳会点到隔壁那一行，点错了在这里报出来）
+      const missed = await until(page, n => (document.querySelector('.cx-welcome')?.innerText ?? '').includes(`给 ${n} 发第一条消息`), `选中的是${nick}`, 5000, nick).then(
+        () => false,
+        () => true,
+      );
+      if (missed) {
+        const debug = !!process.env.DEBUG;
+        const seen = await page.evaluate(d => ({
+          欢迎页: (document.querySelector('.cx-welcome')?.innerText ?? '').replace(/\s+/g, ' ').slice(0, 48) || '（没有欢迎页）',
+          顶栏: document.querySelector('[data-shot="head-title"]')?.textContent ?? '（没有）',
+          输入框的目标: document.querySelector('[data-shot="model-trigger"]')?.getAttribute('aria-label') ?? '（没有）',
+          面板: !document.querySelector('[data-shot="popup-model"]') ? '关了' : document.querySelector('[data-shot="popup-model"]').closest('.ant-dropdown-hidden') ? '关了（还在淡出）' : '还开着',
+          提示: [...document.querySelectorAll('.ant-message-notice-content')].map(e => e.textContent).join('｜'),
+          接口: d ? (window.__api ?? []).slice(-12).map(e => `${e[2]} ${e[3]} → ${e[4]}，${Number(e[1]) - Number(e[0])} 毫秒`) : [],
+        }), debug).catch(() => null);
+        throw new Error(`等不到：选中的是${nick}。这时候页面上是：${JSON.stringify(seen)}`);
+      }
       await until(page, () => !!document.querySelector('[data-shot="sender"] textarea'), '选好了');
       await sleep(300);
       await send(page, text);
@@ -2937,7 +3004,10 @@ try {
       '给了通知权限的窗口：登录那一下不用再问，欢迎页上没有「开启系统通知」那一行；标签页标题就是站名',
       `${n0.permission}｜${n0.title}`,
     );
+    // 声（铃乙）在自己的窗口里发第一句；发完回到铃甲的窗口，等它那一行出现
+    await front(S);
     await sayTo(S, NN, '先说一句');
+    await front(N);
     await waitRow(N, NS);
     await openConv(N, NS);
     await waitCount(N, '先说一句', 1, '铃甲收到第一句');
@@ -3083,7 +3153,10 @@ try {
     await openConv(K, NS);
     await waitCount(K, '壳没看见的一句', 1, '壳甲看到那句');
     await waitIn(K, () => window.__desk.unread.at(-1) === false, '看到了：传 false', 12000);
+    // 铃丙在自己的窗口里发这一句（窗口得在最前面），发完回到壳甲的窗口看它收到没有
+    await front(T);
     await sayTo(T, NK, '壳的第二段会话');
+    await front(K);
     await waitRow(K, NT);
     await openConv(K, NT);
     await waitCount(K, '壳的第二段会话', 1, '壳甲看到另一段会话里的消息');

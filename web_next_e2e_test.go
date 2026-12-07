@@ -33,17 +33,7 @@ import (
 // 最后一行里有几个暗号：「请失败一次」回 500；「慢慢想」想 12 秒、「久想」想 32 秒（看思考行）；
 // 「长文」回一千字（量打字速度）；「连发N」回一句长的、只想 0.2 秒（几条回复挤到一起，看排队）。
 func e2eFakeReply(messages []llmMessage) (status int, text string, delay time.Duration) {
-	last := ""
-	for i := len(messages) - 1; i >= 0; i-- {
-		if messages[i].Role == "user" {
-			last = messages[i].Content
-			break
-		}
-	}
-	line := last
-	if i := strings.LastIndex(line, "\n"); i >= 0 {
-		line = line[i+1:]
-	}
+	line := e2eLastSpokenLine(messages)
 	switch {
 	case strings.Contains(line, "请失败一次"):
 		return http.StatusInternalServerError, "", 1500 * time.Millisecond
@@ -78,6 +68,29 @@ func cutRunes(s string, n int) string {
 		return string(r[:n])
 	}
 	return s
+}
+
+// e2eLastSpokenLine 要回的那一句：最后一句真人说的话（和脚本里的 lastSpokenLine 是同一个规矩）。
+// 服务端有个规矩：拼出来的对话里最后一条是机器人自己的回复时（它排着的那一轮开始前又有人发了消息，或者它上一条回复
+// 和新来的那句落在同一秒、数据库后端把先后排反了），在最后垫一句「（上面还有我没回复到的消息，请接着回应）」。
+// 那不是谁说的话，跳过它往前找。不然假模型会去回那句垫话，「慢慢想」「连发」这些暗号就都不认了。
+func e2eLastSpokenLine(messages []llmMessage) string {
+	const filler = "上面还有我没回复到的消息"
+	for i := len(messages) - 1; i >= 0; i-- {
+		if messages[i].Role != "user" {
+			continue
+		}
+		line := ""
+		for _, l := range strings.Split(messages[i].Content, "\n") {
+			if !strings.Contains(l, filler) {
+				line = l
+			}
+		}
+		if line != "" {
+			return line
+		}
+	}
+	return ""
 }
 
 // newE2EFakeLLM 起一个假的 OpenAI 接口：OpenAI 兼容的 chat/completions，每次「生成」要 1.5 秒。
@@ -180,4 +193,31 @@ func TestWebNextEndToEnd(t *testing.T) {
 		t.Logf("验收通过：%s", strings.TrimSpace(report[i:]))
 	}
 	t.Logf("截图在 %s", shots)
+}
+
+// 假模型认得出要回的那一句：机器人自己的回复排在后面、服务端垫了那句话的时候，跳过垫话往前找。
+// 数据库后端里同一秒内的先后不确定，「慢慢想」紧跟在机器人上一句回复后面发出去，十次里有几次会被排到它前面。
+func TestE2EFakeReplySkipsFiller(t *testing.T) {
+	const filler = "（上面还有我没回复到的消息，请接着回应）"
+	user := func(s string) llmMessage { return llmMessage{Role: "user", Content: s} }
+	bot := llmMessage{Role: "assistant", Content: "回复：你还在吧"}
+	cases := []struct {
+		name string
+		in   []llmMessage
+		want string
+	}{
+		{"最后一句就是它说的", []llmMessage{user("慢慢想：看播放")}, "慢慢想：看播放"},
+		{"同一秒里排反了：要回的那句排在机器人上一句回复前面", []llmMessage{user("你还在吧"), user("慢慢想：看播放"), bot, user(filler)}, "慢慢想：看播放"},
+		{"它忙着的时候又来了两句（并成一段）", []llmMessage{user("连发1\n连发2"), bot, user(filler)}, "连发2"},
+		{"群里每句前面带着名字", []llmMessage{user("测试乙：@验收助手 几点了"), bot, user(filler)}, "测试乙：@验收助手 几点了"},
+	}
+	for _, c := range cases {
+		if got := e2eLastSpokenLine(c.in); got != c.want {
+			t.Errorf("%s：要回的那一句 = %q，要的是 %q", c.name, got, c.want)
+		}
+	}
+	status, text, delay := e2eFakeReply([]llmMessage{user("你还在吧"), user("慢慢想：看播放"), bot, user(filler)})
+	if status != http.StatusOK || !strings.HasPrefix(text, "回复：慢慢想：看播放。") || delay != 12*time.Second {
+		t.Errorf("排反了的那一轮：状态 %d、回的是 %q、想了 %s", status, text, delay)
+	}
 }
