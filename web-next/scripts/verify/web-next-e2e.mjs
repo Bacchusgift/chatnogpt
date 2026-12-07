@@ -91,11 +91,6 @@ function fakeReply(body) {
 // ---------- 浏览器 ----------
 const browser = await puppeteer.launch({ executablePath: findChrome(), headless: true, args: ['--lang=zh-CN', '--no-first-run'] });
 const problems = {};
-/**
- * 海龟汤建群时，它的脚本会去调自己的 /rooms。那个接口在文件存储下会让服务端崩掉这一条连接（插件后端往一个没初始化的 map 里写），
- * 旧界面里也一样。这一轮不改插件：这一次失败是意料之中的，单独数着，不算页面的报错。
- */
-let soupRoomPanics = 0;
 const watch = (page, who) => {
   problems[who] = problems[who] || [];
   page.on('pageerror', e => problems[who].push(`[${stepName}] 脚本错误：${String(e).slice(0, 300)}`));
@@ -107,10 +102,6 @@ const watch = (page, who) => {
     const text = m.text();
     if (stepName.startsWith('③') || stepName.startsWith('④')) return;
     if ((m.location()?.url ?? '').endsWith('/api/login') && stepName.startsWith('注册乙')) return;
-    if (/ERR_EMPTY_RESPONSE/.test(text) && /\/api\/plugins\/turtle-soup\/rooms/.test(m.location()?.url ?? '')) {
-      soupRoomPanics++;
-      return;
-    }
     problems[who].push(`[${stepName}] 控制台错误：${text.slice(0, process.env.DEBUG ? 6000 : 300)}`);
   });
   page.on('response', r => {
@@ -2480,10 +2471,21 @@ try {
     await tap(D, '.cx-auth-submit');
     await authed(D);
     await sleep(1500);
-    // 只言片语让讲者描述牌时用的是浏览器自带的提问框（window.prompt）：替他们答一句
-    for (const p of [A, B, D]) p.on('dialog', d => d.accept('夜色里的城市').catch(() => undefined));
     const pages = [A, B, D];
     const NAMES = [NAME_A, NAME_B, NAME_D];
+    const NAME_OF = p => (p === A ? '甲' : p === B ? '乙' : '丁');
+    const whoOf = p => (p === A ? 'a' : p === B ? 'b' : 'd');
+    // 这三个窗口里插件接口的每一次响应（查「登记房间是不是 200」这类事用）
+    const plugResponses = [];
+    for (const p of pages) {
+      p.on('response', r => {
+        const path = r.url().replace(BASE, '');
+        if (path.startsWith('/api/plugins/')) plugResponses.push({ who: NAME_OF(p), method: r.request().method(), path: path.split('?')[0], status: r.status() });
+      });
+    }
+    const statusOf = (who, method, prefix) => plugResponses.filter(r => r.who === who && r.method === method && r.path.startsWith(prefix)).map(r => r.status);
+    /** 三个窗口里现在一共记了几条问题（脚本错误、控制台错误、4xx/5xx、没拿到响应的请求） */
+    const problemCount = () => Object.values(problems).reduce((n, list) => n + list.length, 0);
     /** 站在插件的位置上问它自己的接口（走的是门面的 CNGP.api） */
     const plugApi = (page, p, body) =>
       page.evaluate(
@@ -2500,15 +2502,224 @@ try {
     const panelText = page => page.evaluate(() => (document.querySelector('[data-shot="plugin-panel"]')?.innerText ?? '').replace(/\n+/g, ' | '));
     const waitPanelText = (page, needle, what, timeout = 25000) =>
       until(page, n => (document.querySelector('[data-shot="plugin-panel"]')?.innerText ?? '').includes(n), what, timeout, needle);
-    /** 甲建一个群，拉上乙和丁。选了模式的话，进了群插件就开始干活 */
-    const createRoom = async (title, mode, { openOthers = true } = {}) => {
+    /** 面板上出现和 re 对得上的字；等不到的话把面板现在写了什么一起报出来 */
+    const waitPanelRe = (page, re, who, timeout = 25000) =>
+      until(page, src => new RegExp(src).test(document.querySelector('[data-shot="plugin-panel"]')?.innerText ?? ''), `${who}的面板上出现「${re.source}」`, timeout, re.source).catch(
+        async e => {
+          throw new Error(`${e.message}；面板现在是：${(await panelText(page)).slice(0, 300)}`);
+        },
+      );
+    const waitPanelAll = async (re, list = pages) => {
+      for (const p of list) await waitPanelRe(p, re, NAME_OF(p));
+    };
+    const countInPanel = (page, selector) => page.evaluate(s => document.querySelectorAll(`[data-shot="plugin-panel"] ${s}`).length, selector);
+    /** 面板上文字是 text 的按钮：有、而且能点（enabled / disabled / missing） */
+    async function buttonState(page, text) {
+      const read = () =>
+        page.evaluate(
+          text => {
+            const b = [...document.querySelectorAll('[data-shot="plugin-panel"] button')].find(x => x.textContent.trim() === text);
+            return b ? (b.disabled ? 'disabled' : 'enabled') : 'missing';
+          },
+          text,
+        );
+      let state = await read();
+      for (let i = 0; i < 100 && state === 'missing'; i++) {
+        await sleep(100);
+        state = await read();
+      }
+      return state;
+    }
+    /**
+     * 用鼠标点面板里的一个东西。面板会重画（插件的状态变了），点到已经换掉的元素就再找一次。
+     *   button    文字是 arg 的按钮        hand      第 arg 张手牌
+     *   votable   第 arg 张能投的桌面牌    vote-row  名字以 arg 开头那一行的「投他」
+     */
+    async function clickInPanel(page, kind, arg, what) {
+      for (let i = 0; i < 150; i++) {
+        const handle = await page.evaluateHandle(
+          (kind, arg) => {
+            const body = document.querySelector('[data-shot="plugin-panel"]');
+            if (!body) return null;
+            if (kind === 'button') return [...body.querySelectorAll('button')].find(b => b.textContent.trim() === arg && !b.disabled) || null;
+            if (kind === 'hand') return body.querySelectorAll('.dx-hand-card')[arg] || null;
+            if (kind === 'votable') return body.querySelectorAll('.dx-cell.votable')[arg] || null;
+            if (kind === 'vote-row') {
+              const row = [...body.querySelectorAll('.uc-player')].find(r => ((r.querySelector('.uc-name') || {}).textContent || '').startsWith(arg));
+              return (row && [...row.querySelectorAll('button')].find(b => b.textContent.trim() === '投他')) || null;
+            }
+            return null;
+          },
+          kind,
+          arg,
+        );
+        const node = handle.asElement();
+        if (node) {
+          try {
+            await node.click();
+            return;
+          } catch {
+            /* 面板刚重画，元素换掉了：再找 */
+          }
+        }
+        await sleep(100);
+      }
+      throw new Error(`面板里点不到：${what}（面板现在是：${(await panelText(page)).slice(0, 300)}）`);
+    }
+    /** 几个窗口同一时刻各点一下（每一项是「页面」加上 clickInPanel 的后三个参数），等全部点完 */
+    const clickTogether = specs => Promise.all(specs.map(([page, kind, arg, what]) => clickInPanel(page, kind, arg, what)));
+    /** 聊天区里是不是有这句话（自己发的、别人发的都算） */
+    const chatHas = (page, text) => page.evaluate(t => [...document.querySelectorAll('.cx-msg .cx-text')].some(e => (e.textContent ?? '').includes(t)), text);
+    const waitChat = (page, texts, what) =>
+      until(
+        page,
+        ts => {
+          const all = [...document.querySelectorAll('.cx-msg .cx-text')].map(e => e.textContent ?? '');
+          return ts.every(t => all.some(x => x.includes(t)));
+        },
+        what,
+        20000,
+        texts,
+      );
+    /** 基座的确认窗口（CNGP.confirm）：等它出现，读出标题、正文和确定按钮上的字 */
+    async function confirmShown(page) {
+      const handle = await page.waitForFunction(
+        () => {
+          const m = document.querySelector('.ant-modal-confirm');
+          return (
+            m && {
+              title: m.querySelector('.ant-modal-confirm-title')?.textContent ?? '',
+              body: m.querySelector('.ant-modal-confirm-content')?.textContent ?? '',
+              ok: m.querySelector('.ant-modal-confirm-btns .ant-btn-primary')?.textContent ?? '',
+            }
+          );
+        },
+        { timeout: 10000 },
+      );
+      return handle.jsonValue();
+    }
+    /** 在确认窗口上点「取消」或「确定」，等窗口关上 */
+    async function answerConfirm(page, ok) {
+      const selector = ok ? '.ant-modal-confirm .ant-modal-confirm-btns .ant-btn-primary' : '.ant-modal-confirm .ant-modal-confirm-btns .ant-btn:not(.ant-btn-primary)';
+      for (let i = 0; i < 100; i++) {
+        const node = (await page.evaluateHandle(s => document.querySelector(s), selector)).asElement();
+        if (node) {
+          try {
+            await node.click();
+            break;
+          } catch {
+            /* 窗口刚重画，再找 */
+          }
+        }
+        await sleep(100);
+      }
+      await until(page, () => !document.querySelector('.ant-modal-confirm'), ok ? '点确定以后确认窗口关上' : '点取消以后确认窗口关上', 8000);
+    }
+    // 给门面的 CNGP.secureBlock 套一层：它返回的节点都打上标记，之后可以确认面板上的节点确实来自它
+    const markSecureBlocks = page =>
+      page.evaluate(() => {
+        const original = window.CNGP.secureBlock;
+        window.CNGP.secureBlock = (text, opts) => {
+          const node = original(text, opts);
+          node.setAttribute('data-e2e-secure', '1');
+          return node;
+        };
+      });
+    /** 面板上的词语（原文层里写的那个） */
+    const wordOf = page => page.evaluate(() => document.querySelector('[data-shot="plugin-panel"] .uc-word .cx-real')?.textContent ?? '');
+    /** 词语节点：是不是 secureBlock 返回的那个、结构对不对、面板别处有没有明文写着这个词 */
+    const wordNode = page =>
+      page.evaluate(() => {
+        const body = document.querySelector('[data-shot="plugin-panel"]');
+        const block = body?.querySelector('.uc-word');
+        if (!block) return null;
+        const word = block.querySelector('.cx-real')?.textContent ?? '';
+        const plaintext = [...body.querySelectorAll('*')].filter(n => n.children.length === 0 && word && n.textContent.trim() === word).length;
+        return {
+          fromSecureBlock: block.getAttribute('data-e2e-secure') === '1',
+          className: block.className,
+          hasRealLayer: !!block.querySelector('.cx-real'),
+          hasCoverLayer: !!block.querySelector('.cx-cover'),
+          key: block.getAttribute('data-msg-key'),
+          word,
+          plaintextNodes: plaintext,
+        };
+      });
+
+    // ---------- 直接调接口（在 Node 这边发请求，不经过页面，不算进窗口的报错）----------
+    const tokenOf = page => page.evaluate(() => localStorage.getItem('cngp_token'));
+    const rawApi = async (token, method, path, body) => {
+      const res = await fetch(`${BASE}${path}`, {
+        method,
+        headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+      const text = await res.text();
+      let json = null;
+      try {
+        json = JSON.parse(text);
+      } catch {
+        /* 没有 */
+      }
+      return { status: res.status, json, text };
+    };
+    // 一个不在任何群里的账号，用接口注册
+    const NICK_OUTSIDER = '路人戊';
+    let OUTSIDER = null;
+    async function outsider() {
+      if (!OUTSIDER) {
+        const r = await rawApi(null, 'POST', '/api/register', { username: 'e2e-outsider', nickname: NICK_OUTSIDER, password: 'password123' });
+        if (r.status !== 200 || !r.json?.token) throw new Error(`注册路人失败：${r.status} ${r.text}`);
+        OUTSIDER = { id: r.json.user.id, token: r.json.token };
+      }
+      return OUTSIDER;
+    }
+    /** 某个账号针对一个房间能调的全部接口都调一遍，返回没有按预期被拒的（应是 403「无权访问该群聊」） */
+    async function deniedEverywhere(token, api, conv, calls) {
+      const bad = [];
+      let total = 0;
+      for (const [method, path, body] of calls(api, conv)) {
+        total++;
+        const r = await rawApi(token, method, path, body);
+        if (r.status !== 403 || !(r.text || '').includes('无权访问该群聊')) bad.push(`${method} ${path.replace(api, '')} → ${r.status} ${(r.text || '').trim().slice(0, 60)}`);
+      }
+      return { bad, total };
+    }
+    /** 谁是卧底、只言片语针对一个房间的全部接口（actions 是这个插件特有的操作） */
+    const gamePluginCalls = actions => (api, conv) => [
+      ['GET', `${api}?conv=${conv}`],
+      ['GET', `${api}/games?conv_id=${conv}`],
+      ['GET', `${api}/games?conv=${conv}`],
+      ['GET', `${api}/games/${conv}`],
+      ['POST', `${api}/rooms`, { conv_id: conv }],
+      ['PUT', `${api}/rooms`, { conv_id: conv }],
+      ['POST', api, { conv_id: conv, players: [{ id: 'x' }, { id: 'y' }, { id: 'z' }] }],
+      ['POST', `${api}/games`, { conv_id: conv, players: [{ id: 'x' }, { id: 'y' }, { id: 'z' }] }],
+      ...actions.map(([action, body]) => ['POST', `${api}/games/${conv}/${action}`, body]),
+    ];
+    const UC_CALLS = gamePluginCalls([
+      ['described', {}],
+      ['vote', { target: 'x' }],
+      ['end', {}],
+    ]);
+    const DX_CALLS = gamePluginCalls([
+      ['story', { card: 1 }],
+      ['clue', { clue: 'x' }],
+      ['pick', { card: 1 }],
+      ['vote', { pos: 1 }],
+      ['next', {}],
+      ['end', {}],
+    ]);
+
+    /** 甲建一个群，拉上 invites 里的几个人（默认是乙和丁）。选了模式的话，进了群插件就开始干活 */
+    const createRoom = async (title, mode, { invites = [NAME_B, NAME_D], openOthers = true } = {}) => {
       await tap(A, '[data-shot="nav-new"]');
       await until(A, () => !!document.querySelector('.cx-pick-row'), '甲的新建会话');
       await clickReal(A, '.cx-pick-link', '创建群聊室', '创建群聊室');
       await until(A, () => !!document.querySelector('.cx-invite'), '建群的窗口');
       await sleep(500);
       await fill(A, '.cx-modal input[placeholder^="给这个群"]', title);
-      for (const name of [NAME_B, NAME_D]) {
+      for (const name of invites) {
         await A.click('.cx-invite');
         await A.keyboard.type(name);
         await sleep(600);
@@ -2594,6 +2805,7 @@ try {
       });
       say(`  〔诊断〕直接调 openPicker：${JSON.stringify(probe)}`);
     }
+    const problemsBefore = problemCount();
     const soupID = await createRoom(SOUP, '海龟汤');
     if (process.env.DEBUG) {
       say(
@@ -2611,6 +2823,26 @@ try {
     await until(A, () => !document.querySelector('.cx-picker'), '选本窗口关上', 10000);
     await until(A, () => [...document.querySelectorAll('.cx-msg-own')].some(e => (e.querySelector('.cx-text')?.textContent ?? '').includes('海龟汤开锅')), '开锅的那一条', 10000);
     check(true, '点「用它开局」：插件替主持人往群里发了「海龟汤开锅！谜面：…」（走的是门面的 send，发出来就是一条普通的自己的消息）');
+    {
+      const statuses = statusOf('甲', 'POST', '/api/plugins/turtle-soup/rooms');
+      const added = problemCount() - problemsBefore;
+      check(statuses.length === 1 && statuses[0] === 200, '建群时登记房间（POST /rooms）拿到 200', statuses.join() || '没有这次请求');
+      check(added === 0, '海龟汤建群这一步：三个窗口都没有失败的请求、脚本错误或控制台错误', `多了 ${added} 条`);
+      // 不在这个群里的人：登记不了房间，也看不了、开不了、结束不了这个房间的对局；故事本库不带会话，照常能读
+      const TS = '/api/plugins/turtle-soup';
+      const out = await outsider();
+      const library = await rawApi(out.token, 'GET', `${TS}/stories`);
+      check(library.status === 200 && Array.isArray(library.json?.stories) && library.json.stories.length > 0, `不在群里的人（${NICK_OUTSIDER}）照常能读故事本列表`, String(library.status));
+      const storyID = library.json?.stories?.[0]?.id ?? '';
+      const denied = await deniedEverywhere(out.token, TS, soupID, (api, conv) => [
+        ['POST', `${api}/rooms`, { conv_id: conv }],
+        ['PUT', `${api}/rooms`, { conv_id: conv }],
+        ['GET', `${api}/games?conv_id=${conv}`],
+        ['POST', `${api}/games`, { conv_id: conv, story_id: storyID }],
+        ['POST', `${api}/games/${conv}/end`, {}],
+      ]);
+      check(denied.bad.length === 0, `不在群里的人调海龟汤针对这个房间的 ${denied.total} 个接口都是 403「无权访问该群聊」`, denied.bad.join('；'));
+    }
     // 面板：插件每 15 秒自己刷新一轮，下一轮才把面板挂上来（旧界面也是这样）
     for (const p of pages) await waitPanelText(p, '海龟汤 ·', `${p === A ? '甲' : p === B ? '乙' : '丁'}这边的海龟汤面板`, 30000);
     const soupPanels = await Promise.all(pages.map(panelText));
@@ -2751,54 +2983,326 @@ try {
     check(passwordBox && !leaked, '出题人那边是密码框；结束以前别人的面板上没有出现过秘密数字', leaked);
     await shot(A, '86-a-guess-number');
 
-    // ---- 谁是卧底 ----
+    // ================= 谁是卧底 =================
+    const UC_API = '/api/plugins/undercover';
+    // 只有两个真人：开局面板出来了，「开始游戏」不可点
+    const UC2 = '两个人的卧底群';
+    const uc2ID = await createRoom(UC2, '谁是卧底', { invites: [NAME_B], openOthers: false });
+    await waitPanelRe(A, /还没有对局[\s\S]*还差 1 人/, '甲');
+    check(
+      (await buttonState(A, '开始游戏')) === 'disabled',
+      '谁是卧底：群里只有 2 个真人时，开局面板出来了，「开始游戏」不可点，面板写着「至少 3 名真人成员才能开局…还差 1 人」',
+      (await panelText(A)).slice(0, 150),
+    );
+
     const UC = '找出卧底';
     const ucID = await createRoom(UC, '谁是卧底', { openOthers: false });
-    await sleep(1500);
-    const ucBefore = (await plugApi(A, `/api/plugins/undercover/games?conv_id=${ucID}`)).data;
-    say(`  （记一笔，旧界面一样）谁是卧底、只言片语：刚建好的群没有第一局——插件自己的界面里没有「开始游戏」，只有一局结束后的「再来一局 / 下一轮」。接口说：${JSON.stringify(ucBefore)}`);
-    // 第一局：用插件「再来一局」时调的同一个接口、同样的人开局
-    const ucStart = await plugApi(A, '/api/plugins/undercover/games', { conv_id: ucID, players: await membersOf(ucID) });
-    check(ucBefore?.game == null && ucStart.ok && !!ucStart.data?.game, '谁是卧底：第一局是替它开的（用它「再来一局」时调的同一个接口、同样的人）', JSON.stringify(ucStart).slice(0, 90));
+    await waitPanelRe(A, /谁是卧底 · 未开始[\s\S]*还没有对局/, '甲');
     for (const p of [B, D]) await openConv(p, UC);
-    await openConv(A, SOUP);
-    await openConv(A, UC);
-    await sleep(2500);
-    const ucPanels = await Promise.all(pages.map(p => p.evaluate(() => ({ script: !!window.__ucLoaded, panel: !!document.querySelector('.cx-plugin-body .uc-panel') }))));
-    check(
-      ucPanels.every(x => x.script && !x.panel),
-      '谁是卧底：局开了，三个人的面板都没有出现——和旧界面一模一样。它的脚本在等接口回一个 uc 字段，后端从来没回过（插件自己的问题，见汇报；这一轮不改插件）',
-      ucPanels.map(x => `${x.script ? '脚本在' : '脚本不在'}｜${x.panel ? '有面板' : '没面板'}`).join(' / '),
-    );
-    await shot(A, '87-a-undercover');
+    await waitPanelRe(B, /谁是卧底 · 未开始[\s\S]*还没有对局/, '乙');
+    await waitPanelRe(D, /谁是卧底 · 未开始[\s\S]*还没有对局/, '丁');
+    check(true, '建群时选「谁是卧底」：甲、乙、丁的右侧都出现「谁是卧底 · 未开始」面板，写着「还没有对局」');
+    {
+      const registered = statusOf('甲', 'POST', '/api/plugins/undercover/rooms');
+      check(registered.length === 2 && registered.every(s => s === 200), '两次建群都登记了房间（POST /rooms 都是 200）', registered.join());
+    }
+    for (const p of pages) check((await buttonState(p, '开始游戏')) === 'enabled', `${NAME_OF(p)}的面板上有可以点的「开始游戏」`);
+    await shot(A, '87a-uc-lobby');
 
-    // ---- 只言片语 ----
+    // 不是群成员的人：针对这个群的接口一律 403；开局名单里有群外的人被拒
+    const out = await outsider();
+    const [idA, idB, idD] = await Promise.all(pages.map(p => p.evaluate(() => window.CNGP.context().me.id)));
+    let denied = await deniedEverywhere(out.token, UC_API, ucID, UC_CALLS);
+    check(denied.bad.length === 0, `不在群里的人（${NICK_OUTSIDER}）调谁是卧底的 ${denied.total} 个接口都是 403「无权访问该群聊」`, denied.bad.join('；'));
+    denied = await deniedEverywhere(await tokenOf(D), UC_API, uc2ID, UC_CALLS);
+    check(denied.bad.length === 0, `丁不在两个人的那个群里：对它的 ${denied.total} 个接口同样都是 403`, denied.bad.join('；'));
+    denied = await deniedEverywhere(await tokenOf(A), UC_API, 'no-such-room', UC_CALLS);
+    check(denied.bad.length === 0, '会话不存在：同样是 403', denied.bad.join('；'));
+    let r = await rawApi(await tokenOf(A), 'POST', `${UC_API}/games`, { conv_id: ucID, players: [idA, idB, out.id].map(id => ({ id })) });
+    check(r.status === 400 && /不是这个群成员/.test(r.json?.error || ''), '甲开局时名单里带一个不是成员的人：400，原因写明「不是这个群成员」', `${r.status} ${(r.text || '').trim().slice(0, 80)}`);
+    r = await rawApi(await tokenOf(A), 'GET', `${UC_API}?conv=${ucID}`);
+    check(r.status === 200 && r.json?.uc === true && r.json?.game === null, '被拒的开局没有留下对局，房间还是在开局面板');
+
+    // 甲点「开始游戏」
+    for (const p of pages) await markSecureBlocks(p);
+    await clickInPanel(A, 'button', '开始游戏', '甲点「开始游戏」');
+    await waitPanelAll(/第 1 轮 · 描述阶段/);
+    const words = {};
+    for (const p of pages) words[NAME_OF(p)] = await wordOf(p);
+    check(
+      Object.values(words).every(w => w && !/观战/.test(w)) && new Set(Object.values(words)).size === 2,
+      '三个人都拿到词：两个人的词一样（平民），一个人的不一样（卧底）',
+      Object.entries(words).map(([w, v]) => `${w}=${v}`).join('、'),
+    );
+    for (const p of pages) {
+      const node = await wordNode(p);
+      check(
+        !!node && node.fromSecureBlock && node.hasRealLayer && node.hasCoverLayer && node.plaintextNodes === 1 && /(^| )uc-word( |$)/.test(node.className),
+        `${NAME_OF(p)}面板上的词语节点是 CNGP.secureBlock 返回的伪装块（原文层 + 密文层），词没有出现在面板的其它地方`,
+        node ? `class="${node.className}" key=${node.key}` : '没有词语节点',
+      );
+    }
+    // 谁是卧底只留在服务端：三个人各自调接口，返回里都没有 is_under（看了网络响应也不知道谁是卧底）
+    {
+      const leaks = [];
+      for (const p of pages) {
+        for (const path of [`${UC_API}?conv=${ucID}`, `${UC_API}/games?conv_id=${ucID}`]) {
+          const res = await rawApi(await tokenOf(p), 'GET', path);
+          if (res.status !== 200 || /is_under/.test(res.text)) leaks.push(`${NAME_OF(p)} ${path.replace(UC_API, '')} → ${res.status}${/is_under/.test(res.text) ? '，含 is_under' : ''}`);
+        }
+      }
+      check(leaks.length === 0, '谁是卧底只留在服务端：三个人的接口返回里都没有 is_under', leaks.join('；'));
+    }
+    for (const p of pages) {
+      const text = await panelText(p);
+      check(/我说完了/.test(text) && (await buttonState(p, '结束本局')) === 'enabled', `${NAME_OF(p)}的面板上有「我说完了」和「结束本局」`);
+      await shot(p, `87${whoOf(p)}-uc-playing`);
+    }
+
+    // 在聊天里描述，三个人同时点「我说完了」
+    const lines = { 甲: '圆圆的，红色的', 乙: '长在树上，脆脆的', 丁: '可以榨汁喝' };
+    for (const p of pages) await send(p, lines[NAME_OF(p)]);
+    await clickTogether(pages.map(p => [p, 'button', '我说完了', `${NAME_OF(p)}点「我说完了」`]));
+    await waitPanelAll(/第 1 轮 · 投票阶段/);
+    check(true, '三个人在聊天里各描述一句，同时点「我说完了」：三次都算上，面板进入投票阶段');
+    await waitChat(A, Object.values(lines), '三句描述都在聊天里').then(
+      () => check(true, '三句描述都在聊天里，大家互相看得到'),
+      e => check(false, '三句描述都在聊天里，大家互相看得到', e.message),
+    );
+
+    // 投票
+    await clickInPanel(A, 'vote-row', NAME_B, '甲那一票投给乙');
+    await waitPanelRe(A, /你已投票[\s\S]*已投 1\/3/, '甲');
+    check(true, '甲投完：面板写着「你已投票」，进度是已投 1/3');
+    // 乙、丁同一时刻投：两票都要算上，少一票对局就停在进行中
+    await clickTogether([
+      [B, 'vote-row', NAME_D, '乙那一票投给丁'],
+      [D, 'vote-row', NAME_B, '丁那一票投给乙'],
+    ]);
+    await waitPanelAll(/已结束/);
+    check(true, '乙、丁同时投票：两票都算上，对局结束');
+    const ucVerdict = await panelText(A);
+    check(/(平民胜利|卧底胜利)/.test(ucVerdict) && ucVerdict.includes(`${NAME_B}（出局）`), '乙得两票被放逐，对局结束，面板写出谁赢了', ucVerdict.slice(-170));
+    for (const p of pages) {
+      check((await buttonState(p, '再来一局')) === 'enabled', `${NAME_OF(p)}的面板是结算，有可以点的「再来一局」`);
+      await shot(p, `87${whoOf(p)}b-uc-ended`);
+    }
+
+    // 再来一局
+    await clickInPanel(A, 'button', '再来一局', '再来一局');
+    await waitPanelAll(/第 1 轮 · 描述阶段/);
+    const again = {};
+    for (const p of pages) again[NAME_OF(p)] = await wordOf(p);
+    check(
+      Object.values(again).every(w => w && !/观战/.test(w)) && new Set(Object.values(again)).size === 2,
+      '再来一局：回到第 1 轮描述阶段，三个人重新拿到词',
+      Object.entries(again).map(([w, v]) => `${w}=${v}`).join('、'),
+    );
+    const dead = [];
+    for (const p of pages) if ((await panelText(p)).includes('（出局）')) dead.push(NAME_OF(p));
+    check(dead.length === 0, '上一局出局的人这一局又活了', dead.join('、'));
+
+    // 中途「结束本局」，然后重新开局
+    await clickInPanel(B, 'button', '结束本局', '乙点「结束本局」');
+    const dialog = await confirmShown(B);
+    check(dialog.title === '结束本局' && /重新开局/.test(dialog.body) && dialog.ok === '结束本局', '点了先弹确认（基座的 confirm），写明结束后回到开局面板、可以重新开局', `${dialog.title}：${dialog.body}`);
+    await shot(B, '87b-uc-end-confirm');
+    await answerConfirm(B, false);
+    await waitPanelRe(B, /第 1 轮 · 描述阶段/, '乙');
+    check(true, '点「取消」：对局还在');
+    await clickInPanel(B, 'button', '结束本局', '乙再点「结束本局」');
+    await confirmShown(B);
+    await answerConfirm(B, true);
+    for (const p of pages) await waitPanelRe(p, /谁是卧底 · 未开始[\s\S]*还没有对局/, NAME_OF(p));
+    check(
+      (await Promise.all(pages.map(p => buttonState(p, '开始游戏')))).every(s => s === 'enabled'),
+      '确定后：三个人的面板都回到开局面板，「开始游戏」可以点',
+    );
+    await clickInPanel(A, 'button', '开始游戏', '开始游戏');
+    await waitPanelAll(/第 1 轮 · 描述阶段/);
+    const restarted = {};
+    for (const p of pages) restarted[NAME_OF(p)] = await wordOf(p);
+    check(
+      Object.values(restarted).every(w => w) && new Set(Object.values(restarted)).size === 2,
+      '结束后按群里的现有成员重新开局：三个人重新拿到词',
+      Object.entries(restarted).map(([w, v]) => `${w}=${v}`).join('、'),
+    );
+
+    // 最高档：面板上的词语是密文，悬停才有圆孔；面板别处也没有明文写着这个词
+    await openTool(A, 'tool-effort');
+    await clickReal(A, '.ant-segmented-item', '最高', '思考强度');
+    await until(A, () => document.querySelector('.cx-work')?.getAttribute('data-effort') === 'max', '最高档', 8000);
+    await A.mouse.click(150, 650);
+    await sleep(600);
+    const wordCover = await A.evaluate(() => {
+      const body = document.querySelector('.cx-plugin-body');
+      const s = body.querySelector('.uc-word');
+      const real = s.querySelector('.cx-real');
+      const word = real.textContent.trim();
+      const r = s.getBoundingClientRect();
+      const shown = [...s.querySelectorAll('.cx-real, .cx-cover')]
+        .filter(e => getComputedStyle(e).visibility !== 'hidden' && getComputedStyle(e).display !== 'none')
+        .map(e => e.textContent)
+        .join('');
+      return {
+        covered: s.classList.contains('is-covered'),
+        realHidden: getComputedStyle(real).visibility === 'hidden',
+        cipher: s.querySelector('.cx-cover').textContent,
+        wordShown: shown.includes(real.textContent),
+        plainNodes: [...body.querySelectorAll('*')].filter(n => n.children.length === 0 && n.textContent.trim() === word).length,
+        x: r.left + Math.min(80, r.width / 2),
+        y: r.top + r.height / 2,
+      };
+    });
+    check(wordCover.covered && wordCover.realHidden && !wordCover.wordShown && wordCover.cipher.length > 20 && wordCover.plainNodes === 1, '最高档：面板上的词语是密文，原文藏在一层里，面板别处也没有明文写着这个词', wordCover.cipher.slice(0, 26));
+    await shot(A, '87a-uc-cover');
+    await A.mouse.move(wordCover.x, wordCover.y, { steps: 6 });
+    await until(A, () => document.querySelector('.cx-plugin-body .uc-word')?.classList.contains('is-reveal'), '圆孔亮了', 5000);
+    check(true, '鼠标移上去：圆孔里才是自己的词');
+    await shot(A, '87a2-uc-cover-hover');
+    await A.mouse.move(700, 832);
+    await sleep(300);
+    await openTool(A, 'tool-effort');
+    await clickReal(A, '.ant-segmented-item', '关闭', '思考强度');
+    await until(A, () => document.querySelector('.cx-work')?.getAttribute('data-effort') === 'off', '关掉', 8000);
+    await A.mouse.click(150, 650);
+    await sleep(500);
+    const wordPlain = await A.evaluate(() => {
+      const s = document.querySelector('.cx-plugin-body .uc-word');
+      return { covered: s.classList.contains('is-covered'), shown: getComputedStyle(s.querySelector('.cx-real')).visibility };
+    });
+    check(!wordPlain.covered && wordPlain.shown === 'visible', '关掉以后：同一个词变回明文');
+
+    // ================= 只言片语 =================
+    const DX_API = '/api/plugins/dixit';
     const DX = '讲个故事';
     const dxID = await createRoom(DX, '只言片语', { openOthers: false });
-    await sleep(1200);
-    const dxBefore = (await plugApi(A, `/api/plugins/dixit?conv=${dxID}`)).data;
-    const dxStart = await plugApi(A, '/api/plugins/dixit', { conv_id: dxID, players: await membersOf(dxID) });
-    check(dxBefore?.dixit === true && dxBefore?.game == null && dxStart.ok && !!dxStart.data?.game, '只言片语：这个群它认了（接口说 dixit: true）；第一局同样是替它开的', JSON.stringify(dxBefore));
+    await waitPanelRe(A, /只言片语 · 未开始[\s\S]*还没有对局/, '甲');
     for (const p of [B, D]) await openConv(p, DX);
-    await openConv(A, UC);
-    await openConv(A, DX);
-    await sleep(2500);
-    const dxPanels = await Promise.all(
-      pages.map(p =>
-        p.evaluate(() => ({
-          title: document.querySelector('.cx-plugin-drawer .cx-drawer-title')?.textContent.trim() ?? '',
-          body: (document.querySelector('[data-shot="plugin-panel"]')?.innerText ?? '').trim(),
-          open: !!document.querySelector('[data-shot="plugin-panel"]')?.getClientRects().length,
-        })),
-      ),
-    );
-    check(
-      dxPanels.every(x => x.open && x.title === '只言片语' && x.body === ''),
-      '只言片语：三个人的右侧都挂上了「只言片语」的抽屉，可里面是空的——和旧界面实测的一样。它的脚本拉状态时存的是 game 那一层，画面板时又去读里面的 game，读不到就出错了（插件自己的问题，见汇报；这一轮不改插件）',
-      dxPanels.map(x => `${x.open ? '抽屉开着' : '抽屉没开'}｜${x.title}｜${x.body ? `内容 ${x.body.length} 字` : '内容是空的'}`).join(' / '),
-    );
-    await shot(A, '88-a-dixit');
+    await waitPanelRe(B, /只言片语 · 未开始[\s\S]*还没有对局/, '乙');
+    await waitPanelRe(D, /只言片语 · 未开始[\s\S]*还没有对局/, '丁');
+    check(true, '建群时选「只言片语」：甲、乙、丁的右侧都出现「只言片语 · 未开始」面板，写着「还没有对局」');
+    check(statusOf('甲', 'POST', '/api/plugins/dixit/rooms').join() === '200', '建房时登记房间（POST /rooms）成功', statusOf('甲', 'POST', '/api/plugins/dixit/rooms').join() || '没有这次请求');
+    for (const p of pages) check((await buttonState(p, '开始游戏')) === 'enabled', `${NAME_OF(p)}的面板上有可以点的「开始游戏」`);
+    await shot(A, '88a-dx-lobby');
 
+    // 不是群成员的人：针对这个群的接口一律 403；开局名单里有群外的人被拒
+    denied = await deniedEverywhere(out.token, DX_API, dxID, DX_CALLS);
+    check(denied.bad.length === 0, `不在群里的人（${NICK_OUTSIDER}）调只言片语的 ${denied.total} 个接口都是 403「无权访问该群聊」`, denied.bad.join('；'));
+    r = await rawApi(await tokenOf(A), 'POST', `${DX_API}/games`, { conv_id: dxID, players: [idA, out.id, idD].map(id => ({ id })) });
+    check(r.status === 400 && /不是这个群成员/.test(r.json?.error || ''), '甲开局时名单里带一个不是成员的人：400，原因写明「不是这个群成员」', `${r.status} ${(r.text || '').trim().slice(0, 80)}`);
+    r = await rawApi(await tokenOf(A), 'GET', `${DX_API}?conv=${dxID}`);
+    check(r.status === 200 && r.json?.dixit === true && r.json?.game === null, '被拒的开局没有留下对局，房间还是在开局面板');
+
+    // 丁点「开始游戏」，丁是讲者
+    await clickInPanel(D, 'button', '开始游戏', '丁点「开始游戏」');
+    await waitPanelRe(D, /你是讲者/, '丁');
+    await waitPanelRe(A, /等待讲者出牌/, '甲');
+    await waitPanelRe(B, /等待讲者出牌/, '乙');
+    check((await countInPanel(D, '.dx-hand-card')) === 10, '丁点了「开始游戏」，丁是讲者：拿到 10 张手牌');
+    check((await countInPanel(A, '.dx-hand-card')) === 0 && (await countInPanel(B, '.dx-hand-card')) === 0, '甲、乙这时在等讲者出牌，还看不到手牌');
+    await shot(D, '88d-dx-story');
+
+    // 讲者在面板里点一张手牌，写一句描述，打出
+    await clickInPanel(D, 'hand', 0, '丁的第一张手牌');
+    await until(D, () => !!document.querySelector('[data-shot="plugin-panel"] .dx-clue-input'), '描述输入框');
+    await shot(D, '88d2-dx-clue');
+    await D.type('[data-shot="plugin-panel"] .dx-clue-input', '一轮明月');
+    await clickInPanel(D, 'button', '打出这张牌', '打出这张牌');
+    await waitPanelRe(D, /等其他人/, '丁');
+    await waitPanelRe(A, /讲者的描述：「一轮明月」/, '甲');
+    await waitPanelRe(B, /讲者的描述：「一轮明月」/, '乙');
+    check(true, '讲者的牌上了桌：丁在等成员出牌，甲、乙看到描述');
+    await waitChat(A, ['我出了一张牌，描述是：「一轮明月」'], '描述发到群里').then(
+      () => check(true, '描述作为聊天消息发到了群里（走的是门面的 send，发出来就是一条普通的消息）'),
+      e => check(false, '描述作为聊天消息发到了群里（走的是门面的 send，发出来就是一条普通的消息）', e.message),
+    );
+
+    // 成员出牌
+    const facedown = p => p.evaluate(() => [...document.querySelectorAll('[data-shot="plugin-panel"] .dx-cell')].filter(c => c.innerHTML.includes('#1b1f2a')).length);
+    check(
+      (await countInPanel(A, '.dx-cell')) === 1 && (await countInPanel(A, '.dx-cell.votable')) === 0 && (await facedown(A)) === 1,
+      '出牌阶段桌上只有一张暗牌（画面是牌背、不带牌号），不能点',
+    );
+    check((await countInPanel(A, '.dx-hand-card')) === 10 && (await countInPanel(B, '.dx-hand-card')) === 10, '甲、乙各看到自己的 10 张手牌，可以出牌');
+    await shot(A, '88a1-dx-pick');
+    await clickInPanel(A, 'hand', 0, '甲的第一张手牌');
+    await waitPanelRe(A, /你已出牌/, '甲');
+    await waitPanelRe(B, /桌上已有 2\/3 张牌/, '乙');
+    check((await countInPanel(B, '.dx-cell')) === 2 && (await countInPanel(B, '.dx-cell.votable')) === 0, '乙看到桌上有两张暗牌');
+    check((await countInPanel(D, '.dx-hand-card')) === 0, '讲者出过牌以后不用再出');
+    await clickInPanel(B, 'hand', 0, '乙的第一张手牌');
+    await waitPanelAll(/投票中/);
+    check(true, '三张牌都上了桌：进入投票');
+
+    // 投票
+    for (const p of [A, B]) {
+      const cells = await countInPanel(p, '.dx-cell');
+      const votableCells = await countInPanel(p, '.dx-cell.votable');
+      const mine = await p.evaluate(() => [...document.querySelectorAll('[data-shot="plugin-panel"] .dx-cell')].filter(c => /你出的/.test(c.innerText)).length);
+      check(cells === 3 && votableCells === 2 && mine === 1, `${NAME_OF(p)}：桌上 3 张亮着的牌，自己出的那张标着「你出的」，另外 2 张可以投`, `桌面 ${cells} 张、能投 ${votableCells} 张、标成自己出的 ${mine} 张`);
+    }
+    check((await countInPanel(D, '.dx-cell')) === 3 && (await countInPanel(D, '.dx-cell.votable')) === 0, '丁（讲者）：看得到桌上的 3 张牌，不用投');
+    await shot(A, '88a2-dx-vote');
+    await clickInPanel(A, 'votable', 0, '甲投第一张能投的');
+    await waitPanelRe(A, /你已投票/, '甲');
+    check((await countInPanel(A, '.dx-cell.votable')) === 0, '甲投完票，桌上的牌不能再点');
+    await clickInPanel(B, 'votable', 0, '乙投第一张能投的');
+    await waitPanelAll(/结算/);
+    const result = await panelText(D);
+    check(/讲者卡：第 \d 张/.test(result), '两个人都投完：结算，面板写出讲者的牌是第几张', result.slice(-200));
+    const owners = await A.evaluate(() => [...document.querySelectorAll('[data-shot="plugin-panel"] .dx-who')].map(x => x.textContent).join(','));
+    check([NAME_A, NAME_B, NAME_D].every(n => owners.includes(n)), '结算后每张牌都标出是谁出的', owners);
+    check(!(await chatHas(A, '我投给了')), '投票没有发到群里（票亮出来之前不该让别人看到投给了谁）');
+    for (const p of pages) {
+      check((await buttonState(p, '下一轮')) === 'enabled', `${NAME_OF(p)}的面板是结算，有可以点的「下一轮」`);
+      await shot(p, `88${whoOf(p)}-dx-reveal`);
+    }
+
+    // 下一轮：讲者换人
+    await clickInPanel(B, 'button', '下一轮', '下一轮');
+    await waitPanelAll(/第 2 轮 · 讲者出牌/);
+    const story = [];
+    for (const p of pages) if (/你是讲者/.test(await panelText(p))) story.push(p);
+    check(story.length === 1, '进入第 2 轮，讲者换成了一个人', story.map(NAME_OF).join('、') || '没有人是讲者');
+    const S = story[0] ?? A;
+    const others = pages.filter(p => p !== S);
+    if (story.length === 1) {
+      check((await countInPanel(S, '.dx-hand-card')) === 10, `${NAME_OF(S)}是新讲者：手上有 10 张手牌`);
+      const waiting = [];
+      for (const p of others) {
+        if (/等待讲者出牌/.test(await panelText(p)) && (await countInPanel(p, '.dx-hand-card')) === 0) waiting.push(NAME_OF(p));
+      }
+      check(waiting.length === 2, '其余两个人在等新讲者出牌，看不到手牌', waiting.join('、'));
+    }
+
+    // 第 2 轮：两个人同时出牌、同时投票，每一次都算上
+    await clickInPanel(S, 'hand', 0, `${NAME_OF(S)}的第一张手牌`);
+    await until(S, () => !!document.querySelector('[data-shot="plugin-panel"] .dx-clue-input'), '描述输入框');
+    await S.type('[data-shot="plugin-panel"] .dx-clue-input', '满天星');
+    await clickInPanel(S, 'button', '打出这张牌', '打出这张牌');
+    for (const p of others) await waitPanelRe(p, /讲者的描述：「满天星」/, NAME_OF(p));
+    await clickTogether(others.map(p => [p, 'hand', 0, `${NAME_OF(p)}的第一张手牌`]));
+    await waitPanelAll(/投票中/);
+    check(true, '两个人同时出牌：两张都算上，进入投票');
+    await clickTogether(others.map(p => [p, 'votable', 0, `${NAME_OF(p)}投第一张能投的`]));
+    await waitPanelAll(/结算/);
+    check(true, '两个人同时投票：两票都算上，进入结算');
+
+    // 中途「结束本局」，然后重新开局
+    check((await Promise.all(pages.map(p => buttonState(p, '结束本局')))).every(s => s === 'enabled'), '在局的三个人面板上都有「结束本局」');
+    await clickInPanel(D, 'button', '结束本局', '丁点「结束本局」');
+    const dialog2 = await confirmShown(D);
+    check(dialog2.title === '结束本局' && /重新开局/.test(dialog2.body), '点了先弹确认（基座的 confirm）', `${dialog2.title}：${dialog2.body}`);
+    await shot(D, '88d3-dx-end-confirm');
+    await answerConfirm(D, true);
+    for (const p of pages) await waitPanelRe(p, /只言片语 · 未开始[\s\S]*还没有对局/, NAME_OF(p));
+    check(true, '确定后：三个人的面板都回到开局面板');
+    await clickInPanel(B, 'button', '开始游戏', '开始游戏');
+    await waitPanelRe(B, /你是讲者/, '乙');
+    await waitPanelRe(A, /等待讲者出牌/, '甲');
+    await waitPanelRe(D, /等待讲者出牌/, '丁');
+    check((await countInPanel(B, '.dx-hand-card')) === 10, '结束后能重新开局：乙开局并成为讲者，拿到 10 张手牌');
     // ---- 门面自己过一遍：以后的插件要用到的每一样（在一个没有插件会来登记面板的群里做） ----
     await openConv(A, '周末组局');
     await sleep(800);
@@ -2872,7 +3376,6 @@ try {
     await sleep(300);
     await until(A, () => !!document.querySelector('.cx-plugin-body .uc-panel'), '回到对话里：开着的这个群已经挂上了面板', 15000);
     check(true, '在插件页里重新启用「猜数字」：脚本注进来，补发了一次「会话打开」，不用切换会话，开着的这个群自己挂上了面板（旧界面要切一次会话才开始工作）');
-    say(`  （记一笔）海龟汤建群时它自己调的 /rooms 接口在服务端崩了 ${soupRoomPanics} 次（插件后端在文件存储下往一个没初始化的 map 里写；旧界面一样，这一轮不改插件）`);
 
     // ---- 手机上：带面板的群，面板铺满整屏 ----
     const MQ = await newPage('机插', true);
@@ -2919,18 +3422,46 @@ try {
     await clickReal(MQ, '.ant-dropdown-menu-item', '展开插件面板', '手机上「…」菜单');
     await until(MQ, () => !!document.querySelector('[data-shot="plugin-panel"]')?.getClientRects().length, '手机上：面板又铺开', 5000);
     check(true, '顶栏「…」里的「展开插件面板」：手机上也能把面板叫回来');
+    // 谁是卧底、只言片语的面板在手机上也各看一张：都是铺满整屏的一层
+    const panelFits = () => {
+      const w = document.querySelector('.cx-plugin-drawer .ant-drawer-content-wrapper') ?? document.querySelector('.cx-plugin-drawer');
+      const r = w?.getBoundingClientRect();
+      return !!r && r.left <= 1 && r.width >= innerWidth - 1 && r.top <= 1 && r.height >= innerHeight - 1;
+    };
+    for (const [id, name, re, file] of [
+      [ucID, '谁是卧底', /谁是卧底 · 第/, '89c-m-uc-panel'],
+      [dxID, '只言片语', /只言片语 · 第/, '89d-m-dx-panel'],
+    ]) {
+      await tap(MQ, '.cx-plugin-drawer .ant-drawer-close');
+      await until(MQ, () => !document.querySelector('[data-shot="plugin-panel"]')?.getClientRects().length, '手机上：面板收起', 5000);
+      await tap(MQ, '[data-shot="menu"]');
+      await until(MQ, () => !!document.querySelector('.cx-side-drawer .cx-sidebar'), '手机上的侧栏抽屉');
+      await sleep(600);
+      await MQ.evaluate(sel => document.querySelector(sel)?.click(), `[data-shot="conv-${id}"]`);
+      await waitPanelRe(MQ, re, `手机上${name}的面板`, 20000);
+      // 抽屉是从右边滑进来的：等它滑到位再量
+      await until(MQ, panelFits, `手机上：${name}的面板滑到位、铺满整屏`, 8000);
+      const rect = await MQ.evaluate(() => {
+        const w = document.querySelector('.cx-plugin-drawer .ant-drawer-content-wrapper') ?? document.querySelector('.cx-plugin-drawer');
+        const r = w.getBoundingClientRect();
+        return { w: r.width, h: r.height, x: r.left, y: r.top, vw: innerWidth, vh: innerHeight };
+      });
+      check(rect.w >= rect.vw - 1 && rect.x <= 1 && rect.h >= rect.vh - 1 && rect.y <= 1, `手机上打开${name}的群：面板铺满整屏`, JSON.stringify(rect));
+      await sleep(700);
+      await shot(MQ, file);
+    }
     // 顺手看一眼手机上的群聊顶栏和侧栏：人数、分组旁的数量、登录名都不写
     await tap(MQ, '.cx-plugin-drawer .ant-drawer-close');
     await until(MQ, () => !document.querySelector('[data-shot="plugin-panel"]')?.getClientRects().length, '手机上：面板收起', 5000);
     const mqHead = await MQ.evaluate(() => ({ title: document.querySelector('[data-shot="head-title"]')?.textContent.trim() ?? '', meta: document.querySelectorAll('.cx-head-meta').length }));
-    check(mqHead.title === '猜一局' && mqHead.meta === 0, '手机上的群聊顶栏：只有群名和「…」，不写人数', JSON.stringify(mqHead));
-    await shot(MQ, '89c-m-group-head');
+    check(mqHead.title === '讲个故事' && mqHead.meta === 0, '手机上的群聊顶栏：只有群名和「…」，不写人数', JSON.stringify(mqHead));
+    await shot(MQ, '89e-m-group-head');
     await tap(MQ, '[data-shot="menu"]');
     await until(MQ, () => !!document.querySelector('.cx-side-drawer .cx-sidebar'), '手机上的侧栏抽屉');
     await sleep(700);
     const mqSide = await sideFacts(MQ);
     check(mqSide.sections.length > 0 && !/\d/.test(mqSide.sections.join('')) && mqSide.archive === '归档' && !/\d+ 人/.test(mqSide.side), '手机上的侧栏：分组旁没有数量，群里不写「N 人」', `${mqSide.sections.join(' / ')}｜${mqSide.archive}`);
-    await shot(MQ, '89d-m-sidebar');
+    await shot(MQ, '89f-m-sidebar');
     await MQ.close();
     await D.close();
   });

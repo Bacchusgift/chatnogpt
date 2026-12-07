@@ -99,6 +99,19 @@
 }
 /* 盖着的时候看得出这是一块可以照的地方 */
 .cx-plugin-body .cx-secure.is-covered { cursor: crosshair; }
+/* 谁是卧底的词语也是一块伪装块，只是多了它自己的类 .uc-word：样子按 .uc-word 那一条来（大一号、居中的暗色词），不按谜底那一块 */
+.cx-plugin-body .uc-word.cx-secure {
+  margin: 10px 0 2px;
+  padding: 14px;
+  text-align: center;
+  font-size: 21px;
+  font-weight: 700;
+  line-height: 1.5;
+  color: #ffd9a8;
+  background: rgba(255,184,107,.1);
+  border: 1px solid rgba(255,184,107,.4);
+  border-radius: 12px;
+}
 
 /* ---- 操作条上插件登记的按钮：图标和基座的一样大 ---- */
 .cx-actions .cx-plug-icon { display: inline-flex; align-items: center; justify-content: center; }
