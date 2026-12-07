@@ -306,12 +306,13 @@ const hookFakeFont = async page => {
   page.__fakeFontHooked = true;
   await page.setRequestInterception(true);
   page.on('request', r => {
-    if (!r.url().endsWith('fake-chapter.woff2')) return r.continue();
+    // 拦截可能在中途被关掉（旧界面下线那一段）：那时候直接放行，别让处理器把整个脚本炸掉
     try {
+      if (!r.url().endsWith('fake-chapter.woff2')) return void r.continue();
       readerFontBody = readerFontBody || fs.readFileSync(READER_FONT_FILE);
       r.respond({ status: 200, contentType: 'font/woff2', headers: { 'Access-Control-Allow-Origin': '*' }, body: readerFontBody });
     } catch {
-      r.respond({ status: 404, body: '' });
+      /* 拦截已关（或请求已经处理过）：随它去 */
     }
   });
 };
