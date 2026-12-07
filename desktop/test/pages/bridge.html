@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ChatNoGPT 桌面端测试页</title>
+<link rel="stylesheet" href="/bridge.css">
+<script src="/bridge.js"></script>
+</head>
+<body>
+  <header data-app-drag>
+    <span class="mark">ChatNoGPT</span>
+    <span class="hint">这一条是拖动区（data-app-drag）；右上角是系统按钮</span>
+    <button id="btnDragChild" type="button">拖动区里的按钮</button>
+  </header>
+  <main>
+    <section class="wall">
+      <h1>不透明区域</h1>
+      <p>新界面里画着深空壁纸的地方，照常不透明。</p>
+      <div class="card">
+        <h2>不透明面板</h2>
+        <p>#0d0e14，放最需要看清的文字。</p>
+      </div>
+    </section>
+    <section class="glass clear">
+      <h2>玻璃区域<br>全透明</h2>
+      <p>背景是 transparent，桌面的系统材质从这里透出来。</p>
+    </section>
+    <section class="glass tinted">
+      <h2>玻璃区域<br>叠一层暗色</h2>
+      <p>背景写成 rgba(12,10,18,.45)：材质上再压一层品牌色。</p>
+    </section>
+  </main>
+</body>
+</html>

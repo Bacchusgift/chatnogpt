@@ -2,8 +2,11 @@ package main
 
 import (
 	"errors"
+	"fmt"
+	"sort"
 	"strings"
 	"time"
+	"unicode"
 )
 
 var (
@@ -17,6 +20,11 @@ var (
 	ErrUserNotFound = errors.New("模型不存在")
 	ErrSelfPeer     = errors.New("不能选择自己作为模型")
 	ErrNoDatabase   = errors.New("该功能需要数据库模式：用 -db-dsn 或 CHATNOGPT_DB_DSN 配置后重启")
+
+	ErrBotDisabled  = errors.New("机器人功能未开启")
+	ErrBotNameTaken = errors.New("这个名字已被使用")
+	ErrNotBotOwner  = errors.New("只有创建者可以修改这个机器人")
+	ErrIsBot        = errors.New("机器人不能登录")
 )
 
 type User struct {
@@ -28,7 +36,62 @@ type User struct {
 	CreatedAt int64  `json:"created_at"`
 	// DisabledPlugins 该用户停用的插件名（JSON 存于 users.disabled_plugins）
 	DisabledPlugins []string `json:"disabled_plugins,omitempty"`
+	// IsBot 机器人账号：没有口令、拿不到 token，由服务端的回复器代为发言
+	IsBot bool `json:"is_bot,omitempty"`
 }
+
+// Bot 是机器人的档案。机器人同时是一个 IsBot 的 User：名字、会话、成员、消息、
+// 未读与广播全部复用现有通道，这里只多出“它是谁的、怎么说话”。
+type Bot struct {
+	ID        string `json:"id"`
+	OwnerID   string `json:"owner_id"`
+	Name      string `json:"name"`
+	Emoji     string `json:"emoji,omitempty"`
+	Bio       string `json:"bio,omitempty"`
+	Persona   string `json:"persona,omitempty"`
+	Public    bool   `json:"public"`
+	CreatedAt int64  `json:"created_at"`
+	DeletedAt int64  `json:"deleted_at,omitempty"` // 非 0 = 已删除
+
+	// 头像。两者只留一个：上传了图片（AvatarImage，是 /api/images 里的图片 id）就用图片；
+	// 没有的是预设形象的编号 AvatarPreset（1 到 botAvatarPresets，见 web-next/src/assets/avatars）。
+	// 都没有 = 还没选。
+	AvatarPreset int    `json:"avatar_preset,omitempty"`
+	AvatarImage  string `json:"avatar_image,omitempty"`
+}
+
+// botAvatarPresets 新界面里预备的形象有几个；botMaxAvatarBytes 上传的头像最大多大。
+const (
+	botAvatarPresets  = 12
+	botMaxAvatarBytes = 256 << 10
+)
+
+// BotProfile 是创建机器人时填写的字段（名字单独传）。
+type BotProfile struct {
+	Emoji        string
+	Bio          string
+	Persona      string
+	Public       bool
+	AvatarPreset int
+	AvatarImage  string
+}
+
+// BotPatch 是修改机器人时的部分字段，nil 表示不改。
+// Public 从 true 改成 false（可见范围改回「私人」）时，机器人会退出它所在的全部群聊。
+// AvatarPreset 传 0、AvatarImage 传空串都是「把它清掉」。
+type BotPatch struct {
+	Name         *string
+	Emoji        *string
+	Bio          *string
+	Persona      *string
+	Public       *bool
+	AvatarPreset *int
+	AvatarImage  *string
+}
+
+// botUsableBy 这个人能不能用这个机器人：创建者本人，或者机器人是公开的（「团队」）。
+// 改回「私人」以后别人就用不了了——选不进会话、不再回话。
+func botUsableBy(b *Bot, userID string) bool { return b.OwnerID == userID || b.Public }
 
 type Member struct {
 	UserID      string `json:"user_id"`
@@ -38,6 +101,10 @@ type Member struct {
 	UnreadCount int    `json:"unread_count,omitempty"`
 	ArchivedAt  int64  `json:"archived_at,omitempty"`
 	DeletedAt   int64  `json:"deleted_at,omitempty"`
+	// PinnedAt 我置顶它的时间（非 0 = 置顶）。置顶是每个成员自己的事，别人看不到
+	PinnedAt int64 `json:"pinned_at,omitempty"`
+	// JoinedAfter 加入时会话里最后一条消息的 id：机器人只看这条之后的消息
+	JoinedAfter string `json:"joined_after,omitempty"`
 }
 
 type Project struct {
@@ -99,36 +166,110 @@ type convSummary struct {
 	PeerID       string `json:"peer_id,omitempty"`
 	PeerNickname string `json:"peer_nickname,omitempty"`
 	ProjectID    string `json:"project_id,omitempty"`
+	// PeerBotDeleted 一对一会话的对方是已删除的机器人（前端在名字旁标「已删除」）
+	PeerBotDeleted bool `json:"peer_bot_deleted,omitempty"`
+	// PinnedAt 非 0 = 我置顶了它。置顶的排在列表最前面，其余按最后一条消息的时间倒序
+	PinnedAt int64 `json:"pinned_at,omitempty"`
+	// 最后一条消息：id、是谁发的、一行预览（见 messagePreview）、带的图片。会话里还没有消息时这四项都没有
+	LastMsgID    string `json:"last_msg_id,omitempty"`
+	LastSenderID string `json:"last_sender_id,omitempty"`
+	LastPreview  string `json:"last_preview,omitempty"`
+	LastImageID  string `json:"last_image_id,omitempty"`
+	// TitleCustom 这个人给会话改过标题（手里的标题和会话原来那个不一样）。
+	// 私聊刚建好时两头都是服务端随机起的「×× · abcd」：新界面靠这一项决定一段私聊显示对方的名字，还是显示改过的标题。
+	TitleCustom bool `json:"title_custom,omitempty"`
+	// TypingIDs 这个会话里现在正在输入的人（机器人生成回答期间也算），不含请求者自己。
+	// 来自内存里的登记（typing.go），不属于存储，由接口层填。
+	TypingIDs []string `json:"typing_ids,omitempty"`
 }
 
-// UserBrief 群成员搜索结果（仅公开字段）。
+// previewMaxRunes 会话列表里「上一条消息」预览的最长字数：够侧栏的一行和名册卡片的两行用，
+// 又不至于每 5 秒轮询一次就把每个会话最后一条的全文都传一遍。
+const previewMaxRunes = 80
+
+// messagePreview 一条消息在会话列表里的样子：换行和连续空白压成一个空格，超过 previewMaxRunes 个字截断。
+// 撤回的消息存的就是占位的「消息已撤回」；带图片的消息是「[图片]」，图片外还有文字的写成「[图片] 文字」
+// （和给模型看的历史一个写法）。
+func messagePreview(m *Message) string {
+	text := strings.Join(strings.Fields(m.Content), " ")
+	if m.ImageID != "" {
+		if text == "" {
+			return "[图片]"
+		}
+		text = "[图片] " + text
+	}
+	if r := []rune(text); len(r) > previewMaxRunes {
+		text = string(r[:previewMaxRunes]) + "…"
+	}
+	return text
+}
+
+// setLastMessage 把最后一条消息填进会话摘要（两个后端共用）。m 为 nil 表示会话里还没有消息。
+func (c *convSummary) setLastMessage(m *Message) {
+	if m == nil {
+		return
+	}
+	c.LastMsgID, c.LastSenderID, c.LastPreview, c.LastImageID = m.ID, m.SenderID, messagePreview(m), m.ImageID
+}
+
+// sortConvs 会话列表的顺序：置顶的在前，其余按最后一条消息的时间倒序，一样新按创建时间倒序。
+func sortConvs(list []convSummary) {
+	sort.Slice(list, func(i, j int) bool {
+		if (list[i].PinnedAt != 0) != (list[j].PinnedAt != 0) {
+			return list[i].PinnedAt != 0
+		}
+		if list[i].LastTS != list[j].LastTS {
+			return list[i].LastTS > list[j].LastTS
+		}
+		return list[i].CreatedAt > list[j].CreatedAt
+	})
+}
+
+// UserBrief 群成员搜索结果（仅公开字段）。机器人带着头像。
 type UserBrief struct {
-	ID       string `json:"id"`
-	Nickname string `json:"nickname"`
+	ID           string `json:"id"`
+	Nickname     string `json:"nickname"`
+	IsBot        bool   `json:"is_bot,omitempty"`
+	Emoji        string `json:"emoji,omitempty"`
+	Bio          string `json:"bio,omitempty"`
+	AvatarPreset int    `json:"avatar_preset,omitempty"`
+	AvatarImage  string `json:"avatar_image,omitempty"`
 }
 
 type publicMember struct {
 	ID       string `json:"id"`
 	Nickname string `json:"nickname"`
 	JoinedAt int64  `json:"joined_at"`
+	IsBot    bool   `json:"is_bot,omitempty"`
+	// 机器人成员带着头像
+	AvatarPreset int    `json:"avatar_preset,omitempty"`
+	AvatarImage  string `json:"avatar_image,omitempty"`
 }
 
 type convOut struct {
-	ID           string         `json:"id"`
-	Title        string         `json:"title"`
-	Code         string         `json:"code"`
-	Kind         int            `json:"kind"`
-	CreatorID    string         `json:"creator_id"`
-	CreatedAt    int64          `json:"created_at"`
-	MemberCount  int            `json:"member_count"`
-	PeerID       string         `json:"peer_id,omitempty"`
-	PeerNickname string         `json:"peer_nickname,omitempty"`
-	Members      []publicMember `json:"members"`
+	ID             string         `json:"id"`
+	Title          string         `json:"title"`
+	Code           string         `json:"code"`
+	Kind           int            `json:"kind"`
+	CreatorID      string         `json:"creator_id"`
+	CreatedAt      int64          `json:"created_at"`
+	MemberCount    int            `json:"member_count"`
+	PeerID         string         `json:"peer_id,omitempty"`
+	PeerNickname   string         `json:"peer_nickname,omitempty"`
+	PeerBot        bool           `json:"peer_bot,omitempty"`
+	PeerBotDeleted bool           `json:"peer_bot_deleted,omitempty"`
+	Members        []publicMember `json:"members"`
 }
 
 type modelInfo struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	IsBot bool   `json:"is_bot,omitempty"`
+	Emoji string `json:"emoji,omitempty"`
+	Bio   string `json:"bio,omitempty"`
+	// 机器人带着头像（图片 id 优先于预设形象编号）；真人没有这两项
+	AvatarPreset int    `json:"avatar_preset,omitempty"`
+	AvatarImage  string `json:"avatar_image,omitempty"`
 }
 
 type imageRecord struct {
@@ -170,6 +311,7 @@ type Store interface {
 	ListConvs(userID string) []convSummary
 	SetConvArchived(convID, userID string, archived bool) error
 	SetConvDeleted(convID, userID string, deleted bool) error
+	SetConvPinned(convID, userID string, pinned bool) error
 	PurgeExpiredArchives() error
 	MarkConvRead(convID, userID string) error
 	GetConv(convID, userID string) (*Conv, error)
@@ -202,9 +344,78 @@ type Store interface {
 	Fresh() error
 	Close() error
 	Dir() string
+
+	// ---- 机器人 ----
+	// CreateBot 建一个机器人账号（IsBot 的 User）和它的档案。名字全站唯一。
+	CreateBot(ownerID, name string, p BotProfile) (*Bot, error)
+	// UpdateBot 改档案，仅创建者可改；别人看到也返回不存在/无权。
+	UpdateBot(botID, actorID string, patch BotPatch) (*Bot, error)
+	// DeleteBot 软删除：名字释放、退出所有群聊，一对一 会话与历史消息保留。
+	DeleteBot(botID, actorID string) error
+	// ListBots 返回 actor 能使用的机器人（自己创建的 + 公开的），不含已删除。
+	ListBots(actorID string) []Bot
+	// BotByID / BotByName 返回未删除的机器人，不区分是否对该人可见。
+	BotByID(id string) (*Bot, bool)
+	BotByName(name string) (*Bot, bool)
+	// ConversationBots 返回会话里现存的机器人成员。
+	ConversationBots(convID string) []Bot
+	// ConvMemberJoinMark 返回成员加入会话时，会话里最后一条消息的 id
+	// （空串 = 加入时还没有消息；不是现存成员时 ok=false）。
+	ConvMemberJoinMark(convID, userID string) (lastMsgID string, ok bool)
+	// MessageSender 取某条消息的发送者（用于判断引用回复了谁）。
+	MessageSender(convID, msgID string) (senderID string, ok bool)
 }
 
-func now() int64 { return time.Now().Unix() }
+// now 当前时间（秒）。测试会替换它，给消息排出确定的先后顺序。
+var now = func() int64 { return time.Now().Unix() }
+
+const (
+	botMaxNameRunes    = 30
+	botMaxBioRunes     = 60
+	botMaxPersonaRunes = 2000
+	botMaxEmojiRunes   = 8
+)
+
+// validateBotName 机器人名字：1-30 个字符，全站唯一，不能带 @（会与 @ 提及冲突）和控制字符。
+func validateBotName(name string) (string, error) {
+	name = strings.TrimSpace(name)
+	n := len([]rune(name))
+	if n < 1 || n > botMaxNameRunes {
+		return "", fmt.Errorf("名字需为 1-%d 个字符", botMaxNameRunes)
+	}
+	if strings.ContainsAny(name, "@＠") {
+		return "", errors.New("名字里不能有 @")
+	}
+	for _, r := range name {
+		if unicode.IsControl(r) {
+			return "", errors.New("名字里不能有换行或控制字符")
+		}
+	}
+	return name, nil
+}
+
+func validateBotProfile(p *BotProfile) error {
+	p.Emoji = strings.TrimSpace(p.Emoji)
+	if len([]rune(p.Emoji)) > botMaxEmojiRunes {
+		return fmt.Errorf("图标最多 %d 个字符", botMaxEmojiRunes)
+	}
+	p.Bio = strings.TrimSpace(p.Bio)
+	if len([]rune(p.Bio)) > botMaxBioRunes {
+		return fmt.Errorf("介绍需在 %d 字以内", botMaxBioRunes)
+	}
+	p.Persona = strings.TrimSpace(p.Persona)
+	if len([]rune(p.Persona)) > botMaxPersonaRunes {
+		return fmt.Errorf("人设需在 %d 字以内", botMaxPersonaRunes)
+	}
+	p.AvatarImage = strings.TrimSpace(p.AvatarImage)
+	if p.AvatarPreset < 0 || p.AvatarPreset > botAvatarPresets {
+		return fmt.Errorf("形象编号需在 1-%d 之间", botAvatarPresets)
+	}
+	if p.AvatarImage != "" {
+		p.AvatarPreset = 0 // 图片和形象同时给了：用图片
+	}
+	return nil
+}
 
 // OpenStore connects the database-backed store (advanced capabilities).
 func OpenStore(dsn, dir string) (Store, error) { return newDBStore(dsn, dir) }

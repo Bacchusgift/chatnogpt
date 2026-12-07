@@ -4,3 +4,5 @@
 *.ico binary
 *.woff binary
 *.woff2 binary
+# 新界面的构建产物按字节入库，不做换行转换：web/next/_build-manifest.json 里记的是产物文件的哈希
+web/next/** -text

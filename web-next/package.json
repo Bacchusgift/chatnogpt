@@ -1,0 +1,42 @@
+{
+  "name": "chatnogpt-web-next",
+  "private": true,
+  "version": "2.7.0",
+  "type": "module",
+  "description": "ChatNoGPT 主站前端（React + Ant Design 6 + Ant Design X 2）",
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "build": "tsc --noEmit -p tsconfig.json && vite build",
+    "build:web": "node scripts/build-web.mjs",
+    "preview": "vite preview",
+    "size": "node scripts/size.mjs",
+    "shoot": "node scripts/shoot.mjs",
+    "contrast": "node scripts/contrast.mjs",
+    "fonts": "node scripts/fonts.mjs",
+    "avatars": "node scripts/avatars.mjs",
+    "wallpaper": "node scripts/wallpaper.mjs",
+    "verify:api": "node scripts/verify/api-walk.mjs",
+    "verify:next": "node scripts/verify/web-next-e2e.mjs"
+  },
+  "dependencies": {
+    "@ant-design/icons": "6.3.4",
+    "@ant-design/x": "2.10.0",
+    "@fontsource-variable/inter": "5.3.0",
+    "@fontsource-variable/noto-sans-sc": "5.3.1",
+    "antd": "6.7.2",
+    "dayjs": "1.11.23",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@dicebear/bottts": "9.4.2",
+    "@dicebear/core": "9.4.2",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "puppeteer-core": "26.0.0",
+    "typescript": "5.9.3",
+    "vite": "8.4.1"
+  }
+}

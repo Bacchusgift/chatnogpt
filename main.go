@@ -92,51 +92,62 @@ func loadSiteOverrides(path string) {
 	log.Printf("loaded %d site host(s) from %s", n, path)
 }
 
-// frontendForRequest picks the embedded frontend for this request's host.
-func frontendForRequest(r *http.Request) fs.FS {
+// frontendForRequest picks the embedded frontend for this request's host, and
+// reports whether that is the main site (web/next/, served by web_ui.go)
+// rather than one of the site skins.
+func frontendForRequest(r *http.Request) (fe fs.FS, mainSite bool) {
 	host := strings.ToLower(strings.Split(r.Host, ":")[0])
 	if dir, ok := siteHosts[host]; ok {
 		if sub, err := fs.Sub(siteFiles, dir); err == nil {
-			return sub
+			return sub, false
 		}
 	}
 	if s := r.URL.Query().Get("_site"); s != "" {
 		if dir, ok := siteDirs[s]; ok {
 			if sub, err := fs.Sub(siteFiles, dir); err == nil {
-				return sub
+				return sub, false
 			}
 		}
 	}
-	sub, _ := fs.Sub(webFiles, "web")
-	return sub
+	return webTree, true
 }
 
 type server struct {
-	store Store
-	hub   *hub
-	cover *coverStore
+	store  Store
+	hub    *hub
+	cover  *coverStore
+	llm    *llmSettings // 机器人用的模型配置；未配置时机器人功能整体关闭
+	bots   *botEngine
+	typing *typingRegistry // 谁正在哪个会话里输入（会话列表用），只在内存里
 }
 
 func newServer(st Store) *server {
-	return &server{store: st, hub: newHub(), cover: &coverStore{lines: builtinCoverLines}}
+	return newServerWithLLM(st, nil)
+}
+
+// newServerWithLLM 带上模型配置建服务端；llm 为 nil 表示没有配置 llm.json。
+func newServerWithLLM(st Store, llm *llmSettings) *server {
+	if llm == nil {
+		llm = &llmSettings{}
+	}
+	s := &server{store: st, hub: newHub(), cover: &coverStore{lines: builtinCoverLines}, llm: llm,
+		typing: newTypingRegistry()}
+	s.bots = newBotEngine(s)
+	return s
 }
 
 func main() {
 	addr := flag.String("addr", "127.0.0.1:8080", "HTTP listen address")
 	dataDir := flag.String("data", "data", "data directory (images live here)")
 	sitesCfg := flag.String("sites", "sites.json", "optional JSON file mapping hostnames to site dirs (see sites.example.json); empty to disable")
+	llmCfg := flag.String("llm", "llm.json", "bot model config (OpenAI-compatible chat/completions; see llm.example.json); missing file disables bots")
 	open := flag.Bool("open", true, "open the browser automatically on start")
 	dbDsn := flag.String("db-dsn", "", "MariaDB DSN; falls back to CHATNOGPT_DB_DSN env")
 	freshDB := flag.Bool("fresh-db", false, "empty all database tables on start (tests only)")
 	migrateFrom := flag.String("migrate-from", "", "import a legacy data.json store into the database, then exit")
 	flag.Parse()
 	loadSiteOverrides(*sitesCfg)
-
-	// Windows may map .js/.css to wrong MIME types via the registry; force them.
-	_ = mime.AddExtensionType(".html", "text/html; charset=utf-8")
-	_ = mime.AddExtensionType(".js", "text/javascript; charset=utf-8")
-	_ = mime.AddExtensionType(".css", "text/css; charset=utf-8")
-	_ = mime.AddExtensionType(".svg", "image/svg+xml")
+	registerMimeTypes()
 
 	var store Store
 	var err error
@@ -177,7 +188,7 @@ func main() {
 		}
 		log.Printf("no database configured - using local file storage (%s)", filepath.Join(*dataDir, "data.json"))
 	}
-	srv := newServer(store)
+	srv := newServerWithLLM(store, loadLLMSettings(*llmCfg))
 	go func() {
 		ticker := time.NewTicker(time.Hour)
 		defer ticker.Stop()
@@ -209,6 +220,18 @@ func isLoopbackAddr(addr string) bool {
 	return host == "127.0.0.1" || host == "localhost" || host == "::1"
 }
 
+// registerMimeTypes pins the content types of what the embedded frontends
+// serve. Windows may map .js/.css to wrong MIME types via the registry, and
+// the registry has no entry for the webfonts the new UI (web/next) ships.
+func registerMimeTypes() {
+	_ = mime.AddExtensionType(".html", "text/html; charset=utf-8")
+	_ = mime.AddExtensionType(".js", "text/javascript; charset=utf-8")
+	_ = mime.AddExtensionType(".css", "text/css; charset=utf-8")
+	_ = mime.AddExtensionType(".svg", "image/svg+xml")
+	_ = mime.AddExtensionType(".woff", "font/woff")
+	_ = mime.AddExtensionType(".woff2", "font/woff2")
+}
+
 func openBrowser(url string) {
 	var cmd *exec.Cmd
 	switch runtime.GOOS {
@@ -238,9 +261,47 @@ func (s *server) buildRoutes(mux *http.ServeMux) {
 	novelPlugin := novelreader.New(novelreader.Config{DB: pluginDB, Dir: s.store.Dir()})
 	// 插件注册：新插件实现 pluginbase.Plugin 后在此登记一次，基座其余处零感知
 	pluginbase.Register(novelPlugin)
-	pluginbase.Register(turtlesoup.New(turtlesoup.Config{DB: pluginDB, Dir: s.store.Dir()}))
-	dixitPlugin := dixit.New(dixit.Config{DB: pluginDB, Dir: s.store.Dir()})
-	ucPlugin := undercover.New(undercover.Config{DB: pluginDB, Dir: s.store.Dir()})
+	pluginbase.Register(turtlesoup.New(turtlesoup.Config{DB: pluginDB, Dir: s.store.Dir(), Members: func(convID, userID string) error {
+		// 登记房间和之后对房间的操作：调用者得是这个群的成员
+		c, err := s.store.ConvDetail(convID, userID)
+		if err != nil {
+			return err
+		}
+		if c.Kind != 1 {
+			return errors.New("需要群聊")
+		}
+		return nil
+	}}))
+	dixitPlugin := dixit.New(dixit.Config{DB: pluginDB, Dir: s.store.Dir(), Members: func(convID, userID string) ([]dixit.Member, error) {
+		// 调用者得是这个群的成员；返回群里的成员（含机器人，算不算玩家由插件决定）
+		c, err := s.store.ConvDetail(convID, userID)
+		if err != nil {
+			return nil, err
+		}
+		if c.Kind != 1 {
+			return nil, errors.New("需要群聊")
+		}
+		members := make([]dixit.Member, 0, len(c.Members))
+		for _, m := range c.Members {
+			members = append(members, dixit.Member{ID: m.ID, Nickname: m.Nickname, IsBot: m.IsBot})
+		}
+		return members, nil
+	}})
+	ucPlugin := undercover.New(undercover.Config{DB: pluginDB, Dir: s.store.Dir(), Members: func(convID, userID string) ([]undercover.Member, error) {
+		// 调用者得是这个群的成员；返回群里的成员（含机器人，算不算玩家由插件决定）
+		c, err := s.store.ConvDetail(convID, userID)
+		if err != nil {
+			return nil, err
+		}
+		if c.Kind != 1 {
+			return nil, errors.New("需要群聊")
+		}
+		members := make([]undercover.Member, 0, len(c.Members))
+		for _, m := range c.Members {
+			members = append(members, undercover.Member{ID: m.ID, Nickname: m.Nickname, IsBot: m.IsBot})
+		}
+		return members, nil
+	}})
 	pluginbase.Register(dixitPlugin)
 	pluginbase.Register(ucPlugin)
 	pluginbase.Register(murdermystery.New())
@@ -254,6 +315,9 @@ func (s *server) buildRoutes(mux *http.ServeMux) {
 		}
 		players := make([]guessnumber.Player, 0, len(c.Members))
 		for _, m := range c.Members {
+			if m.IsBot {
+				continue // 机器人不会猜数：不把它算作玩家
+			}
 			players = append(players, guessnumber.Player{ID: m.ID, Nickname: m.Nickname})
 		}
 		return players, nil
@@ -290,6 +354,8 @@ func (s *server) buildRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/models", s.handleModels)
 	mux.HandleFunc("/api/model-suggest", s.handleModelSuggest)
 	mux.HandleFunc("/api/users", s.handleUsers)
+	mux.HandleFunc("/api/bots", s.handleBots)
+	mux.HandleFunc("/api/bots/", s.handleBotSub)
 	mux.HandleFunc("/api/cover-lines", s.handleCoverLines)
 	mux.HandleFunc("/api/rooms", s.handleRooms)
 	mux.HandleFunc("/api/search", s.handleSearch)
@@ -302,17 +368,7 @@ func (s *server) buildRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/conversations/", s.handleConvSub)
 	mux.HandleFunc("/ws", s.handleWS)
 
-	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		fe := frontendForRequest(r)
-		// /s/<code> is the share-link entry: serve the SPA and let app.js run
-		// the join flow, so join URLs look exactly like ChatGPT share links.
-		if strings.HasPrefix(r.URL.Path, "/s/") {
-			serveIndex(w, r, fe)
-			return
-		}
-		w.Header().Set("Cache-Control", "no-cache")
-		http.FileServer(http.FS(fe)).ServeHTTP(w, r)
-	})
+	mux.HandleFunc("/", s.serveFrontend)
 	logRequests(mux)
 }
 

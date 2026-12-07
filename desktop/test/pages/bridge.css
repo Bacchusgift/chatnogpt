@@ -1,0 +1,65 @@
+/* 桌面端测试页：验证拖动区的写法和玻璃区域怎么画。
+   页面自己不写任何 -webkit-app-region，拖动区完全靠壳注入的样式。 */
+html, body { height: 100%; margin: 0; }
+body {
+  /* 整页透明：系统材质从所有没有画东西的地方透出来 */
+  background: transparent;
+  color: #ececf1;
+  font: 15px/1.6 Inter, "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+  user-select: none;
+}
+header {
+  height: 40px;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 0 16px;
+  /* 系统按钮占了右上角：宽度 = 窗口宽度 - 标题栏可用宽度 */
+  padding-right: calc(100vw - env(titlebar-area-width, 0px));
+  color: #c9c9d2;
+  font-size: 13px;
+}
+header .mark { color: #fff; font-weight: 700; font-size: 15px; }
+header button {
+  margin-left: auto;
+  font: inherit;
+  color: #ececf1;
+  background: transparent;
+  border: 1px solid #443f4e;
+  border-radius: 999px;
+  padding: 4px 12px;
+}
+main {
+  position: absolute;
+  inset: 40px 0 0;
+  display: grid;
+  grid-template-columns: 1.15fr 1fr 1fr;
+}
+main > section {
+  margin: 0 16px 16px;
+  padding: 26px;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, .16);
+}
+.wall {
+  margin-left: 0;
+  border-top-left-radius: 0;
+  border-left: 0;
+  background:
+    radial-gradient(60% 50% at 12% 0%, rgba(104, 72, 168, .45), transparent 64%),
+    radial-gradient(56% 48% at 92% 104%, rgba(58, 94, 196, .38), transparent 64%),
+    #0d0e14;
+}
+.wall h1, .wall > p { margin: 0; }
+.wall > p { margin-top: 8px; color: #9a9aa8; font-size: 13px; }
+.glass h2, .card h2 { margin: 0 0 8px; font-size: 17px; line-height: 1.35; }
+.glass p, .card p { margin: 0; font-size: 13px; color: #c3c3cf; }
+.glass.clear { background: transparent; }
+.glass.tinted { background: rgba(12, 10, 18, .45); }
+.card {
+  margin-top: 28px;
+  padding: 18px;
+  border-radius: 14px;
+  background: #0d0e14;
+  border: 1px solid rgba(255, 255, 255, .10);
+}

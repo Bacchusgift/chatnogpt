@@ -20,8 +20,13 @@ import (
 
 // testDSN resolves the MySQL DSN used by tests: CHATNOGPT_TEST_DSN env or
 // data/conf/chatnogpt_test.env (gitignored). Tests skip without either.
+// CHATNOGPT_TEST_STORE=file ignores both, so the file backend can be exercised
+// on a machine that happens to have a test database configured.
 func testDSN(t *testing.T) string {
 	t.Helper()
+	if os.Getenv("CHATNOGPT_TEST_STORE") == "file" {
+		return ""
+	}
 	if dsn := os.Getenv("CHATNOGPT_TEST_DSN"); dsn != "" {
 		return dsn
 	}
@@ -394,7 +399,7 @@ func TestShareLinkServesSPA(t *testing.T) {
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("GET %s status = %d", path, resp.StatusCode)
 		}
-		if !bytes.Contains(body, []byte("ChatNoGPT")) || !bytes.Contains(body, []byte("app.js")) {
+		if !bytes.Contains(body, []byte("<div id=\"root\"></div>")) || !bytes.Contains(body, []byte("/next/assets/")) {
 			t.Fatalf("GET %s did not serve the SPA", path)
 		}
 	}

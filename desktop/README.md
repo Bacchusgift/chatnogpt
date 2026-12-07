@@ -1,7 +1,41 @@
 # ChatNoGPT 桌面客户端（Electron）
 
-把网页包成独立桌面应用：自有窗口、系统托盘驻留（关闭窗口 = 缩到托盘，
-后台继续接收消息并弹出原生系统通知）、单实例、外链走系统浏览器。
+把网页包成独立的桌面应用。这一版（1.1.0）把壳做成了新界面需要的样子：
+
+- **窗口**：没有系统标题栏，但保留系统的最小化、最大化、关闭（Windows 11 在右上角，macOS 是红绿灯）；窗口底色和新界面一致。
+- **半透明**：Windows 11 用系统的亚克力材质，页面画成透明的地方透出桌面；不支持的系统自动退回深色底。
+- **启动画面、断网页面**：内嵌在程序里，不依赖网络。断网页面说明原因，提供“重试”和“在浏览器中打开”。
+- **托盘**：线条图标（深色、浅色任务栏各一张），菜单是中文的“显示 / 退出”，有未读时图标角上加一个点。
+- **未读**：任务栏图标、托盘、程序坞上都是一个小圆点，不显示数字。窗口缩到托盘以后任务栏上就没有它的按钮了，这时的未读只体现在托盘图标上。
+- **最小化也算“看不到”**：窗口最小化期间页面是 `hidden`（并照常派发 `visibilitychange`），后台收消息的逻辑和浏览器页签一致。
+- **通知**：点了系统通知，窗口显示并聚焦。
+- **只停在配置的站点上**：其它链接一律交给系统浏览器。
+- 关闭窗口缩到托盘，单实例，再次启动时把窗口调出来。
+
+新前端要怎么配合，见 [INTEGRATION.md](INTEGRATION.md)。
+
+## 目录
+
+```
+desktop/
+  main.js            入口，只负责启动 lib/app.js
+  preload.js         页面和壳之间的桥（见 INTEGRATION.md）
+  lib/
+    app.js           整体流程：单实例、托盘、启动画面、主窗口
+    main-window.js   窗口外观、导航规则
+    loader.js        加载流程：启动画面 → 页面，或断网页面
+    splash.js        启动画面窗口
+    pages.js         生成内嵌页面的地址
+    platform.js      判断这台机器能用什么材质、什么系统按钮
+    tray.js          托盘图标和菜单
+    unread.js        未读状态
+    legacy-site.js / .css   现在线上这一版的适配，新前端上线后删除
+    config.js        品牌颜色和尺寸、默认地址
+  pages/             启动画面、断网页面
+  icons/  icon.ico  icon.icns
+  scripts/           生成图标（build-icons.js）、打包（dist.js）
+  test/              验收脚本
+```
 
 ## 开发运行
 
@@ -11,25 +45,56 @@ npm install
 npm start
 ```
 
-默认加载 `https://chatnogpt.autowired.cn/`；可用环境变量或命令行参数改地址：
+默认加载 `https://chatnogpt.autowired.cn/`。`desktop/.npmrc` 里配的是国内镜像（npm 和 Electron 二进制都走镜像）。
+
+改地址用环境变量，或者直接把地址当参数：
 
 ```sh
-set CHATNOGPT_URL=http://127.0.0.1:8080/
-npm start
+CHATNOGPT_URL=http://127.0.0.1:8080/ npm start      # PowerShell：$env:CHATNOGPT_URL = "http://127.0.0.1:8080/"
+npx electron . http://127.0.0.1:8080/
 ```
 
-## 打包 Windows 便携版
+排查问题时可以手动换材质：`CHATNOGPT_MATERIAL=mica` 或 `none`。系统本身不支持材质时这个变量不起作用。
+
+## 验收测试
 
 ```sh
-npm run dist
+npm test                                            # 基础场景，不需要后端
+node test/run.js --app http://127.0.0.1:18089/      # 再加上“真实页面”的场景
 ```
 
-产物在 `desktop/dist/ChatNoGPT-win32-x64/`，整个文件夹拷到哪都能跑
-（入口 `ChatNoGPT.exe`）。
+每个场景拉起一个 Electron 进程，加载真正的 `lib/app.js`，自己截图、自己核对，结果和截图写在输出目录（默认 `test/out/`）。
+运行时会在屏幕右下角短暂出现窗口，默认不抢焦点，测完自动关闭。
 
-## 行为说明
+`--app` 需要一个本地的 Go 服务，数据目录用临时的，例如在仓库根目录：
 
-- 关闭窗口不会退出：缩到托盘继续接收通知；托盘右键可退出。
-- 通知由页面内的 Web Notification 触发，Electron 渲染为系统原生气泡，
-  权限继承页面自身设置（首次弹出时在应用内点允许即可）。
-- 登录态与网页版共享同一浏览器存储（独立于浏览器本体）。
+```powershell
+go run . -addr 127.0.0.1:18089 -data "$env:TEMP\chatnogpt-test-data" -open=false -sites ""
+```
+
+其它参数：`--only startup,offline` 只跑指定场景；`--focus` 按真实行为显示和聚焦窗口（会多跑一个 focus 场景，会抢焦点）；`--raise` 把两张看材质的截图提到最前面再截。
+
+## 打包
+
+```sh
+npm run dist        # Windows 便携版（x64）：desktop/dist/ChatNoGPT-win32-x64/，约 270 MB
+npm run dist:win    # 同上，另外再压一个 zip
+npm run dist:mac    # macOS 通用二进制：desktop/dist/ChatNoGPT-darwin-universal/ChatNoGPT.app
+```
+
+- Windows 便携版是一个文件夹，整个拷到哪都能跑，入口是 `ChatNoGPT.exe`。不写注册表，登录状态存在用户的 `%APPDATA%\ChatNoGPT`。
+- **macOS 的包只能在 macOS 上打**（通用二进制要用苹果自带的工具把两种芯片的版本合起来）。在 Mac 上装好 Node、拉下仓库，在 `desktop/` 里依次运行 `npm install` 和 `npm run dist:mac`。在 Windows 上运行 `dist:mac` 会直接说明这一点。这个脚本还没有在 Mac 上跑过。
+- 没有安装包，没有自动更新。版本号在 `package.json` 的 `version`。
+- 图标已经生成好放在仓库里，平时不用重新生成；改了 `scripts/build-icons.js` 里的图形以后运行 `npm run icons`。
+
+## 不同系统上的差别
+
+| | Windows 11 22H2 及以上 | Windows 10、关了“透明效果” | macOS |
+| --- | --- | --- | --- |
+| 系统按钮 | 右上角，盖在页面上 | 保留系统标题栏 | 左上角红绿灯 |
+| 半透明 | 亚克力 | 没有，深色底 `#0d0e14` | 系统的毛玻璃 |
+| 未读提示 | 任务栏小圆点 + 托盘 | 托盘 | 程序坞圆点 + 托盘 |
+
+Windows 11 上窗口失去焦点时，系统会把亚克力换成一整块纯色，回到前台再恢复。页面写文字时要注意这一点，详见 INTEGRATION.md 第 3 节。
+
+这一版只在 Windows 11（内部版本 22631）上验证过；macOS 的部分写了但还没有在真机上跑过。
