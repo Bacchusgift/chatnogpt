@@ -5519,9 +5519,14 @@ try {
   await run('旧界面下线：清空缓存第一次打开，根路径直接是新界面', async () => {
     // 全新的浏览器环境：什么缓存都没有
     const R = await newPage('根路径');
-    /** 打开一个地址，等登录页出来，记下页面是什么样 */
+    /** 打开一个地址，等登录页出来，记下页面是什么样。导航偶尔由刚装上的 Service Worker 接管，
+     * puppeteer 拿不到那次导航的响应对象（null）：等一下重试，拿到真实的响应为止 */
     const open = async (url, what) => {
-      const res = await R.goto(url, { waitUntil: 'domcontentloaded' });
+      let res = null;
+      for (let i = 0; i < 4 && !res; i++) {
+        res = await R.goto(url, { waitUntil: 'domcontentloaded' }).catch(() => null);
+        if (!res) await sleep(700);
+      }
       await until(R, () => !!document.querySelector('.cx-auth-form'), `${what}：登录页`);
       const where = await R.evaluate(() => ({
         path: location.pathname + location.search,
