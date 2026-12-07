@@ -1,7 +1,7 @@
 {
   "name": "chatnogpt-web-next",
   "base": "/next/",
-  "version": "2.8.0+f30e97aa26f3",
+  "version": "2.8.0+8fe6c8960cb1",
   "sources": {
     "index.html": "ff442bd9a9dbb79ca3f853bdd995db70dad194a9e2c4a15a841e2c0f5550cee1",
     "package-lock.json": "628f697d733fbc3817c36a5a59a85d31c33bd8803d530abb8db971f88d946b6a",
@@ -44,7 +44,7 @@
     "src/compat/plugin-surface.css": "7bb2c31ccc13a4fba5b2f65cd6d960b40888ae72d0ce73c835ea43093210a073",
     "src/features/auth/AuthPage.tsx": "9f1ae409ba846a96f9ced54af88ceed6a18d09398996ff596e5ee51357a70de5",
     "src/features/chat/ChatStage.tsx": "4911c0a685c1dc9c7f9ca219216a71c61cea8425e6def95fe8fed973c1b56849",
-    "src/features/chat/Composer.tsx": "929676cad8a0324b93c2ef363b7e3495c794dd9280f43fa397079dfe7bd233a3",
+    "src/features/chat/Composer.tsx": "3e80f7d0bf265d25007774f21e00721da72978c4b9b6ab302287bd4e9acf9a79",
     "src/features/chat/MessageList.tsx": "fa52a2f67578d7b42a319c27c57df6265797a3d4a69128f6ed7e23890f3af22f",
     "src/features/chat/MessageParts.tsx": "586f2ab3a90ad6e585cdb170c79ea7ccf628c39c12b6cb9e08983cd7aad553d5",
     "src/features/chat/display.ts": "c6a9eae5fe0739fd54b019bd180c47fe845d35c05da754c6bff41efd579986cf",
@@ -164,9 +164,9 @@
     "assets/dayjs.min-CYIZXYt0.js": "2f91c8337821314a3d3fe9d99e08dce6af0c04c642fd4f03b55fa1d155927404",
     "assets/dayjs.min-CYIZXYt0.js.br": "974f73384f82c86e1c2f8092bdb95e3734fd52ecbb9e3143598785b1ad7c77c8",
     "assets/dayjs.min-CYIZXYt0.js.gz": "0faeadc1a7e290dc6182bb4e73be7ee767381acefa85e12feec507d7456c8dd2",
-    "assets/index-DkMwIWVI.js": "152bcada6e5ddf3380fb3db5da6504393628ef690a75990a3ba9df3dcbb4156c",
-    "assets/index-DkMwIWVI.js.br": "3025349fea69b9431678f83d87675e696d044cf63aacabe376c659e3943f9848",
-    "assets/index-DkMwIWVI.js.gz": "f36096e1e53ce52c6686723c9921c15e98af9177b5215b9db75d5f529a4aca79",
+    "assets/index-BR8eN66A.js": "114cae31dd54d5921d557dae2248e635db077ee4fe52ae5c66cc37bd464f5fd8",
+    "assets/index-BR8eN66A.js.br": "c8bb9e4d9e52d44b71efee0f928c6709dc59e7686a43698779cb2d4b81e6531a",
+    "assets/index-BR8eN66A.js.gz": "e267cf993aca12f527de44e72faee4dc86baf4f100521e878ce9bc81f3d1032d",
     "assets/index-oRhXSvhR.css": "ae8a9482a0893370adb6e6c6d211ff87ae00cc9b72b2a26422a4aa5ff1162113",
     "assets/index-oRhXSvhR.css.br": "ab219a91dd92dcc6513bb0bc4df843b7137a033ba410c5203d29e092d4ee346b",
     "assets/index-oRhXSvhR.css.gz": "12c36522ce12b3832623f00afa8807c010010ab166aa72e706ab7e2362aa8481",
@@ -286,9 +286,9 @@
     "assets/who-BUgvkLtF.js": "e5e89a9daa3eb076d28b67099bd6b967ccfd68e3edc2c078196e7f80de43349b",
     "assets/who-BUgvkLtF.js.br": "8db15a04edeadda8f2b113720d93e9b9e40665e9a22862ec1508fa36e67d6515",
     "assets/who-BUgvkLtF.js.gz": "4afa8911e4f2e0b5a05d913f2dd3fb520a3f9d2ce89b99ede4e9b32813076af5",
-    "index.html": "d74b3e680eb63310473b7e8771e1a71c2baa89f87e52c963095dccaadc69fb29",
-    "index.html.br": "21235893a3efabcb2e5d5f4d41f9c3ed096b60e4d2e2676fe25e2ac98a95d0e2",
-    "index.html.gz": "8f9f6eab15f97f2014ef3d6e37348edb4739457df4ff1c568ac01ce4b131ff03",
+    "index.html": "8c25faef94bd7556e61e832b4af7ef1bce939d7f7c0467c00823d0a5121a3f4e",
+    "index.html.br": "1242fb04d066d86fe4987a1a98ba73ab3dd51fda1f3924acca5aa4f022a28412",
+    "index.html.gz": "81890f83e96ce79251cd2a8721f1f55e10ba1e8a5b12e0d59d0f5fda1f845779",
     "samples/hotpot.svg": "c47e5bcaa06a6947c574c0655bae257a5c7f50fb6b9550e9ec99770543123f45",
     "samples/hotpot.svg.br": "f01337e1853affd28d1b5b06e4cf1c83d04b7198ba3909dc356c0c0ca9cdd852",
     "samples/hotpot.svg.gz": "bbd544d913b6ca5f7ed05e563639d133cf1b1c2860652d415eb93aa2bd1a6490",
@@ -301,8 +301,8 @@
     "samples/sunrise.svg": "c34425a26d058eedfa26e7a80d0aee39379aa589182b3844e77a432414278851",
     "samples/sunrise.svg.br": "1b4fc697c3baff9c950a92194a2368cb81af68337503b8e24752953a10939f35",
     "samples/sunrise.svg.gz": "e2a64309993c85c362f8b3010efb05253ab4c23ba2ae0a756950e2d769047cf2",
-    "sw.js": "edaf58b7e31f563f80b18618af4fcea972e022e0039e525475f78cb4258002e1",
-    "sw.js.br": "bf9154f1963c0b1868e0894da4e7961e223028b387636d85ee5a9a05ce9409ee",
-    "sw.js.gz": "8f16b3ae805c83521c27fbaa3eca75c7e702bb5f1de5edab0922a01d98606a1c"
+    "sw.js": "0bf2701eaefc034dc1400b838390d637586df690971dedb5182cbfbde92266f6",
+    "sw.js.br": "291aaadee7b97a368a220d4053441d59adc1e0cb43c29876ac302d7968be9c64",
+    "sw.js.gz": "3f92a271f27a21d27beb924286f99a83c56995bcf722661df814896216cdbaab"
   }
 }
