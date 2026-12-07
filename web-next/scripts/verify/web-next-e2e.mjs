@@ -5617,9 +5617,10 @@ try {
         !shown1.setDefault &&
         shown1.card.includes('共享') &&
         shown1.card.includes('密钥 ••••0001') &&
-        shown1.card.includes('没有机器人在用') &&
+        // 几个机器人在用：空的站点上是「没有」；Go 测试带着跑时第二个服务端和主服务端共用数据，前面各段建的、没带模型的机器人现在都靠它，写着个数
+        /(没有|\d+ 个)机器人在用/.test(shown1.card) &&
         !shown1.builtin,
-      '列表里：站点默认模型是「演示网关 / only-model」；它的那个模型带着「默认」；卡片上写着「共享」和密钥的末四位；没有内置来源那一行',
+      '列表里：站点默认模型是「演示网关 / only-model」；它的那个模型带着「默认」；卡片上写着「共享」、密钥的末四位和几个机器人在用；没有内置来源那一行',
       JSON.stringify(shown1),
     );
     await shot(A2, '65-p-list-one-desktop');
