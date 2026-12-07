@@ -7,10 +7,10 @@
  * 和 `npm run build`（设计稿的预览产物，落在 dist/，给截图和量体积用）不是一回事，现有脚本一个没动。
  * 这里多做了五件事：
  *
- * 1. base 是 /next/。过渡期两套界面并存：旧界面的文件在 web/ 根下原地不动，新界面的资源都挂在 /next/ 下。
+ * 1. base 是 /next/。入口页在根路径下，新界面的资源都挂在 /next/ 下（带哈希的应用资源在 /next/assets/）。
  *    源码里按根路径写的 public 资源（'/samples/x.svg' 这种字符串）在这一步补上 /next 前缀。
- * 2. 图标和 manifest 不重复产出。过渡期两套界面共用 web/ 根下那一份，入口页里的引用改回根路径
- *    （web-next/public 里的图标和 manifest.json 必须和 web/ 里的一样，不一样就报错）。
+ * 2. 图标和 manifest 不重复产出：对外的是 web/ 根下那一份（web/icons、web/manifest.json），入口页里的引用改回根路径。
+ *    web-next/public 里的图标和 manifest.json 是构建时核对的样本，必须和 web/ 里的一样，不一样就报错。
  * 3. Service Worker（public/sw.js）的版本号和前缀在构建时写进去，不用手改。
  *    版本号 = package.json 的版本号 + 产物内容的哈希，每次重新构建都会变。
  * 4. 文本类文件（HTML、JS、CSS、SVG）预压缩成 .gz 和 .br，Go 按 Accept-Encoding 直接发对应的文件；
@@ -31,7 +31,8 @@ import { build } from 'vite';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = path.resolve(ROOT, '..', 'web', 'next');
-const LEGACY_WEB = path.resolve(ROOT, '..', 'web');
+/** 仓库里的 web/：产物落在它的 next/ 下，图标和 manifest.json 在它的根下。 */
+const WEB_DIR = path.resolve(ROOT, '..', 'web');
 const BASE = '/next/';
 const MANIFEST = '_build-manifest.json';
 
@@ -97,7 +98,7 @@ const PREFIXED = () =>
     .map(f => relToRoot(f).slice('public/'.length))
     .filter(f => !SHARED(f) && f !== 'sw.js');
 
-/** 过渡期和旧界面共用、不进 web/next/ 的 public 文件。 */
+/** 不进 web/next/ 的 public 文件：对外的是 web/ 根下那一份。 */
 const SHARED = f => f === 'manifest.json' || f.startsWith('icons/');
 
 /**
@@ -154,8 +155,8 @@ function finishHtml() {
   html = html.split('="' + BASE + 'icons/').join('="/icons/');
   html = html.split('="' + BASE + 'manifest.json"').join('="/manifest.json"');
 
-  // 注册 Service Worker。旧界面在 app.js 里做同样的事（等 load 以后再注册），这里不进 web-next/src，
-  // 由构建脚本写进入口页。sw.js 在 /next/ 下，但要接管整个站点（页面在 / 下）。
+  // 注册 Service Worker：由构建脚本写进入口页，不进 web-next/src；等 load 以后再注册，不抢首屏的带宽。
+  // sw.js 在 /next/ 下，但要接管整个站点（页面在 / 下）。
   const register = `<script>
 // Service Worker：只缓存外壳和带版本的资源，见 ${BASE}sw.js
 if ('serviceWorker' in navigator) {
@@ -171,20 +172,20 @@ if ('serviceWorker' in navigator) {
 
   // 引用到的每个文件都得在：/next/ 下的在产物里，根路径的在 web/ 里
   for (const m of html.matchAll(/\b(?:src|href)="(\/[^"?]*)"/g)) {
-    const target = m[1].startsWith(BASE) ? path.join(OUT, m[1].slice(BASE.length)) : path.join(LEGACY_WEB, m[1]);
+    const target = m[1].startsWith(BASE) ? path.join(OUT, m[1].slice(BASE.length)) : path.join(WEB_DIR, m[1]);
     if (!fs.existsSync(target)) die(`入口页引用了不存在的文件 ${m[1]}（找的是 ${target}）`);
   }
 }
 
-/** 共用的图标和 manifest 从产物里拿掉；拿掉之前确认和 web/ 里的一份一样。 */
+/** 图标和 manifest 从产物里拿掉（对外的是 web/ 根下那一份）；拿掉之前确认两边一样。 */
 function dropShared() {
   for (const f of walk(path.join(OUT, 'icons')).concat(path.join(OUT, 'manifest.json'))) {
     const name = relToRoot(f);
-    const legacy = path.join(LEGACY_WEB, name);
-    if (!fs.existsSync(legacy) || !fs.readFileSync(f).equals(fs.readFileSync(legacy))) {
+    const shipped = path.join(WEB_DIR, name);
+    if (!fs.existsSync(shipped) || !fs.readFileSync(f).equals(fs.readFileSync(shipped))) {
       die(
-        `web-next/public/${name} 和 web/${name} 不一样。过渡期两套界面共用 web/ 里的一份，构建前请把两边改成一样；` +
-          `\n  如果新界面确实要换掉它，先改 scripts/build-web.mjs 里的 SHARED，让产物自己带一份。`,
+        `web-next/public/${name} 和 web/${name} 不一样。对外的是 web/ 里的一份，构建前请把两边改成一样；` +
+          `\n  如果确实要让产物自己带一份，先改 scripts/build-web.mjs 里的 SHARED。`,
       );
     }
   }

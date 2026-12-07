@@ -93,7 +93,7 @@ func loadSiteOverrides(path string) {
 }
 
 // frontendForRequest picks the embedded frontend for this request's host, and
-// reports whether that is the main site (web/, which has the -ui switch)
+// reports whether that is the main site (web/next/, served by web_ui.go)
 // rather than one of the site skins.
 func frontendForRequest(r *http.Request) (fe fs.FS, mainSite bool) {
 	host := strings.ToLower(strings.Split(r.Host, ":")[0])
@@ -119,9 +119,6 @@ type server struct {
 	llm    *llmSettings // 机器人用的模型配置；未配置时机器人功能整体关闭
 	bots   *botEngine
 	typing *typingRegistry // 谁正在哪个会话里输入（会话列表用），只在内存里
-
-	ui        string // 主站用哪套界面：uiLegacy 或 uiNext（-ui）
-	uiPreview bool   // 是否允许用 ?ui=next|legacy 写 Cookie 临时切换（-ui-preview）
 }
 
 func newServer(st Store) *server {
@@ -133,7 +130,7 @@ func newServerWithLLM(st Store, llm *llmSettings) *server {
 	if llm == nil {
 		llm = &llmSettings{}
 	}
-	s := &server{store: st, hub: newHub(), cover: &coverStore{lines: builtinCoverLines}, llm: llm, ui: uiLegacy,
+	s := &server{store: st, hub: newHub(), cover: &coverStore{lines: builtinCoverLines}, llm: llm,
 		typing: newTypingRegistry()}
 	s.bots = newBotEngine(s)
 	return s
@@ -148,12 +145,7 @@ func main() {
 	dbDsn := flag.String("db-dsn", "", "MariaDB DSN; falls back to CHATNOGPT_DB_DSN env")
 	freshDB := flag.Bool("fresh-db", false, "empty all database tables on start (tests only)")
 	migrateFrom := flag.String("migrate-from", "", "import a legacy data.json store into the database, then exit")
-	ui := flag.String("ui", uiLegacy, "which main-site frontend to serve: legacy (web/) or next (web/next/)")
-	uiPreview := flag.Bool("ui-preview", false, "let ?ui=next or ?ui=legacy set a cookie that switches the frontend, for side-by-side review")
 	flag.Parse()
-	if *ui != uiLegacy && *ui != uiNext {
-		log.Fatalf("-ui: unknown frontend %q (want %s or %s)", *ui, uiLegacy, uiNext)
-	}
 	loadSiteOverrides(*sitesCfg)
 	registerMimeTypes()
 
@@ -197,10 +189,6 @@ func main() {
 		log.Printf("no database configured - using local file storage (%s)", filepath.Join(*dataDir, "data.json"))
 	}
 	srv := newServerWithLLM(store, loadLLMSettings(*llmCfg))
-	srv.ui, srv.uiPreview = *ui, *uiPreview
-	if srv.ui != uiLegacy || srv.uiPreview {
-		log.Printf("main-site frontend: %s (?ui= switch: %t)", srv.ui, srv.uiPreview)
-	}
 	go func() {
 		ticker := time.NewTicker(time.Hour)
 		defer ticker.Stop()

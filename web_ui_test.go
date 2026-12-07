@@ -252,7 +252,7 @@ func assetURL(t *testing.T, name, ext string) string {
 	return u
 }
 
-// ---- -ui 开关、?ui= 临时切换、缓存头、预压缩 ----
+// ---- 主站：入口、缓存头、预压缩；旧 Service Worker 的清理；manifest ----
 
 type uiResponse struct {
 	status int
@@ -267,30 +267,34 @@ var uiClient = &http.Client{
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 }
 
-// newUITestServer starts the app on a throwaway file store with the given -ui
-// settings and returns its base URL.
-func newUITestServer(t *testing.T, ui string, preview bool) string {
+// newUITestServer starts the app on a throwaway file store and returns its base URL.
+func newUITestServer(t *testing.T) string {
 	t.Helper()
 	st, err := OpenFileStore(t.TempDir())
 	if err != nil {
 		t.Fatalf("open file store: %v", err)
 	}
 	srv := newServerWithLLM(st, nil)
-	srv.ui, srv.uiPreview = ui, preview
 	ts := httptest.NewServer(buildMux(srv))
 	t.Cleanup(ts.Close)
 	return ts.URL
 }
 
 // uiGet sends a request that does not follow redirects and returns the whole response.
-func uiGet(t *testing.T, base, method, path, cookie, acceptEncoding string) uiResponse {
+func uiGet(t *testing.T, base, method, path, acceptEncoding string) uiResponse {
+	t.Helper()
+	return uiGetAs(t, base, "", method, path, acceptEncoding)
+}
+
+// uiGetAs 是 uiGet，另外可以换一个 Host（皮肤按主机名选）。
+func uiGetAs(t *testing.T, base, host, method, path, acceptEncoding string) uiResponse {
 	t.Helper()
 	req, err := http.NewRequest(method, base+path, nil)
 	if err != nil {
 		t.Fatalf("%s %s: %v", method, path, err)
 	}
-	if cookie != "" {
-		req.Header.Set("Cookie", uiCookieName+"="+cookie)
+	if host != "" {
+		req.Host = host
 	}
 	if acceptEncoding != "" {
 		req.Header.Set("Accept-Encoding", acceptEncoding)
@@ -312,67 +316,22 @@ func quietLogs(t *testing.T) {
 	t.Cleanup(func() { log.SetOutput(out) })
 }
 
-// With no -ui at all the server must behave exactly as before web/next existed.
-func TestUISwitchDefaultIsLegacy(t *testing.T) {
+// 主站只有一套界面：根路径直接就是它，没有开关了。
+func TestMainSiteIsTheOnlyUI(t *testing.T) {
 	quietLogs(t)
 	registerMimeTypes()
-	base := newUITestServer(t, "", false)
-	legacy := mustReadWeb(t, "index.html")
-
-	for _, path := range []string{"/", "/s/ABCD2345"} {
-		got := uiGet(t, base, "GET", path, "", "")
-		if got.status != http.StatusOK || got.header.Get("Cache-Control") != "no-cache" || !bytes.Equal(got.body, legacy) {
-			t.Errorf("GET %s = %d, Cache-Control %q, %d bytes; want the legacy entry with no-cache", path, got.status, got.header.Get("Cache-Control"), len(got.body))
-		}
-	}
-	// /index.html 一直是 301 到所在的目录，这是文件服务原来的行为
-	if got := uiGet(t, base, "GET", "/index.html", "", ""); got.status != http.StatusMovedPermanently || got.header.Get("Location") != "./" {
-		t.Errorf("GET /index.html = %d, Location %q; want 301 to ./", got.status, got.header.Get("Location"))
-	}
-	app := uiGet(t, base, "GET", "/app.js?v=2.6.0", "", "")
-	if app.status != http.StatusOK || app.header.Get("Cache-Control") != "no-cache" || !bytes.Equal(app.body, mustReadWeb(t, "app.js")) {
-		t.Errorf("GET /app.js = %d, Cache-Control %q; want 200 with no-cache and the file's bytes", app.status, app.header.Get("Cache-Control"))
-	}
-
-	// 新界面这时不对外：和这个目录不存在一样是 404
-	for _, path := range []string{"/next", "/next/", "/next/index.html", "/next/sw.js", "/next/assets/none.js", "/%6eext/index.html"} {
-		if got := uiGet(t, base, "GET", path, "", ""); got.status != http.StatusNotFound {
-			t.Errorf("GET %s = %d, want 404: the new UI must not be reachable by default", path, got.status)
-		}
-	}
-
-	// ?ui= 和 Cookie 在没打开 -ui-preview 时都不起作用
-	for _, path := range []string{"/?ui=next", "/?ui=legacy"} {
-		got := uiGet(t, base, "GET", path, "", "")
-		if got.status != http.StatusOK || got.header.Get("Set-Cookie") != "" || !bytes.Equal(got.body, legacy) {
-			t.Errorf("GET %s = %d, Set-Cookie %q; want the legacy entry, no redirect, no cookie", path, got.status, got.header.Get("Set-Cookie"))
-		}
-	}
-	if got := uiGet(t, base, "GET", "/", uiNext, ""); !bytes.Equal(got.body, legacy) {
-		t.Error("a cngp_ui=next cookie switched the UI although -ui-preview is off")
-	}
-
-	// 皮肤照常
-	if got := uiGet(t, base, "GET", "/?_site=play", "", ""); !bytes.Equal(got.body, mustReadSite(t, "sites/play/index.html")) {
-		t.Error("GET /?_site=play did not serve the play skin")
-	}
-}
-
-func TestUISwitchNext(t *testing.T) {
-	quietLogs(t)
-	registerMimeTypes()
-	base := newUITestServer(t, uiNext, false)
+	base := newUITestServer(t)
 	entry := mustReadWeb(t, "next/index.html")
 
-	// 每个入口地址出的都是新界面的入口页，而且不缓存；/index.html 和 /next/index.html 照旧 301 到所在的目录
+	// 每个入口地址出的都是入口页，而且不缓存；/index.html 和 /next/index.html 照旧 301 到所在的目录
 	for _, path := range []string{"/", "/next/", "/s/ABCD2345"} {
-		got := uiGet(t, base, "GET", path, "", "")
+		got := uiGet(t, base, "GET", path, "")
 		if got.status != http.StatusOK || got.header.Get("Cache-Control") != "no-cache" || got.header.Get("Content-Type") != "text/html; charset=utf-8" || !bytes.Equal(got.body, entry) {
-			t.Errorf("GET %s = %d, Cache-Control %q, Content-Type %q; want the next entry with no-cache", path, got.status, got.header.Get("Cache-Control"), got.header.Get("Content-Type"))
+			t.Errorf("GET %s = %d, Cache-Control %q, Content-Type %q; want the entry page with no-cache", path, got.status, got.header.Get("Cache-Control"), got.header.Get("Content-Type"))
 		}
 	}
 	for _, path := range []string{"/index.html", "/next/index.html"} {
-		if got := uiGet(t, base, "GET", path, "", ""); got.status != http.StatusMovedPermanently || got.header.Get("Location") != "./" {
+		if got := uiGet(t, base, "GET", path, ""); got.status != http.StatusMovedPermanently || got.header.Get("Location") != "./" {
 			t.Errorf("GET %s = %d, Location %q; want 301 to ./", path, got.status, got.header.Get("Location"))
 		}
 	}
@@ -383,54 +342,161 @@ func TestUISwitchNext(t *testing.T) {
 		if strings.HasPrefix(string(m[1]), "/next/assets/") {
 			want = nextAssetsCache
 		}
-		got := uiGet(t, base, "GET", string(m[1]), "", "")
+		got := uiGet(t, base, "GET", string(m[1]), "")
 		if got.status != http.StatusOK || got.header.Get("Cache-Control") != want {
 			t.Errorf("GET %s = %d, Cache-Control %q; want 200 with Cache-Control: %s", m[1], got.status, got.header.Get("Cache-Control"), want)
 		}
 	}
 	font := assetURL(t, strings.TrimPrefix(assetURL(t, "next/index.html", ".css"), "/"), ".woff2")
-	if got := uiGet(t, base, "GET", font, "", ""); got.status != http.StatusOK || got.header.Get("Cache-Control") != nextAssetsCache || got.header.Get("Content-Type") != "font/woff2" {
+	if got := uiGet(t, base, "GET", font, ""); got.status != http.StatusOK || got.header.Get("Cache-Control") != nextAssetsCache || got.header.Get("Content-Type") != "font/woff2" {
 		t.Errorf("GET %s = %d, Cache-Control %q, Content-Type %q; want 200, immutable, font/woff2", font, got.status, got.header.Get("Cache-Control"), got.header.Get("Content-Type"))
 	}
 
 	// Service Worker 不缓存，并且允许接管整个站点
-	sw := uiGet(t, base, "GET", "/next/sw.js", "", "")
+	sw := uiGet(t, base, "GET", "/next/sw.js", "")
 	if sw.status != http.StatusOK || sw.header.Get("Cache-Control") != "no-cache" || sw.header.Get("Service-Worker-Allowed") != "/" {
 		t.Errorf("GET /next/sw.js = %d, Cache-Control %q, Service-Worker-Allowed %q; want 200, no-cache, /", sw.status, sw.header.Get("Cache-Control"), sw.header.Get("Service-Worker-Allowed"))
 	}
 
-	// 图标和 manifest 共用 web/ 根下的那一份
+	// 图标和 manifest 在 web/ 根下
 	for _, path := range []string{"/icons/icon.svg", "/manifest.json"} {
-		got := uiGet(t, base, "GET", path, "", "")
+		got := uiGet(t, base, "GET", path, "")
 		if got.status != http.StatusOK || got.header.Get("Cache-Control") != "no-cache" || !bytes.Equal(got.body, mustReadWeb(t, strings.TrimPrefix(path, "/"))) {
 			t.Errorf("GET %s = %d, Cache-Control %q; want 200 with no-cache", path, got.status, got.header.Get("Cache-Control"))
 		}
 	}
 
-	// 找不到就是 404：带哈希的资源不回 index.html，预压缩的副本不单独对外
+	// 找不到就是 404：带哈希的资源不回 index.html，预压缩的副本不单独对外，旧界面的文件已经没有了
 	js := assetURL(t, "next/index.html", ".js")
-	for _, path := range []string{"/next/assets/none-abc.js", "/other/unknown", js + ".gz", "/next/sw.js.br", "/next/none.js.gz"} {
-		if got := uiGet(t, base, "GET", path, "", "br, gzip"); got.status != http.StatusNotFound {
+	for _, path := range []string{"/next/assets/none-abc.js", "/other/unknown", js + ".gz", "/next/sw.js.br", "/next/none.js.gz", "/app.js", "/app.js?v=2.6.1", "/style.css"} {
+		if got := uiGet(t, base, "GET", path, "br, gzip"); got.status != http.StatusNotFound {
 			t.Errorf("GET %s = %d, want 404", path, got.status)
 		}
 	}
 
-	// 没打开 -ui-preview：?ui=legacy 和 Cookie 都切不回旧界面
-	for _, path := range []string{"/?ui=legacy", "/?ui=next"} {
-		got := uiGet(t, base, "GET", path, "", "")
+	// 以前切换界面用的那个查询参数不再起作用：不跳转、不写 Cookie，照常是入口页。
+	// （参数不在这里直接写全：仓库里已经搜不到它，说明没有代码认它了）
+	oldSwitch := "ui=leg" + "acy"
+	for _, path := range []string{"/?" + oldSwitch, "/?a=1&" + oldSwitch + "&b=2"} {
+		got := uiGet(t, base, "GET", path, "")
 		if got.status != http.StatusOK || got.header.Get("Set-Cookie") != "" || !bytes.Equal(got.body, entry) {
-			t.Errorf("GET %s = %d, Set-Cookie %q; want the next entry, no redirect, no cookie", path, got.status, got.header.Get("Set-Cookie"))
+			t.Errorf("GET %s = %d, Set-Cookie %q; want the entry page, no redirect, no cookie", path, got.status, got.header.Get("Set-Cookie"))
 		}
 	}
-	if got := uiGet(t, base, "GET", "/", uiLegacy, ""); !bytes.Equal(got.body, entry) {
-		t.Error("a cngp_ui=legacy cookie switched the UI although -ui-preview is off")
+
+	// ?_site= 调试入口照旧只换入口页（它引用的文件不带这个参数，一直是这么出的，见 TestSiteSkinsAreServedWhole）
+	for _, site := range []string{"play", "mall", "news", "work", "dev"} {
+		if got := uiGet(t, base, "GET", "/?_site="+site, ""); got.status != http.StatusOK || !bytes.Equal(got.body, mustReadSite(t, "sites/"+site+"/index.html")) {
+			t.Errorf("GET /?_site=%s did not serve the %s skin", site, site)
+		}
 	}
 }
 
-func TestUISwitchPrecompressed(t *testing.T) {
+// 五套皮肤按主机名出，和主站共用后端：入口页和它引用的每个文件都来自皮肤自己的目录，和仓库里的文件一个字节不差。
+// 旧界面下线动的是主站的路由，这里盯着皮肤没有被牵连。
+func TestSiteSkinsAreServedWhole(t *testing.T) {
 	quietLogs(t)
 	registerMimeTypes()
-	base := newUITestServer(t, uiNext, false)
+	base := newUITestServer(t)
+	for _, site := range []string{"play", "mall", "news", "work", "dev"} {
+		host := site + ".example.com"
+		index := mustReadSite(t, "sites/"+site+"/index.html")
+		files := []string{"style.css", "app.js"}
+		for _, m := range regexp.MustCompile(`\b(?:src|href)="(/[^"?]*)"`).FindAllSubmatch(index, -1) {
+			if name := strings.TrimPrefix(string(m[1]), "/"); name != "" {
+				files = append(files, name)
+			}
+		}
+		// 入口页按根路径出
+		if got := uiGetAs(t, base, host, "GET", "/", ""); got.status != http.StatusOK || got.header.Get("Cache-Control") != "no-cache" || !bytes.Equal(got.body, index) {
+			t.Errorf("GET http://%s/ = %d, Cache-Control %q; want the skin's index.html with no-cache", host, got.status, got.header.Get("Cache-Control"))
+		}
+		for _, name := range files {
+			got := uiGetAs(t, base, host, "GET", "/"+name, "")
+			if got.status != http.StatusOK || !bytes.Equal(got.body, mustReadSite(t, "sites/"+site+"/"+name)) {
+				t.Errorf("GET http://%s/%s = %d, %d bytes; want the skin's own file", host, name, got.status, len(got.body))
+			}
+		}
+	}
+}
+
+// 旧界面自己的文件不再内嵌在程序里。
+func TestLegacyUIFilesAreGone(t *testing.T) {
+	for _, name := range []string{"app.js", "index.html", "style.css"} {
+		if _, err := fs.Stat(webTree, name); err == nil {
+			t.Errorf("web/%s is still embedded: the old UI was removed", name)
+		}
+	}
+}
+
+// 旧界面的 Service Worker 以前就在 /sw.js。装过它（装成 PWA）的浏览器还会到这个地址来取新版本，
+// 所以这里留一份只做清理的最后一版：清掉旧界面写下的缓存、注销自己、放开对页面的管辖，不接管任何请求。
+// 真实浏览器里的那一遍（先装上旧的和它的缓存，再打开站点）在 web-next 的验收脚本里。
+func TestLegacyServiceWorkerIsCleanupOnly(t *testing.T) {
+	quietLogs(t)
+	registerMimeTypes()
+	base := newUITestServer(t)
+	got := uiGet(t, base, "GET", "/sw.js", "")
+	if got.status != http.StatusOK || got.header.Get("Cache-Control") != "no-cache" || !strings.HasPrefix(got.header.Get("Content-Type"), "text/javascript") {
+		t.Errorf("GET /sw.js = %d, Cache-Control %q, Content-Type %q; want 200, no-cache, text/javascript", got.status, got.header.Get("Cache-Control"), got.header.Get("Content-Type"))
+	}
+	// 发出去的就是仓库里的那一份
+	if !bytes.Equal(got.body, mustReadWeb(t, "sw.js")) {
+		t.Error("GET /sw.js did not serve web/sw.js as is")
+	}
+	// 只看代码：注释里为了说清「不做什么」，会提到那些词
+	code := regexp.MustCompile(`//[^\n]*`).ReplaceAllString(string(got.body), "")
+	// 要做的：认得旧界面的两个缓存前缀，删掉它们，然后注销自己
+	for _, want := range []string{"cngp-shell-", "cngp-asset-", "caches.delete", "unregister(", "skipWaiting"} {
+		if !strings.Contains(code, want) {
+			t.Errorf("web/sw.js must contain %q: it has to drop the old UI's caches and then unregister itself", want)
+		}
+	}
+	// 不做的：不接管请求（没有 fetch 处理，也不取任何东西），不打开也不写入缓存，不认领页面，不碰新界面的缓存
+	for _, banned := range []string{"fetch", "cngp-next-", "caches.open", ".put(", "clients.claim"} {
+		if strings.Contains(code, banned) {
+			t.Errorf("web/sw.js must not contain %q: the cleanup version serves nothing, stores nothing, claims no page and leaves the new UI's caches alone", banned)
+		}
+	}
+}
+
+// 有的浏览器是新界面的 Service Worker 先顶替了旧的那一个，不会再回来取 /sw.js：旧界面留下的缓存由它在激活时顺手清掉。
+func TestNextServiceWorkerDropsLegacyCaches(t *testing.T) {
+	sw := string(mustReadWeb(t, "next/sw.js"))
+	for _, want := range []string{"cngp-shell-", "cngp-asset-", "caches.delete", "cngp-next-"} {
+		if !strings.Contains(sw, want) {
+			t.Errorf("web/next/sw.js must contain %q: on activate it drops the old UI's caches and keeps only its own", want)
+		}
+	}
+}
+
+// web/manifest.json 谁都能读到：说明文字不能把站点说破。web-next/public 里的那一份要和它一样（产物共用根下的这一份）。
+func TestManifestIsNeutralAndShared(t *testing.T) {
+	m := mustReadWeb(t, "manifest.json")
+	for _, banned := range []string{"真人", "伪装"} {
+		if bytes.Contains(m, []byte(banned)) {
+			t.Errorf("web/manifest.json still says %q: the file is public and must not give the site away", banned)
+		}
+	}
+	var doc struct {
+		Description string `json:"description"`
+	}
+	if err := json.Unmarshal(m, &doc); err != nil || strings.TrimSpace(doc.Description) == "" {
+		t.Errorf("web/manifest.json has no description (%v)", err)
+	}
+	other, err := os.ReadFile(filepath.Join("web-next", "public", "manifest.json"))
+	if err != nil {
+		t.Fatalf("read web-next/public/manifest.json: %v", err)
+	}
+	if !bytes.Equal(m, other) {
+		t.Error("web/manifest.json and web-next/public/manifest.json differ; keep them the same (the build serves the one in web/)")
+	}
+}
+
+func TestNextPrecompressed(t *testing.T) {
+	quietLogs(t)
+	registerMimeTypes()
+	base := newUITestServer(t)
 
 	// 不认识的一律按不压缩发；要 br 就发 br（更小）；明说不要的（q=0）不给
 	cases := []struct{ acceptEncoding, enc string }{
@@ -456,7 +522,7 @@ func TestUISwitchPrecompressed(t *testing.T) {
 	for _, c := range cases {
 		for _, f := range files {
 			want := mustReadWeb(t, f.name+suffix[c.enc])
-			got := uiGet(t, base, "GET", f.path, "", c.acceptEncoding)
+			got := uiGet(t, base, "GET", f.path, c.acceptEncoding)
 			if got.status != http.StatusOK || got.header.Get("Content-Encoding") != c.enc || got.header.Get("Vary") != "Accept-Encoding" ||
 				got.header.Get("Content-Length") != strconv.Itoa(len(want)) || got.header.Get("Content-Type") != f.contentType || !bytes.Equal(got.body, want) {
 				t.Errorf("GET %s with Accept-Encoding %q = %d, Content-Encoding %q, Vary %q, Content-Length %q, Content-Type %q, %d bytes; want %s%s as is (%d bytes)",
@@ -468,7 +534,7 @@ func TestUISwitchPrecompressed(t *testing.T) {
 
 	// .gz 解开来就是原文件（.br 标准库解不了，交给无头浏览器那一步验证）
 	js := files[1]
-	zr, err := gzip.NewReader(bytes.NewReader(uiGet(t, base, "GET", js.path, "", "gzip").body))
+	zr, err := gzip.NewReader(bytes.NewReader(uiGet(t, base, "GET", js.path, "gzip").body))
 	if err != nil {
 		t.Fatalf("the .gz served for %s is not gzip: %v", js.path, err)
 	}
@@ -478,13 +544,13 @@ func TestUISwitchPrecompressed(t *testing.T) {
 
 	// 字体本来就不压缩：没有 Content-Encoding，也不需要 Vary
 	font := assetURL(t, strings.TrimPrefix(assetURL(t, "next/index.html", ".css"), "/"), ".woff2")
-	if got := uiGet(t, base, "GET", font, "", "br, gzip"); got.status != http.StatusOK || got.header.Get("Content-Encoding") != "" || got.header.Get("Vary") != "" || !bytes.Equal(got.body, mustReadWeb(t, strings.TrimPrefix(font, "/"))) {
+	if got := uiGet(t, base, "GET", font, "br, gzip"); got.status != http.StatusOK || got.header.Get("Content-Encoding") != "" || got.header.Get("Vary") != "" || !bytes.Equal(got.body, mustReadWeb(t, strings.TrimPrefix(font, "/"))) {
 		t.Errorf("GET %s = %d, Content-Encoding %q, Vary %q, %d bytes; want the woff2 as is", font, got.status, got.header.Get("Content-Encoding"), got.header.Get("Vary"), len(got.body))
 	}
 
 	// HEAD 报的长度是压缩后的
 	br := mustReadWeb(t, "next/index.html.br")
-	if got := uiGet(t, base, "HEAD", "/", "", "br"); got.status != http.StatusOK || got.header.Get("Content-Length") != strconv.Itoa(len(br)) || len(got.body) != 0 {
+	if got := uiGet(t, base, "HEAD", "/", "br"); got.status != http.StatusOK || got.header.Get("Content-Length") != strconv.Itoa(len(br)) || len(got.body) != 0 {
 		t.Errorf("HEAD / = %d, Content-Length %q, %d bytes; want 200, Content-Length %d, no body", got.status, got.header.Get("Content-Length"), len(got.body), len(br))
 	}
 }
@@ -518,69 +584,6 @@ func TestAcceptsEncoding(t *testing.T) {
 		if gotBr, gotGzip := acceptsEncoding(r, "br"), acceptsEncoding(r, "gzip"); gotBr != c.br || gotGzip != c.gzip {
 			t.Errorf("Accept-Encoding %q: br=%t gzip=%t, want br=%t gzip=%t", c.acceptEncoding, gotBr, gotGzip, c.br, c.gzip)
 		}
-	}
-}
-
-// ?ui=next / ?ui=legacy only exist while -ui-preview is on.
-func TestUISwitchPreviewParam(t *testing.T) {
-	quietLogs(t)
-	registerMimeTypes()
-	legacy, next := mustReadWeb(t, "index.html"), mustReadWeb(t, "next/index.html")
-
-	base := newUITestServer(t, uiLegacy, true)
-	got := uiGet(t, base, "GET", "/?ui=next", "", "")
-	if got.status != http.StatusFound || got.header.Get("Location") != "/" {
-		t.Errorf("GET /?ui=next = %d, Location %q; want 302 to /", got.status, got.header.Get("Location"))
-	}
-	for _, want := range []string{"cngp_ui=next", "Path=/", "HttpOnly", "Max-Age="} {
-		if !strings.Contains(got.header.Get("Set-Cookie"), want) {
-			t.Errorf("Set-Cookie %q lacks %q", got.header.Get("Set-Cookie"), want)
-		}
-	}
-	if c := uiGet(t, base, "GET", "/", "next", ""); c.status != http.StatusOK || !bytes.Equal(c.body, next) {
-		t.Error("the cookie written by ?ui=next did not switch to the next entry")
-	}
-
-	// 跳转时别的查询参数留着
-	got = uiGet(t, base, "GET", "/?a=1&ui=legacy&b=2", "", "")
-	if got.status != http.StatusFound || got.header.Get("Location") != "/?a=1&b=2" || !strings.Contains(got.header.Get("Set-Cookie"), "cngp_ui=legacy") {
-		t.Errorf("GET /?a=1&ui=legacy&b=2 = %d, Location %q, Set-Cookie %q; want 302 to /?a=1&b=2 with cngp_ui=legacy", got.status, got.header.Get("Location"), got.header.Get("Set-Cookie"))
-	}
-	if got := uiGet(t, base, "GET", "/s/ABCD2345?ui=next", "", ""); got.status != http.StatusFound || got.header.Get("Location") != "/s/ABCD2345" {
-		t.Errorf("GET /s/ABCD2345?ui=next = %d, Location %q; want 302 to /s/ABCD2345", got.status, got.header.Get("Location"))
-	}
-	// 不认识的值当没看见：不跳转，也不写 Cookie
-	if got := uiGet(t, base, "GET", "/?ui=bogus", "", ""); got.status != http.StatusOK || got.header.Get("Set-Cookie") != "" || !bytes.Equal(got.body, legacy) {
-		t.Errorf("GET /?ui=bogus = %d, Set-Cookie %q; want the legacy entry with no redirect", got.status, got.header.Get("Set-Cookie"))
-	}
-	// 只对页面的 GET 起作用
-	if got := uiGet(t, base, "POST", "/?ui=next", "", ""); got.status == http.StatusFound || got.header.Get("Set-Cookie") != "" {
-		t.Errorf("POST /?ui=next = %d, Set-Cookie %q; want no redirect and no cookie", got.status, got.header.Get("Set-Cookie"))
-	}
-	// Cookie 里是不认识的值：回到启动参数选的那套
-	if got := uiGet(t, base, "GET", "/", "bogus", ""); !bytes.Equal(got.body, legacy) {
-		t.Error("an unknown cngp_ui cookie must fall back to the -ui default")
-	}
-	// 新界面打开以后才有 /next/；切回旧界面它又不见了
-	if got := uiGet(t, base, "GET", "/next/sw.js", "next", ""); got.status != http.StatusOK {
-		t.Errorf("GET /next/sw.js with cngp_ui=next = %d, want 200", got.status)
-	}
-	if got := uiGet(t, base, "GET", "/next/sw.js", "legacy", ""); got.status != http.StatusNotFound {
-		t.Errorf("GET /next/sw.js with cngp_ui=legacy = %d, want 404", got.status)
-	}
-
-	// -ui=next 时同一个开关往回切
-	base = newUITestServer(t, uiNext, true)
-	if got := uiGet(t, base, "GET", "/?ui=legacy", "", ""); got.status != http.StatusFound || !strings.Contains(got.header.Get("Set-Cookie"), "cngp_ui=legacy") {
-		t.Errorf("on a -ui=next server GET /?ui=legacy = %d, Set-Cookie %q; want 302 with cngp_ui=legacy", got.status, got.header.Get("Set-Cookie"))
-	}
-	if got := uiGet(t, base, "GET", "/s/ABCD2345", "legacy", ""); got.status != http.StatusOK || !bytes.Equal(got.body, legacy) {
-		t.Error("cngp_ui=legacy did not switch a -ui=next server back to the legacy entry")
-	}
-
-	// 皮肤不吃这一套：不写 Cookie，照常出皮肤
-	if got := uiGet(t, base, "GET", "/?_site=play&ui=next", "", ""); got.status != http.StatusOK || got.header.Get("Set-Cookie") != "" || !bytes.Equal(got.body, mustReadSite(t, "sites/play/index.html")) {
-		t.Errorf("GET /?_site=play&ui=next = %d, Set-Cookie %q; want the play skin and no cookie", got.status, got.header.Get("Set-Cookie"))
 	}
 }
 

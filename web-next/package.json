@@ -1,9 +1,9 @@
 {
   "name": "chatnogpt-web-next",
   "private": true,
-  "version": "0.1.0",
+  "version": "2.7.0",
   "type": "module",
-  "description": "ChatNoGPT 主站新界面设计稿（React + Ant Design 6 + Ant Design X 2）",
+  "description": "ChatNoGPT 主站前端（React + Ant Design 6 + Ant Design X 2）",
   "scripts": {
     "dev": "vite",
     "typecheck": "tsc --noEmit -p tsconfig.json",
@@ -17,7 +17,6 @@
     "avatars": "node scripts/avatars.mjs",
     "wallpaper": "node scripts/wallpaper.mjs",
     "verify:api": "node scripts/verify/api-walk.mjs",
-    "verify:legacy": "node scripts/verify/legacy-smoke.mjs",
     "verify:next": "node scripts/verify/web-next-e2e.mjs"
   },
   "dependencies": {

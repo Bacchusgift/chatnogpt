@@ -37,7 +37,7 @@ function PluginCard({ plugin }: { plugin: PluginMeta }) {
     >
       <p className="cx-plugin-desc">{plugin.desc}</p>
       {plugin.upgrading ? (
-        // 这个插件没有走门面，直接读写旧界面的内部，新界面里没法原样跑。以后另做一个走门面的新插件
+        // 这个插件没有走门面，直接读写以前旧界面的内部（已经删掉了），这里没法原样跑。以后另做一个走门面的新插件
         <p className="cx-plugin-upgrading">{UPGRADING_NOTE[plugin.name] || '正在按新界面重做，这一版先不能用。'}</p>
       ) : null}
       {plugin.modes?.length && !plugin.upgrading ? (

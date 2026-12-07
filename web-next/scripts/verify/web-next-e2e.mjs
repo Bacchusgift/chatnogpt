@@ -1,9 +1,10 @@
 /**
- * 新界面的双账号验收：用无头 Chrome 开几个窗口，像真人一样点——注册登录、互发消息、刷新、断网再连、
- * 发送失败、图片、编辑撤回引用回应、翻历史、会话菜单、机器人、群聊，再和旧界面同时在线对发；
- * 伪装播放、思考伪装·最高档；插件门面（三个账号，真实加载插件脚本）。桌面和手机都截图。
+ * 主站的验收：用无头 Chrome 开几个窗口，像真人一样点——注册登录、互发消息、刷新、断网再连、
+ * 发送失败、图片、编辑撤回引用回应、翻历史、会话菜单、机器人、群聊；
+ * 伪装播放、思考伪装·最高档；插件门面（三个账号，真实加载插件脚本）；通知、个人设置；
+ * 旧界面下线以后的收尾（根路径直接是新界面、装过旧界面的浏览器怎么升级上来）；五套皮肤。桌面和手机都截图。
  *
- *   node scripts/verify/web-next-e2e.mjs                 # 自己 go build，再起假模型和临时服务端（-ui=next -ui-preview）
+ *   node scripts/verify/web-next-e2e.mjs                 # 自己 go build，再起假模型和临时服务端
  *   BIN=/path/to/chatnogpt node scripts/verify/web-next-e2e.mjs
  *   SHOTS=/某个目录 node scripts/verify/web-next-e2e.mjs   # 截图存到这里（默认 web-next/.tmp/shots-next/）
  *   PAUSE=400 node scripts/verify/web-next-e2e.mjs         # 每步之间停一下，看着它跑（调试用）
@@ -17,10 +18,11 @@
  * 需要本机装了 Chrome 或 Edge。每一项都通过、并且几个窗口都没有脚本错误和 4xx/5xx 请求时，退出码是 0。
  */
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer-core';
-import { findChrome, REPO, sleep, startApp, startFakeLLM } from './common.mjs';
+import { findChrome, pickPort, REPO, sleep, startApp, startFakeLLM } from './common.mjs';
 import { changedRatio, colorfulRatio, readPNG } from './png.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -58,7 +60,7 @@ if (!GIVEN) {
   // 服务端的输出跟着截图放在一起（app-stderr.log）：它要是中途崩了，崩在哪一行只有这里看得到
   process.env.APP_LOG = process.env.APP_LOG || path.join(SHOTS, 'app-stderr.log');
   llm = await startFakeLLM({ delay: LLM_DELAY, reply: fakeReply });
-  app = await startApp({ binary: process.env.BIN || undefined, llm, displayName: 'GLM-5.3（演示）', extraArgs: ['-ui=next', '-ui-preview'], port: 18881 });
+  app = await startApp({ binary: process.env.BIN || undefined, llm, displayName: 'GLM-5.3（演示）', port: 18881 });
 }
 const BASE = GIVEN || app.base;
 
@@ -103,6 +105,7 @@ const watch = (page, who) => {
     // 断网那两步（③④）里请求失败是意料之中的；密码故意打错的那一次也是
     const text = m.text();
     if (stepName.startsWith('③') || stepName.startsWith('④')) return;
+    if (offlineNow) return;
     if ((m.location()?.url ?? '').endsWith('/api/login') && stepName.startsWith('注册乙')) return;
     problems[who].push(`[${stepName}] 控制台错误：${text.slice(0, process.env.DEBUG ? 6000 : 300)}`);
   });
@@ -237,6 +240,8 @@ const STOP_AFTER = process.env.STOP_AFTER || '';
 const SKIP_TO = process.env.SKIP_TO || '';
 let skipped = !SKIP_TO;
 let stopped = false;
+/** 这一会儿打开的那个窗口是「断网」的（代理把连接断了）：请求失败是意料之中的 */
+let offlineNow = false;
 /** 还开着的窗口，按名字：哪一步出错时把它们都拍下来 */
 const livePages = new Map();
 async function newPage(who, mobile = false) {
@@ -665,6 +670,235 @@ function bmp(w, h) {
   return buf;
 }
 
+// ---------- 旧界面下线：验收用的「换界面以前的站点」 ----------
+/**
+ * 旧界面最后一版的 Service Worker（以前在 web/sw.js，v2.6.1）的替身，规矩原样照搬：缓存名、
+ * 带版本号的文件缓存优先、页面外壳网络优先断网回缓存。测的是「装着它的浏览器升级上来会怎样」，它走样了测出来的就不是真的升级。
+ * 站点上的那一份已经换成只做清理的了，这段只给验收用。
+ */
+const OLD_SW = `
+const VERSION = 'v2.6.1';
+const SHELL_CACHE = 'cngp-shell-' + VERSION;
+const ASSET_CACHE = 'cngp-asset-' + VERSION;
+
+self.addEventListener('install', () => {
+  self.skipWaiting();
+});
+
+self.addEventListener('activate', event => {
+  event.waitUntil((async () => {
+    for (const key of await caches.keys()) {
+      if (!key.endsWith(VERSION)) await caches.delete(key);
+    }
+    await self.clients.claim();
+  })());
+});
+
+self.addEventListener('fetch', event => {
+  const req = event.request;
+  if (req.method !== 'GET') return;
+  const url = new URL(req.url);
+  if (url.origin !== location.origin) return;
+  if (url.pathname.startsWith('/api/') || url.pathname === '/ws' || url.pathname.startsWith('/downloads/')) return;
+  const cacheFirst = async () => {
+    const cache = await caches.open(ASSET_CACHE);
+    const hit = await cache.match(req);
+    if (hit) return hit;
+    const res = await fetch(req);
+    if (res && res.ok) cache.put(req, res.clone());
+    return res;
+  };
+  if (url.search.includes('v=')) return event.respondWith(cacheFirst());
+  if (url.pathname === '/' || url.pathname.startsWith('/index.html') || url.pathname.startsWith('/s/')) {
+    return event.respondWith((async () => {
+      const cache = await caches.open(SHELL_CACHE);
+      try {
+        const res = await fetch(req);
+        if (res && res.ok) cache.put(req, res.clone());
+        return res;
+      } catch (err) {
+        const hit = (await cache.match(req)) || (await cache.match('/'));
+        if (hit) return hit;
+        return new Response('离线且暂无缓存', { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+      }
+    })());
+  }
+  event.respondWith(cacheFirst());
+});
+`;
+/** 旧界面的壳子（替身）：认得出是旧的就行，并且像真的一样在 load 以后注册 Service Worker。 */
+const OLD_INDEX = `<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>旧界面（验收用的替身）</title>
+<link rel="icon" href="data:,">
+<link rel="manifest" href="/manifest.json">
+<link rel="stylesheet" href="/style.css?v=2.6.1">
+</head>
+<body>
+<div id="authView">登录</div>
+<div id="appView" class="hidden"><div id="messages"></div></div>
+<script src="/app.js?v=2.6.1"></script>
+</body>
+</html>`;
+const OLD_APP = `window.addEventListener('load', function () {
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(function () {});
+});
+`;
+const OLD_CSS = 'body { font-family: sans-serif; }';
+const OLD_MANIFEST = JSON.stringify({ name: 'old site', short_name: 'old', start_url: '/', scope: '/', display: 'standalone', icons: [] });
+
+/**
+ * 「换界面以前」的站点替身，之后整个转给真服务端——浏览器眼里这是同一个地址，相当于站点上线了新版本：
+ * 以前注册的 Service Worker、写下的缓存都还在。
+ *   set('old')  出旧界面的壳子和它那个会缓存的 Service Worker
+ *   set('down') 连接一律断开：看 Service Worker 从缓存里出什么
+ *   set('new')  请求原样转给 target，回答原样转回去（这个地址只用来打开登录页，用不着转 WebSocket）
+ */
+async function startOldSite(target) {
+  const upstream = new URL(target);
+  const mode = { now: 'old' };
+  const server = http.createServer((req, res) => {
+    const pathname = new URL(req.url, 'http://x').pathname;
+    const old = (type, body, status = 200) => {
+      res.writeHead(status, { 'Content-Type': type, 'Cache-Control': 'no-cache' });
+      res.end(body);
+    };
+    if (mode.now === 'old') {
+      if (pathname === '/sw.js') return old('text/javascript; charset=utf-8', OLD_SW);
+      if (pathname === '/' || pathname === '/index.html') return old('text/html; charset=utf-8', OLD_INDEX);
+      if (pathname === '/app.js') return old('text/javascript; charset=utf-8', OLD_APP);
+      if (pathname === '/style.css') return old('text/css; charset=utf-8', OLD_CSS);
+      if (pathname === '/manifest.json') return old('application/manifest+json', OLD_MANIFEST);
+      return old('text/plain; charset=utf-8', 'not found', 404);
+    }
+    if (mode.now === 'down') return req.socket.destroy();
+    const up = http.request({ host: upstream.hostname, port: upstream.port, path: req.url, method: req.method, headers: req.headers }, got => {
+      // 逐跳的头不转（连接怎么管是这一段和浏览器之间的事），其余原样：缓存头、预压缩、Service-Worker-Allowed 都得是服务端给的
+      const headers = { ...got.headers };
+      for (const hop of ['connection', 'keep-alive', 'transfer-encoding', 'upgrade']) delete headers[hop];
+      res.writeHead(got.statusCode, got.statusMessage, headers);
+      got.pipe(res);
+    });
+    up.on('error', () => res.destroy());
+    req.pipe(up);
+  });
+  const port = await pickPort(18889);
+  await new Promise(r => server.listen(port, '127.0.0.1', r));
+  return {
+    base: `http://127.0.0.1:${port}`,
+    set: m => {
+      mode.now = m;
+    },
+    close: () =>
+      new Promise(r => {
+        server.closeAllConnections();
+        server.close(() => r());
+      }),
+  };
+}
+
+/** 旧界面的 Service Worker 留下的缓存名 */
+const LEGACY_CACHE = /^cngp-(shell|asset)-/;
+const cacheKeys = page => page.evaluate(() => caches.keys());
+const legacyCaches = async page => (await cacheKeys(page)).filter(k => LEGACY_CACHE.test(k));
+/** 往缓存里写一样东西（装作是谁没办完的请求写下的） */
+const putCache = (page, cache, url, body) =>
+  page.evaluate(
+    (cache, url, body) => caches.open(cache).then(c => c.put(url, new Response(body))),
+    cache,
+    url,
+    body,
+  );
+/** 一个地址下的注册记录：都有哪几个脚本（在用的排头一个，带着各自的状态）、这个窗口归不归它管 */
+const registrationState = page =>
+  page.evaluate(() => {
+    const path = w => (w ? new URL(w.scriptURL).pathname : '');
+    return navigator.serviceWorker.getRegistration('/').then(r => {
+      const workers = r ? [r.active, r.waiting, r.installing].filter(Boolean) : [];
+      return {
+        script: workers.length ? path(workers[0]) : '',
+        all: workers.map(w => path(w) + (w.state ? ':' + w.state : '')),
+        controller: navigator.serviceWorker.controller ? new URL(navigator.serviceWorker.controller.scriptURL).pathname : '',
+      };
+    });
+  });
+/** 这个窗口现在是不是新界面 */
+const newUI = page =>
+  page.evaluate(() => ({
+    title: document.title,
+    mounted: document.querySelector('#root')?.childElementCount ?? 0,
+    old: !!document.querySelector('#appView, #authView'),
+  }));
+const isNewUI = f => f.title === 'ChatNoGPT' && f.mounted > 0 && !f.old;
+/** 开一个窗口，记下它一进来归谁管（不用等到入口页注册那一步） */
+const pageNotingController = ctx =>
+  pageIn(ctx, '升级以后再开', () => {
+    window.__ctrlAtStart = navigator.serviceWorker.controller ? new URL(navigator.serviceWorker.controller.scriptURL).pathname : '';
+  });
+/** 关掉窗口再开一个，看它一进来归谁管（要等一会儿再开：上一个窗口得先关干净） */
+async function reopenNoting(ctx, old) {
+  await sleep(800);
+  const M = await pageNotingController(ctx);
+  await M.goto(old.base + '/', { waitUntil: 'domcontentloaded' });
+  return { M, atStart: await M.evaluate(() => window.__ctrlAtStart || '') };
+}
+/** 等一个地址下注册的是新界面的 /next/sw.js、页面也归它管 */
+async function waitNextControls(page, timeout = 20000) {
+  let reg = await registrationState(page);
+  for (let i = 0; i < timeout / 100 && !(reg.script.startsWith('/next/sw.js') && reg.controller === '/next/sw.js'); i++) {
+    await sleep(100);
+    reg = await registrationState(page);
+  }
+  return reg;
+}
+/** 在这个浏览器环境里开一个窗口。给了名字的照常看报错（新界面的窗口）；没给的是替身，不算数 */
+async function pageIn(ctx, name, setup) {
+  const page = await ctx.newPage();
+  await page.setViewport({ width: 1440, height: 900 });
+  if (name) {
+    watch(page, name);
+    livePages.set(name, page);
+    page.on('close', () => livePages.delete(name));
+  }
+  if (setup) await page.evaluateOnNewDocument(setup);
+  return page;
+}
+/**
+ * 让一个浏览器环境变成「装过旧界面」的样子：旧界面的 Service Worker 装好、管着页面，缓存里有旧壳子和带版本号的文件；
+ * 再照更早的版本没清干净的那样留两份旧缓存，外加一个别人的缓存（它不该被动）。返回那个还开着的窗口。
+ */
+async function installOldSite(ctx, old) {
+  const page = await pageIn(ctx);
+  // 第一次打开只是注册，刷新一次才归它管；归它管的那次会把壳子和带版本号的文件缓存下来
+  await page.goto(old.base + '/', { waitUntil: 'load' });
+  await until(page, async () => !!(await (await navigator.serviceWorker.ready).active), '旧界面的 Service Worker 装好');
+  await page.reload({ waitUntil: 'load' });
+  await until(page, () => navigator.serviceWorker.controller !== null, '页面归旧界面的 Service Worker 管');
+  let kept = false;
+  for (let i = 0; i < 100 && !kept; i++) {
+    kept = await page.evaluate(async () => {
+      const asset = await caches.open('cngp-asset-v2.6.1');
+      return !!(await (await caches.open('cngp-shell-v2.6.1')).match('/')) && !!(await asset.match('/app.js?v=2.6.1')) && !!(await asset.match('/style.css?v=2.6.1'));
+    });
+    if (!kept) await sleep(100);
+  }
+  await putCache(page, 'cngp-shell-v2.5.4', '/', 'older shell');
+  await putCache(page, 'cngp-asset-v2.5.4', '/style.css?v=2.5.4', 'older css');
+  await putCache(page, 'someone-elses-cache', '/', 'not ours');
+  return { page, kept, keys: await cacheKeys(page) };
+}
+/** 等旧界面的缓存被清掉；返回还剩哪些（等不到就是没清完） */
+async function waitLegacyCachesGone(page, timeout = 15000) {
+  let left = await legacyCaches(page);
+  for (let i = 0; i < timeout / 100 && left.length; i++) {
+    await sleep(100);
+    left = await legacyCaches(page);
+  }
+  return left;
+}
+
 /** 这一步里要做的事；出错记一笔，接着做后面的。 */
 let failNo = 0;
 async function run(title, fn) {
@@ -723,7 +957,6 @@ async function run(title, fn) {
 
 let A;
 let B;
-let C;
 const NAME_A = '测试甲';
 const NAME_B = '测试乙';
 const BOT = '验收助手';
@@ -1876,50 +2109,6 @@ try {
     await waitBots(A, said, '再问照常回', 25000);
     await until(A, () => !document.querySelector('.cx-msg.is-typing') && !document.querySelector('[data-shot="thinking"]'), '下一条打完', 20000);
     check((await lastBubble()).text === '回复：再问一句', '下一条照常回复，而且是完整的一条', '');
-  });
-
-  // ================= ⑥ 旧界面同时在线 =================
-  await run('⑥ 旧界面同时在线：互不影响', async () => {
-    C = await newPage('丙');
-    const legacyShown = () => until(C, () => !document.getElementById('appView').classList.contains('hidden') && document.getElementById('authView').classList.contains('hidden'), '旧界面进入主界面');
-    const legacyMessages = () => C.evaluate(() => document.getElementById('messages').innerText);
-    await C.goto(BASE + '/?ui=legacy', { waitUntil: 'domcontentloaded' });
-    await until(C, () => !document.getElementById('authView').classList.contains('hidden'), '旧界面的登录页');
-    await C.click('#tabRegister');
-    await sleep(800);
-    await C.evaluate(() => { document.getElementById('regName').value = ''; });
-    await C.type('#regName', '老界面丙');
-    await C.type('#regPassword', 'password123');
-    await C.click('#registerForm button[type=submit]');
-    await legacyShown();
-    await sleep(1500); // 等插件脚本加载完
-    await shot(C, '50-c-legacy-main');
-    // 丙用旧界面给甲发消息
-    await C.click('#btnNewConv');
-    for (let i = 0; i < 100; i++) {
-      if (await C.evaluate(name => [...document.querySelectorAll('.picker-panel button')].find(e => e.textContent.trim() === name)?.click(), NAME_A)) break;
-      await sleep(100);
-    }
-    await until(C, () => !!state.cur, '丙的会话建立', 8000);
-    await C.evaluate(() => { document.getElementById('input').value = ''; });
-    await C.type('#input', '旧界面发来的');
-    await C.evaluate(() => document.getElementById('btnSend').click());
-    // 甲在新界面里收到
-    const rowC = await waitRow(A, '老界面丙');
-    await A.evaluate(sel => document.querySelector(sel)?.click(), `[data-shot="${rowC}"]`);
-    await waitCount(A, '旧界面发来的', 1, '新界面收到旧界面发来的消息');
-    check(true, '旧界面发、新界面收');
-    await send(A, '新界面回你的');
-    for (let i = 0; i < 100 && !(await legacyMessages()).includes('新界面回你的'); i++) await sleep(100);
-    check((await legacyMessages()).includes('新界面回你的'), '新界面发、旧界面收');
-    // 同时乙还在给甲发：两个界面、三个人互不影响
-    await openConv(B, NAME_A, state.convAB);
-    await send(B, '乙也还在');
-    await openConv(A, NAME_B, state.convAB);
-    await waitCount(A, '乙也还在', 1, '乙的消息照常到');
-    check(true, '同一个账号之外的第二个人照常收发，三方互不影响');
-    await shot(A, '51-a-alongside-legacy');
-    await shot(C, '52-c-legacy-chat');
   });
 
   // ================= 搜索 =================
@@ -4211,6 +4400,245 @@ try {
       check((await textOf(Q, '.cx-msg-ai.is-last .cx-thought')).includes('已思考'), '手机上：回复走的是「思考中 → 已思考 → 逐字输出」，打完留着「已思考 N 秒」', (await textOf(Q, '.cx-msg-ai.is-last .cx-thought')).trim());
     }
     await Q.close();
+  });
+
+  // ================= 旧界面下线以后 =================
+  await run('旧界面下线：清空缓存第一次打开，根路径直接是新界面', async () => {
+    // 全新的浏览器环境：什么缓存都没有
+    const R = await newPage('根路径');
+    /** 打开一个地址，等登录页出来，记下页面是什么样 */
+    const open = async (url, what) => {
+      const res = await R.goto(url, { waitUntil: 'domcontentloaded' });
+      await until(R, () => !!document.querySelector('.cx-auth-form'), `${what}：登录页`);
+      const where = await R.evaluate(() => ({
+        path: location.pathname + location.search,
+        manifest: document.querySelector('link[rel="manifest"]')?.getAttribute('href') ?? '',
+      }));
+      return { status: res.status(), ...where, ...(await newUI(R)) };
+    };
+    const first = await open(BASE + '/', '根路径');
+    check(isNewUI(first) && first.status === 200 && first.path === '/' && first.manifest === '/manifest.json', '根路径出来的是新界面：标题、挂载点、manifest 都是新界面的，页面里没有旧界面的元素', JSON.stringify(first));
+    await shot(R, '50-root-first-open');
+    const sw = await R.evaluate(async () => {
+      const reg = await Promise.race([navigator.serviceWorker.ready, new Promise(r => setTimeout(() => r(null), 10000))]);
+      const worker = reg && (reg.active ?? reg.waiting ?? reg.installing);
+      return reg && worker ? { script: new URL(worker.scriptURL).pathname, scope: new URL(reg.scope).pathname } : null;
+    });
+    check(sw?.script === '/next/sw.js' && sw.scope === '/', '入口页注册的是新界面的 /next/sw.js，接管整个站点', JSON.stringify(sw));
+    const viaIndex = await open(BASE + '/index.html', '/index.html');
+    check(viaIndex.path === '/' && isNewUI(viaIndex), '/index.html 跳到根路径，出来的也是新界面', JSON.stringify(viaIndex));
+    const share = await open(BASE + '/s/ABCD2345', '/s/<code>');
+    check(share.path === '/s/ABCD2345' && isNewUI(share), '分享链接 /s/<code> 出来的也是新界面的入口页', JSON.stringify(share));
+    const uiParam = await open(BASE + '/?ui=legacy', '/?ui=legacy');
+    check(uiParam.path === '/?ui=legacy' && isNewUI(uiParam), '以前切换界面用的 ?ui=legacy 不起作用了：地址没变，照常是新界面', JSON.stringify(uiParam));
+    await R.close();
+  });
+
+  await run('旧界面下线：清理版 /sw.js 自己清掉旧界面的缓存、注销自己、不接管页面', async () => {
+    const ctx = await browser.createBrowserContext();
+    try {
+      // 这个窗口开的是一份普通文件（manifest.json）：它不注册任何 Service Worker。不看它的报错——一份 JSON 没有图标，浏览器会去要 /favicon.ico
+      const D = await pageIn(ctx);
+      await D.goto(BASE + '/manifest.json', { waitUntil: 'domcontentloaded' });
+      await putCache(D, 'cngp-shell-v2.6.1', '/', '<!doctype html><title>old</title>');
+      await putCache(D, 'cngp-asset-v2.6.1', '/app.js?v=2.6.1', 'old app');
+      await putCache(D, 'cngp-shell-v2.5.4', '/', 'older shell'); // 更早的版本没清干净的
+      await putCache(D, 'cngp-asset-v2.5.4', '/style.css?v=2.5.4', 'older css');
+      await putCache(D, 'someone-elses-cache', '/', 'not ours');
+      const seeded = await cacheKeys(D);
+      check(seeded.length === 5, '先照装过旧界面的浏览器铺下缓存：cngp-shell-*、cngp-asset-* 各两个版本，外加一个别人的', seeded.join(', '));
+      await D.evaluate(() => navigator.serviceWorker.register('/sw.js'));
+      const left = await waitLegacyCachesGone(D, 10000);
+      check(left.length === 0, '清理版装上：旧界面的缓存全没了（更早版本留下的也没了），别人的缓存还在', left.join(', ') || (await cacheKeys(D)).join(', '));
+      check((await registrationState(D)).controller === '', '清理版不接管页面：这个窗口原来不归任何 Service Worker 管，现在还是不归', '');
+      // 它顶替以后隔几秒清最后一遍，然后才注销自己（一注销，浏览器就把这个线程收走）。趁它还等着，往旧缓存里再塞一样东西
+      await sleep(2000);
+      await putCache(D, 'cngp-asset-v2.6.1', '/late.js', 'written late');
+      check((await cacheKeys(D)).includes('cngp-asset-v2.6.1'), '它等着的那几秒里旧缓存又多了一份（被顶替的那一个手里没办完的请求，写下来的就是这一笔）', '');
+      let state = await registrationState(D);
+      for (let i = 0; i < 200 && state.all.length; i++) {
+        await sleep(100);
+        state = await registrationState(D);
+      }
+      const keys = await cacheKeys(D);
+      check(state.all.length === 0 && keys.length === 1 && keys[0] === 'someone-elses-cache', '几秒后它清了最后一遍（刚多出来的那份也没了），然后把自己注销：根路径下不再有注册记录', `注册记录：${state.all.join(', ') || '（没有）'}；缓存：${keys.join(', ')}`);
+      await D.close();
+    } finally {
+      await ctx.close().catch(() => {});
+    }
+  });
+
+  await run('旧界面下线：升级的先后（一）打开站点的那一下，浏览器先取到清理版', async () => {
+    const old = await startOldSite(BASE);
+    const ctx = await browser.createBrowserContext();
+    try {
+      const { page: L, kept, keys } = await installOldSite(ctx, old);
+      check(kept && keys.length === 5, '升级以前：浏览器装着旧界面的 Service Worker，缓存里有旧壳子、脚本、样式', keys.join(', '));
+      // 站点连不上的时候旧界面靠缓存还打得开（装成应用的人离线时看到的就是它）
+      old.set('down');
+      await L.reload({ waitUntil: 'load' });
+      check(await L.evaluate(() => !!document.querySelector('#appView')), '站点连不上时旧界面靠缓存打得开：这套缓存是真的在用', '');
+      // 上线新版本。打开站点的那一下，浏览器到 /sw.js 来取新版本（隔了一天以上再来就是这样；这里用 registration.update() 代替浏览器的那一下）
+      old.set('new');
+      watch(L, '升级以后');
+      livePages.set('升级以后', L);
+      L.on('close', () => livePages.delete('升级以后'));
+      await L.goto(old.base + '/', { waitUntil: 'domcontentloaded' });
+      await L.evaluate(() => navigator.serviceWorker.getRegistration('/').then(r => r.update()));
+      await until(L, () => !!document.querySelector('.cx-auth-form'), '新界面的登录页');
+      const shown = await newUI(L);
+      check(isNewUI(shown), '进来的是新界面', JSON.stringify(shown));
+      const left = await waitLegacyCachesGone(L);
+      const after = await cacheKeys(L);
+      check(left.length === 0 && after.includes('someone-elses-cache'), '旧界面的缓存全被清掉了（更早版本留下的也在内），别人的缓存没动', after.join(', '));
+      await shot(L, '51-upgrade-first-open');
+      // 入口页 load 以后注册了新界面的那一份：接管页面
+      const reg = await waitNextControls(L);
+      check(reg.script.startsWith('/next/sw.js') && reg.controller === '/next/sw.js', '新界面的 /next/sw.js 注册上、接管了页面', JSON.stringify(reg));
+      await L.close();
+      // 关掉窗口再打开：注册记录还在，页面一进来就归它管；断网也打得开
+      const { M, atStart } = await reopenNoting(ctx, old);
+      check(atStart === '/next/sw.js', '关掉窗口再打开：页面一进来就归新界面的 Service Worker 管（不用等到入口页注册那一步）', atStart || '一开始没有');
+      await until(M, () => !!document.querySelector('.cx-auth-form'), '新界面的登录页');
+      await sleep(1000);
+      // 断网也打得开：壳子是新界面的缓存里出的
+      offlineNow = true;
+      try {
+        old.set('down');
+        await M.reload({ waitUntil: 'domcontentloaded' });
+        let opened = false;
+        for (let i = 0; i < 150 && !opened; i++) {
+          opened = (await textOf(M, '.cx-auth-title')) !== '';
+          if (!opened) await sleep(100);
+        }
+        check(opened, '断网的时候也打得开：壳子从新界面的缓存里出', (await newUI(M)).title);
+      } finally {
+        old.set('new');
+        offlineNow = false;
+      }
+      await shot(M, '51b-upgrade-offline');
+      await M.close();
+    } finally {
+      offlineNow = false;
+      await ctx.close().catch(() => {});
+      await old.close();
+    }
+  });
+
+  await run('旧界面下线：升级的先后（二）清理版先顶替，隔几秒入口页才注册新界面的那一份', async () => {
+    const old = await startOldSite(BASE);
+    const ctx = await browser.createBrowserContext();
+    try {
+      const { page: L, kept } = await installOldSite(ctx, old);
+      check(kept, '升级以前：浏览器装着旧界面的 Service Worker，缓存里有旧壳子、脚本、样式', '');
+      old.set('new');
+      // 旧页面还开着，浏览器来取 /sw.js（用 update() 代替）：清理版装上就把旧缓存清了，旧页面照旧开着
+      await L.evaluate(() => navigator.serviceWorker.getRegistration('/').then(r => r.update()));
+      const left = await waitLegacyCachesGone(L);
+      check(left.length === 0 && (await L.evaluate(() => !!document.querySelector('#appView'))), '清理版装上就把旧界面的缓存清了；它不接管请求，旧页面照旧开着', left.join(', '));
+      // 它等着的那几秒里，被顶替的那一个还会往旧缓存里写（手里没办完的请求）：多塞一份当这一笔。也是在这几秒里，入口页去注册新界面的那一份
+      await sleep(2500);
+      await putCache(L, 'cngp-asset-v2.6.1', '/late.js', 'written late');
+      watch(L, '升级以后');
+      livePages.set('升级以后', L);
+      L.on('close', () => livePages.delete('升级以后'));
+      await L.goto(old.base + '/', { waitUntil: 'domcontentloaded' });
+      await until(L, () => !!document.querySelector('.cx-auth-form'), '新界面的登录页');
+      const reg = await waitNextControls(L, 25000);
+      check(reg.script.startsWith('/next/sw.js') && reg.controller === '/next/sw.js', '清理版等着的那几秒里入口页注册了新界面的那一份：清理版没有把它连带注销，新界面的 /next/sw.js 接管了页面', JSON.stringify(reg));
+      check(isNewUI(await newUI(L)), '进来的是新界面', '');
+      const again = await waitLegacyCachesGone(L, 10000);
+      check(again.length === 0, '清理版清了最后一遍：它等着的那几秒里多出来的旧缓存也没了', again.join(', ') || (await cacheKeys(L)).join(', '));
+      await L.close();
+      // 注册记录留着：关掉窗口再打开，页面一进来就归新界面的 Service Worker 管
+      const { M, atStart } = await reopenNoting(ctx, old);
+      check(atStart === '/next/sw.js', '关掉窗口再打开：页面一进来就归新界面的 Service Worker 管', atStart || '一开始没有');
+      await M.close();
+    } finally {
+      await ctx.close().catch(() => {});
+      await old.close();
+    }
+  });
+
+  await run('旧界面下线：升级的先后（三）一天之内又来，浏览器不去取 /sw.js', async () => {
+    const old = await startOldSite(BASE);
+    const ctx = await browser.createBrowserContext();
+    try {
+      const { page: L } = await installOldSite(ctx, old);
+      await L.close();
+      old.set('new');
+      // 旧的那一份是刚刚才装上、刚查过有没有新版本的：一天以内浏览器不再自己去取 /sw.js。清缓存的是入口页注册的新界面的那一份
+      const L2 = await pageIn(ctx, '升级以后');
+      await L2.goto(old.base + '/', { waitUntil: 'load' });
+      await until(L2, () => !!document.querySelector('.cx-auth-form'), '新界面的登录页');
+      const shown = await newUI(L2);
+      check(isNewUI(shown), '进来的是新界面', JSON.stringify(shown));
+      const left = await waitLegacyCachesGone(L2);
+      const after = await cacheKeys(L2);
+      check(left.length === 0 && after.includes('someone-elses-cache'), '旧界面的缓存全被清掉了（更早版本留下的也在内），别人的缓存没动', after.join(', '));
+      // 它激活时清过一遍，处理的第一个请求之后再隔几秒清最后一遍（被顶替的那一个手里没办完的请求这时才写完）。刷新一下，让它处理一个请求
+      await sleep(1500);
+      await putCache(L2, 'cngp-asset-v2.6.1', '/late.js', 'written late');
+      await L2.reload({ waitUntil: 'domcontentloaded' });
+      await until(L2, () => !!document.querySelector('.cx-auth-form'), '新界面的登录页');
+      const again = await waitLegacyCachesGone(L2, 10000);
+      check(again.length === 0, '隔几秒它又清了一遍：刚多出来的旧缓存也没了', again.join(', ') || '已经没有了');
+      await shot(L2, '51c-upgrade-no-update');
+      const reg = await waitNextControls(L2);
+      check(reg.script.startsWith('/next/sw.js') && reg.controller === '/next/sw.js', '新界面的 /next/sw.js 注册上、接管了页面', JSON.stringify(reg));
+      await L2.close();
+      const { M, atStart } = await reopenNoting(ctx, old);
+      check(atStart === '/next/sw.js', '关掉窗口再打开：页面一进来就归新界面的 Service Worker 管', atStart || '一开始没有');
+      await M.close();
+    } finally {
+      await ctx.close().catch(() => {});
+      await old.close();
+    }
+  });
+
+  // ================= 五套皮肤 =================
+  await run('五套皮肤：删了旧界面以后各打开一次，出的还是自己的页面', async () => {
+    // 皮肤按主机名选。另起一个浏览器：把 *.example.com 解析到本机，并且不走系统代理（本机的代理到不了这些名字）
+    const port = new URL(BASE).port;
+    const skins = [
+      ['play', '微光旷野 Glimmer Vale'],
+      ['mall', '拾光小铺 - 好物与生活方式'],
+      ['news', '今闻日报 · 看见正在发生的世界'],
+      ['work', '云途 OA · 一体化协同办公平台'],
+      ['dev', 'NEXUS TERMINAL'],
+    ];
+    const probe = await puppeteer.launch({
+      executablePath: findChrome(),
+      headless: true,
+      args: ['--lang=zh-CN', '--no-first-run', '--no-proxy-server', '--host-resolver-rules=MAP *.example.com 127.0.0.1'],
+    });
+    try {
+      for (const [site, title] of skins) {
+        const page = await (await probe.createBrowserContext()).newPage();
+        await page.setViewport({ width: 1280, height: 800 });
+        const bad = [];
+        page.on('pageerror', e => bad.push(`脚本错误：${String(e).slice(0, 200)}`));
+        page.on('console', m => {
+          if (m.type() === 'error') bad.push(`控制台：${m.text().slice(0, 200)}`);
+        });
+        page.on('requestfailed', r => bad.push(`没取到：${r.url().replace(/^https?:\/\/[^/]+/, '')}`));
+        page.on('response', r => {
+          if (r.status() >= 400) bad.push(`HTTP ${r.status()} ${r.url().replace(/^https?:\/\/[^/]+/, '')}`);
+        });
+        const res = await page.goto(`http://${site}.example.com:${port}/`, { waitUntil: 'load' });
+        await sleep(1500);
+        const facts = await page.evaluate(() => ({
+          title: document.title,
+          styled: [...document.styleSheets].filter(ss => { try { return ss.cssRules.length > 0; } catch { return false; } }).length,
+          elements: document.querySelectorAll('*').length,
+        }));
+        check(res.status() === 200 && facts.title === title && facts.styled > 0 && facts.elements > 20 && bad.length === 0, `${site}：标题、样式、脚本都是它自己的，没有报错`, JSON.stringify({ status: res.status(), ...facts, 报错: bad }));
+        if (site === 'play' || site === 'mall') await page.screenshot({ path: path.join(SHOTS, `52-skin-${site}.png`) });
+        await page.browserContext().close();
+      }
+    } finally {
+      await probe.close();
+    }
   });
 
   // 服务端中途退出了：上面后面的步骤已经不跑了。把它退出来以前说的话印出来（正常收尾是看完这一段以后才停掉它）

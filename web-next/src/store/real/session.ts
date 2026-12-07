@@ -1,6 +1,6 @@
 /**
  * 登录态：启动、登录、注册、退出。
- * 令牌和旧界面存在同一个地方（localStorage 的 cngp_token），所以同一个浏览器里新旧界面共用登录状态。
+ * 令牌存在 localStorage 的 cngp_token，和以前的界面是同一个键：换了界面不用重新登录。
  */
 
 import { api, onAuthExpired } from '../../api/http';

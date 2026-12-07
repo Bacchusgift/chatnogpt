@@ -399,7 +399,7 @@ func TestShareLinkServesSPA(t *testing.T) {
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("GET %s status = %d", path, resp.StatusCode)
 		}
-		if !bytes.Contains(body, []byte("ChatNoGPT")) || !bytes.Contains(body, []byte("app.js")) {
+		if !bytes.Contains(body, []byte("<div id=\"root\"></div>")) || !bytes.Contains(body, []byte("/next/assets/")) {
 			t.Fatalf("GET %s did not serve the SPA", path)
 		}
 	}

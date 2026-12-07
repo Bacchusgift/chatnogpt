@@ -1,9 +1,9 @@
 package main
 
-// 主站有两套界面。旧界面是 web/ 根下手写的 index.html、app.js、style.css；新界面是 web-next/ 构建出来的
-// web/next/（React，产物入库，见 web-next/scripts/build-web.mjs）。启动参数 -ui=legacy|next 选一套，
-// 默认 legacy，对外行为和只有旧界面时完全一样。-ui-preview 打开以后，还可以用 ?ui=next / ?ui=legacy
-// 写一个 Cookie 临时切换，方便对比和验收。五套皮肤（sites/）不走这里。
+// 主站的前端只有一套：web-next/ 构建出来的 web/next/（React，产物入库，见 web-next/scripts/build-web.mjs）。
+// 入口页在根路径下，带哈希的资源挂在 /next/assets/ 下。图标和 manifest.json 留在 web/ 根下。
+// /sw.js 是以前旧界面的 Service Worker 的地址：现在那里放的是只做清理的最后一版（见 web/sw.js）。
+// 五套皮肤（sites/）不走这里：各出自己的 index.html 和文件，和主站共用后端。
 
 import (
 	"io"
@@ -16,29 +16,45 @@ import (
 )
 
 const (
-	uiLegacy     = "legacy"
-	uiNext       = "next"
-	uiCookieName = "cngp_ui" // 只在 -ui-preview 打开时读写
-
 	// web/next/assets/ 下的文件名带内容哈希，可以缓存一年；其余（入口页、sw.js、图标）仍然 no-cache
 	nextAssetsCache = "public, max-age=31536000, immutable"
 )
 
-// webTree 是前端眼里的 web/：路径不带 "web/" 前缀（"index.html"、"next/assets/index-abc.js"）。
+// webTree 是前端眼里的 web/：路径不带 "web/" 前缀（"icons/icon.svg"、"next/assets/index-abc.js"）。
 var webTree, _ = fs.Sub(webFiles, "web")
 
-// serveFrontend 处理没有被更具体的路由接走的 / 下的请求：一套皮肤，或者按 -ui 选好界面的主站。
+// serveFrontend 处理没有被更具体的路由接走的 / 下的请求：一套皮肤，或者主站。
 func (s *server) serveFrontend(w http.ResponseWriter, r *http.Request) {
 	fe, mainSite := frontendForRequest(r)
 	if !mainSite {
 		serveStatic(w, r, fe)
 		return
 	}
-	s.serveWeb(w, r)
+	p := path.Clean("/" + r.URL.Path)
+	switch {
+	case isMainEntry(r.URL.Path):
+		// 入口：根路径、/next/、分享链接 /s/<code>。出的都是新界面的入口页
+		serveNextFile(w, r, "next/index.html")
+	case r.URL.Path == "/index.html" || r.URL.Path == "/next/index.html":
+		// 入口页不按文件名对外：一直的做法是 301 到所在的目录（查询参数带上）
+		to := "./"
+		if q := r.URL.RawQuery; q != "" {
+			to += "?" + q
+		}
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("Location", to)
+		w.WriteHeader(http.StatusMovedPermanently)
+	case strings.HasPrefix(p, "/next/"):
+		serveNextFile(w, r, "next/"+strings.TrimPrefix(p, "/next/"))
+	default:
+		// 图标、manifest.json、/sw.js 在 web/ 根下
+		w.Header().Set("Cache-Control", "no-cache")
+		http.FileServer(http.FS(webTree)).ServeHTTP(w, r)
+	}
 }
 
-// serveStatic 是前端一直以来的服务方式：/s/<code> 是分享链接的入口，出这个前端的 index.html
-// （由 app.js 执行加入流程，所以分享链接长得和 ChatGPT 的一模一样）；其余文件直接从 fe 出，Cache-Control: no-cache。
+// serveStatic 是皮肤一直以来的服务方式：/s/<code> 是分享链接的入口，出这个前端的 index.html；
+// 其余文件直接从 fe 出，Cache-Control: no-cache。
 func serveStatic(w http.ResponseWriter, r *http.Request, fe fs.FS) {
 	if strings.HasPrefix(r.URL.Path, "/s/") {
 		serveIndex(w, r, fe)
@@ -48,80 +64,9 @@ func serveStatic(w http.ResponseWriter, r *http.Request, fe fs.FS) {
 	http.FileServer(http.FS(fe)).ServeHTTP(w, r)
 }
 
-// uiForRequest 回答这个请求该由主站的哪套界面出：启动参数选的那套，或者 -ui-preview 打开时 ?ui= 写进 Cookie 的那套。
-func (s *server) uiForRequest(r *http.Request) string {
-	if s.uiPreview {
-		if c, err := r.Cookie(uiCookieName); err == nil {
-			if c.Value == uiNext {
-				return uiNext
-			}
-			if c.Value == uiLegacy {
-				return uiLegacy
-			}
-		}
-	}
-	if s.ui == uiNext {
-		return uiNext
-	}
-	return uiLegacy
-}
-
-// switchUIParam 处理 ?ui=next / ?ui=legacy：-ui-preview 打开时把选择写进 Cookie，再跳到去掉这个参数的同一个地址，
-// 这样地址栏和 Service Worker 的外壳缓存里只有干净的地址。返回是否已经由它答复了这个请求。
-func (s *server) switchUIParam(w http.ResponseWriter, r *http.Request) bool {
-	if !s.uiPreview || (r.Method != http.MethodGet && r.Method != http.MethodHead) {
-		return false
-	}
-	v := r.URL.Query().Get("ui")
-	if v != uiLegacy && v != uiNext {
-		return false
-	}
-	http.SetCookie(w, &http.Cookie{
-		Name:     uiCookieName,
-		Value:    v,
-		Path:     "/",
-		HttpOnly: true,
-		SameSite: http.SameSiteLaxMode,
-		MaxAge:   30 * 24 * 60 * 60,
-	})
-	q := r.URL.Query()
-	q.Del("ui")
-	u := *r.URL
-	u.RawQuery = q.Encode()
-	http.Redirect(w, r, u.RequestURI(), http.StatusFound)
-	return true
-}
-
-// nextEntry 判断 p 是不是会打开新界面入口页的地址。（/index.html 和 /next/index.html 留给文件服务，
-// 它一直的做法是 301 到所在的目录。）
-func nextEntry(p string) bool {
+// isMainEntry 判断这个地址是不是主站入口页的地址。
+func isMainEntry(p string) bool {
 	return p == "/" || p == "/next/" || strings.HasPrefix(p, "/s/")
-}
-
-func (s *server) serveWeb(w http.ResponseWriter, r *http.Request) {
-	if s.switchUIParam(w, r) {
-		return
-	}
-	p := path.Clean("/" + r.URL.Path)
-	if s.uiForRequest(r) != uiNext {
-		// 旧界面：和引入新界面之前一样，web/next/ 这时不对外（和不存在一样是 404）。
-		if p == "/next" || strings.HasPrefix(p, "/next/") {
-			w.Header().Set("Cache-Control", "no-cache")
-			http.NotFound(w, r)
-			return
-		}
-		serveStatic(w, r, webTree)
-		return
-	}
-	switch {
-	case nextEntry(r.URL.Path):
-		serveNextFile(w, r, "next/index.html")
-	case strings.HasPrefix(p, "/next/") && p != "/next/index.html":
-		serveNextFile(w, r, "next/"+strings.TrimPrefix(p, "/next/"))
-	default:
-		// 图标、manifest.json 在 web/ 根下，和旧界面共用，照常
-		serveStatic(w, r, webTree)
-	}
 }
 
 // serveNextFile 发 web/next 里的一个文件。name 相对 web/，而且已经是干净的路径（"next/assets/index-abc.js"）。

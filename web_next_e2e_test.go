@@ -1,11 +1,12 @@
 package main
 
-// 新界面的双账号验收，由 Go 测试带着跑：服务端和假模型都在这个测试里起（httptest，不连真实的模型和数据库），
+// 主站的验收，由 Go 测试带着跑：服务端和假模型都在这个测试里起（httptest，不连真实的模型和数据库），
 // 浏览器那一头是 web-next/scripts/verify/web-next-e2e.mjs——几个账号注册登录、互发消息、断网再连、图片、
-// 机器人、群聊、和旧界面同时在线、伪装播放、思考伪装·最高档、插件门面，桌面和手机都截图。
+// 机器人、群聊、伪装播放、思考伪装·最高档、插件门面、通知、个人设置；旧界面下线以后的收尾（根路径直接是新界面、
+// 装过旧界面的浏览器怎么升级上来）；五套皮肤。桌面和手机都截图。
 //
-// 默认不跑：要本机有 Chrome 或 Edge、装了 web-next 的依赖，一跑就是十几分钟——比 go test 默认的超时（10 分钟）长，
-// 所以要带上 -timeout 30m。剩下的时间不够跑完的话，这个测试会直接跳过并说明原因，不白等十分钟。
+// 默认不跑：要本机有 Chrome 或 Edge、装了 web-next 的依赖，一跑就是十四五分钟——比 go test 默认的超时（10 分钟）长，
+// 所以要带上 -timeout 30m。剩下的时间不够跑完的话，这个测试会直接跳过并说明原因，不白等。
 //
 //	CHATNOGPT_E2E_NEXT=1 go test -timeout 30m -run TestWebNextEndToEnd .
 //
@@ -126,12 +127,12 @@ func seedSidebarSample(t *testing.T, ts *httptest.Server) string {
 
 func TestWebNextEndToEnd(t *testing.T) {
 	if os.Getenv("CHATNOGPT_E2E_NEXT") == "" {
-		t.Skip("默认不跑：设了 CHATNOGPT_E2E_NEXT=1 才跑（要本机有无头浏览器，要十几分钟）")
+		t.Skip("默认不跑：设了 CHATNOGPT_E2E_NEXT=1 才跑（要本机有无头浏览器，要十四五分钟）")
 	}
-	// 脚本整套要跑十几分钟。go test 默认 10 分钟就超时，超时是整个测试进程崩掉（一大篇协程现场），看不出是超时。
+	// 脚本整套要十四五分钟。go test 默认 10 分钟就超时，超时是整个测试进程崩掉（一大篇协程现场），看不出是超时。
 	// 剩下的时间不够的话直接跳过，让人带上 -timeout
-	if dl, ok := t.Deadline(); ok && time.Until(dl) < 20*time.Minute {
-		t.Skipf("离 go test 的超时只剩 %s，不够跑完这个脚本（要十几分钟）：加上 -timeout 30m", time.Until(dl).Round(time.Minute))
+	if dl, ok := t.Deadline(); ok && time.Until(dl) < 25*time.Minute {
+		t.Skipf("离 go test 的超时只剩 %s，不够跑完这个脚本（要十四五分钟）：加上 -timeout 30m", time.Until(dl).Round(time.Minute))
 	}
 	script := filepath.Join(webNextSrcDir, "scripts", "verify", "web-next-e2e.mjs")
 	if _, err := os.Stat(script); err != nil {
@@ -147,7 +148,6 @@ func TestWebNextEndToEnd(t *testing.T) {
 	fake := newE2EFakeLLM(t)
 	st := testStore(t)
 	srv := newServerWithLLM(st, staticLLMSettings(&llmConfig{BaseURL: fake.URL + "/v1", Model: "fake-model-id", DisplayName: "GLM-5.3（演示）"}))
-	srv.ui, srv.uiPreview = uiNext, true
 	ts := httptest.NewServer(buildMux(srv))
 	t.Cleanup(ts.Close)
 	seed := seedSidebarSample(t, ts)
@@ -157,7 +157,7 @@ func TestWebNextEndToEnd(t *testing.T) {
 	if shots == "" {
 		shots = filepath.Join(os.TempDir(), "chatnogpt-e2e-next")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, node, script)
 	cmd.Env = append(os.Environ(), "BASE="+ts.URL, "SEED_TOKEN="+seed, "SHOTS="+shots, "LOG="+filepath.Join(shots, "e2e.log"))
@@ -174,10 +174,10 @@ func TestWebNextEndToEnd(t *testing.T) {
 				lines = append(lines, line)
 			}
 		}
-		t.Fatalf("新界面的双账号验收没通过：%v\n%s\n（截图和完整的输出在 %s）", err, strings.Join(lines, "\n"), shots)
+		t.Fatalf("主站的验收没通过：%v\n%s\n（截图和完整的输出在 %s）", err, strings.Join(lines, "\n"), shots)
 	}
 	if i := strings.LastIndex(report, "\n==== "); i >= 0 {
-		t.Logf("双账号验收通过：%s", strings.TrimSpace(report[i:]))
+		t.Logf("验收通过：%s", strings.TrimSpace(report[i:]))
 	}
 	t.Logf("截图在 %s", shots)
 }
