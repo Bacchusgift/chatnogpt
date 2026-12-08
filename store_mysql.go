@@ -1724,9 +1724,10 @@ func (s *dbStore) BotByName(name string) (*Bot, bool) {
 }
 
 // SpeakerByRef 找 kind=speaker、属于 plugin、对应插件对象 ref 的对话方。
+// 已删除的也算数：补建入口要靠它分辨「这个对话方被创建者删过，不该复活」。
 func (s *dbStore) SpeakerByRef(plugin, ref string) (*Bot, bool) {
 	b, err := scanBot(s.db.QueryRow(`SELECT `+botCols+` FROM bots b JOIN users u ON u.id=b.id
-		WHERE b.deleted_at=0 AND b.kind=? AND b.plugin=? AND b.ref=? LIMIT 1`, BotKindSpeaker, plugin, ref))
+		WHERE b.kind=? AND b.plugin=? AND b.ref=? LIMIT 1`, BotKindSpeaker, plugin, ref))
 	if err != nil {
 		return nil, false
 	}
