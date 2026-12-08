@@ -1,11 +1,11 @@
 {
   "name": "chatnogpt-web-next",
   "base": "/next/",
-  "version": "2.8.1+e1cac764bade",
+  "version": "2.8.2+7ee0344b6f99",
   "sources": {
     "index.html": "ff442bd9a9dbb79ca3f853bdd995db70dad194a9e2c4a15a841e2c0f5550cee1",
-    "package-lock.json": "4fe8b7140c137699328a0d430130b7f5448bc1cacef47e099bdd224e07ebc57f",
-    "package.json": "2ed297690a735a3ae33fd91b1a661e94fdb487cdb971b75b311ffbb28b698dd0",
+    "package-lock.json": "9627a407260b806e5600a03a501a61474324a440a504c8db27b40ce503b61c1a",
+    "package.json": "71d035a5d9e89a5762d36b58ab5fa2cfd4511319acf55882e24a20c753e39a71",
     "public/icons/apple-touch-icon.png": "0763a1819037d37ca05d92d3e04a91d1c487a8cb81f6e6825eea3f1fa68aec6b",
     "public/icons/icon-192.png": "e18b529c40bd69b0faf9777cf62a0d8b3a333c4c0e1072a89a275c55b532dc9d",
     "public/icons/icon-512.png": "38d0af798828a229733b60c82879de3a227daa8448120a50ff9f6294b4ba262f",
@@ -167,9 +167,9 @@
     "assets/dayjs.min-CYIZXYt0.js": "2f91c8337821314a3d3fe9d99e08dce6af0c04c642fd4f03b55fa1d155927404",
     "assets/dayjs.min-CYIZXYt0.js.br": "974f73384f82c86e1c2f8092bdb95e3734fd52ecbb9e3143598785b1ad7c77c8",
     "assets/dayjs.min-CYIZXYt0.js.gz": "0faeadc1a7e290dc6182bb4e73be7ee767381acefa85e12feec507d7456c8dd2",
-    "assets/index-Cv8s5pUc.js": "15c2bf9eb4e436aa9bd7c9f9f0354856f3bfa5f523064a07bc983165b127ae6a",
-    "assets/index-Cv8s5pUc.js.br": "063ca53869c9a9e5100a790be04d51a6081ffb5e7d7a320667d5e6f3f13af200",
-    "assets/index-Cv8s5pUc.js.gz": "baa969db5c9940ce42cdc1385c40510b73d131ea00d96b6b195c149e63184b18",
+    "assets/index-DVDIXnDe.js": "f20a2ae70ecd142cdb3bdd61308ae423d87db1f561b6f5fa94cf34b45d8b6e47",
+    "assets/index-DVDIXnDe.js.br": "b4655017d7329f11a0f5c48949072311c3e357a82738f8433879f527d26b3f78",
+    "assets/index-DVDIXnDe.js.gz": "aa4a441d7a6301deb8d567d45236c25405faf586f1eecdeca4984240b92fd563",
     "assets/index-Da3P9I-T.css": "05083b60aa9e03a22d511ca1ab5831641cebe07349eae711e673b14d7fab7a10",
     "assets/index-Da3P9I-T.css.br": "7a055b3228a0cffaa8058dd7c50c5c1a26ae0bdc237f9e26ee2f5c61363283c9",
     "assets/index-Da3P9I-T.css.gz": "819be27b8f52d700748c3aee553e695bb68e18497613e4bbd0d54c8a3eb1f439",
@@ -289,9 +289,9 @@
     "assets/who-BUgvkLtF.js": "e5e89a9daa3eb076d28b67099bd6b967ccfd68e3edc2c078196e7f80de43349b",
     "assets/who-BUgvkLtF.js.br": "8db15a04edeadda8f2b113720d93e9b9e40665e9a22862ec1508fa36e67d6515",
     "assets/who-BUgvkLtF.js.gz": "4afa8911e4f2e0b5a05d913f2dd3fb520a3f9d2ce89b99ede4e9b32813076af5",
-    "index.html": "3db63816c059caa1434842fc3b97681beb4d5b571cdfa15b99fe0b6348070461",
-    "index.html.br": "7f2528562c34900c299fa7260f248ce411bdaa7adf5186191b6987bca4a77824",
-    "index.html.gz": "76934f1d3730b307dd8650b9bce3eaceb9577d3597ffab32d27179e07e7f66af",
+    "index.html": "6ed57ddcc6dfd73cae7b950678f18fecdbfe655a5720b0df5d775f8e3eeb6cd2",
+    "index.html.br": "7d0d8f211162b201f4d65a0a0f91d107637cb35c9f9d276495a9cfd7cec1c936",
+    "index.html.gz": "e129b8f6953e7f948e5712abd9fc4b1da2d4151c48dfbf514caed0955c67132c",
     "samples/hotpot.svg": "c47e5bcaa06a6947c574c0655bae257a5c7f50fb6b9550e9ec99770543123f45",
     "samples/hotpot.svg.br": "f01337e1853affd28d1b5b06e4cf1c83d04b7198ba3909dc356c0c0ca9cdd852",
     "samples/hotpot.svg.gz": "bbd544d913b6ca5f7ed05e563639d133cf1b1c2860652d415eb93aa2bd1a6490",
@@ -304,8 +304,8 @@
     "samples/sunrise.svg": "c34425a26d058eedfa26e7a80d0aee39379aa589182b3844e77a432414278851",
     "samples/sunrise.svg.br": "1b4fc697c3baff9c950a92194a2368cb81af68337503b8e24752953a10939f35",
     "samples/sunrise.svg.gz": "e2a64309993c85c362f8b3010efb05253ab4c23ba2ae0a756950e2d769047cf2",
-    "sw.js": "20f5b740d65336ca3fe8c3b5d17c7ef6c055779795eb09400b1848237ce302a4",
-    "sw.js.br": "4d319a04fd46f540be5a0c23aeb7651c98935a470b0c636bcecf45478757e914",
-    "sw.js.gz": "e214b83783d0b62bf871271f4e03f52a8e66fb1c7255a91aef246d01ae328e46"
+    "sw.js": "ad676db133bd30c374a3a6887a30302001097e83003d7bedbc7ff48bc39122c4",
+    "sw.js.br": "912ace9b192aa7fd07d443f63820ee8e3547da7e8757b6d66222bf383dd64f02",
+    "sw.js.gz": "64381870763cf3b58d90e7b4b70e28ff0fa37a33f81ede98fa1a665f57a9b86f"
   }
 }
