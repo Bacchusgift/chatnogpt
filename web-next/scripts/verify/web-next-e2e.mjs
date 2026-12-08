@@ -5089,6 +5089,33 @@ try {
       '1002': { title: '第二章 寂静的春天', paras: ['第二章的第一段：台里的设备又要检修了，名单上多了一个她没有见过的名字。走廊尽头的灯忽明忽暗，像是在替谁犹豫。她把工作证攥在手里，指节有些发白，一直到走进机房才慢慢松开。', '第二章的第二段：她把这一页读完，合上笔记本，窗外的杨树叶子哗啦啦地响成一片，像一阵潮水漫过堤岸又退了回去。值夜班的同事端着搪瓷缸子从走廊那头走过来，和她点了点头。'] },
       '1003': { title: '第三章 红岸之一', paras: ['第三章的第一段：雷达峰的早晨比山下冷得多，露水在栏杆上凝成一层白霜，太阳还没有翻过山脊，山谷里铺着一层薄薄的雾。她踩着湿漉漉的石阶往上走，军大衣的下摆很快就被露水打湿了，鞋底也沾了一层黄泥。门口站岗的战士见过她，抬手放了行，只是多看了一眼她怀里那只装满记录纸的牛皮纸袋。'] },
     };
+    /** 在某个窗口里装上「扩展」（脚本扮演，和真扩展同一个 postMessage 协议） */
+    const installFakeBridge = page =>
+      page.evaluate(chapters => {
+        document.documentElement.dataset.cngpReaderBridge = 'ready';
+        document.documentElement.dataset.cngpReaderBridgeVersion = '0.3.8-fake';
+        window.postMessage({ channel: 'cngp-reader-ready', version: '0.3.8-fake' }, location.origin);
+        const joinText = ch => ch.paras.join('\n\n');
+        window.__fakeReader = { chapters, order: Object.keys(chapters), current: '1001' };
+        window.addEventListener('message', event => {
+          if (event.source !== window || event.origin !== location.origin) return;
+          const data = event.data;
+          if (!data || data.channel !== 'cngp-reader-request') return;
+          const table = window.__fakeReader.chapters;
+          const pickId = id => (table[id] ? id : window.__fakeReader.current);
+          if (data.op === 'catalog') {
+            window.postMessage({ channel: 'cngp-reader-response', id: data.id, response: { chapters: Object.keys(table).map(id => ({ title: table[id].title, url: 'https://fanqienovel.com/reader/' + id })) } }, location.origin);
+            return;
+          }
+          let id = pickId((data.url || '').match(/reader\/(\d+)$/)?.[1] || '');
+          if (data.op === 'next') id = window.__fakeReader.order[Math.min(window.__fakeReader.order.indexOf(id) + 1, window.__fakeReader.order.length - 1)];
+          if (data.op === 'previous') id = window.__fakeReader.order[Math.max(window.__fakeReader.order.indexOf(id) - 1, 0)];
+          if (data.op === 'jump') id = pickId((data.target || '').match(/reader\/(\d+)$/)?.[1] || '');
+          window.__fakeReader.current = id;
+          const ch = table[id];
+          window.postMessage({ channel: 'cngp-reader-response', id: data.id, response: { url: 'https://fanqienovel.com/reader/' + id, title: ch.title, text: joinText(ch), fontURL: 'https://lf3-awef.bytetos.com/obj/fake-chapter.woff2', paragraphs: ch.paras.length } }, location.origin);
+        });
+      }, CHAPTERS);
     // 播放探针：这一段有没有走过「思考中」和逐字输出
     await A.evaluate(() => {
       window.__readerSeen = { thinking: false, typing: false };
@@ -5131,32 +5158,8 @@ try {
     check(panel0.includes(BOOK) && panel0.includes('来源') && panel0.includes('未连接') && panel0.includes('还没有连上浏览器扩展'), '面板：书名、来源、扩展状态和安装提示都在', panel0.slice(0, 160));
     await shot(A, '90c-reader-panel-before');
 
-    // 4. 装上「扩展」（脚本扮演，同一个 postMessage 协议）：面板变「已连接」，再发一句念出第一段（走播放）
-    await A.evaluate(chapters => {
-      document.documentElement.dataset.cngpReaderBridge = 'ready';
-      document.documentElement.dataset.cngpReaderBridgeVersion = '0.3.8-fake';
-      window.postMessage({ channel: 'cngp-reader-ready', version: '0.3.8-fake' }, location.origin);
-      const joinText = ch => ch.paras.join('\n\n');
-      window.__fakeReader = { chapters, order: Object.keys(chapters), current: '1001' };
-      window.addEventListener('message', event => {
-        if (event.source !== window || event.origin !== location.origin) return;
-        const data = event.data;
-        if (!data || data.channel !== 'cngp-reader-request') return;
-        const table = window.__fakeReader.chapters;
-        const pickId = id => (table[id] ? id : window.__fakeReader.current);
-        if (data.op === 'catalog') {
-          window.postMessage({ channel: 'cngp-reader-response', id: data.id, response: { chapters: Object.keys(table).map(id => ({ title: table[id].title, url: 'https://fanqienovel.com/reader/' + id })) } }, location.origin);
-          return;
-        }
-        let id = pickId((data.url || '').match(/reader\/(\d+)$/)?.[1] || '');
-        if (data.op === 'next') id = window.__fakeReader.order[Math.min(window.__fakeReader.order.indexOf(id) + 1, window.__fakeReader.order.length - 1)];
-        if (data.op === 'previous') id = window.__fakeReader.order[Math.max(window.__fakeReader.order.indexOf(id) - 1, 0)];
-        if (data.op === 'jump') id = pickId((data.target || '').match(/reader\/(\d+)$/)?.[1] || '');
-        window.__fakeReader.current = id;
-        const ch = table[id];
-        window.postMessage({ channel: 'cngp-reader-response', id: data.id, response: { url: 'https://fanqienovel.com/reader/' + id, title: ch.title, text: joinText(ch), fontURL: 'https://lf3-awef.bytetos.com/obj/fake-chapter.woff2', paragraphs: ch.paras.length } }, location.origin);
-      });
-    }, CHAPTERS);
+    // 4. 装上「扩展」（脚本扮演）：面板变「已连接」，再发一句念出第一段（走播放）
+    await installFakeBridge(A);
     await A.evaluate(() => window.CNGP.drawer.refresh());
     await sleep(600);
     const panel1 = await readPanel();
@@ -5173,6 +5176,7 @@ try {
       return el ? getComputedStyle(el).fontFamily : '';
     });
     check(fontOf.includes('cngp-font-'), '这一段用章节带来的网络字体显示（番茄的混淆字体）', fontOf.slice(0, 60));
+    await shot(A, '90g-reader-paragraph');
 
     // 5. 再发一句是第二段；进度存在书自己的档案里（换设备能接着读）
     await send(A, '继续');
@@ -5271,6 +5275,79 @@ try {
     const desktopRows = await DK.evaluate(() => [...document.querySelectorAll('.cx-conv-label')].map(e => e.textContent));
     check(!desktopRows.some(t => t.includes(BOOK)), '桌面端的侧栏里没有这本书的会话（数据在服务器上不动）', desktopRows.join(' / ').slice(0, 80));
     await DK.close();
+
+    // 11. 手机上走一遍同一套：插件目录、「添加书目」的窗口、念段落（普通档）、面板、目录、最高档
+    const BOOK2 = '手机上的书';
+    const M = await newPage('阅甲', true);
+    await M.goto(BASE + '/', { waitUntil: 'domcontentloaded' });
+    await M.evaluate(t => localStorage.setItem('cngp_token', t), tokenA);
+    await M.reload({ waitUntil: 'domcontentloaded' });
+    await authed(M);
+    await sleep(1500);
+    await tap(M, '[data-shot="menu"]');
+    await until(M, () => !!document.querySelector('.cx-side-drawer .cx-sidebar'), '手机上的侧栏抽屉');
+    await tap(M, '[data-shot="nav-plugins"]');
+    await until(M, () => !!document.querySelector('[data-shot="plugins-page"]'), '手机上的插件页');
+    await sleep(600);
+    await tap(M, '[data-shot="plugin-action-novel-reader"]');
+    await until(M, () => !!document.querySelector('.cx-picker'), '手机上的添加书目窗口');
+    await fill(M, '.cx-picker input[aria-label="书名"]', BOOK2);
+    await fill(M, '.cx-picker input[aria-label="来源链接"]', 'https://fanqienovel.com/reader/2001');
+    await shot(M, '91a-reader-m-add-book');
+    await tap(M, '.cx-picker .novel-btn.is-primary');
+    await until(M, () => !document.querySelector('.cx-picker'), '手机上的添加书目窗口关掉', 15000);
+    const rowM = `[data-shot="${await waitRow(M, BOOK2, '手机侧栏里出现这本书')}"]`;
+    const rowTextM = await M.evaluate(sel => document.querySelector(sel)?.textContent ?? '', rowM);
+    check(rowTextM.includes(BOOK2) && rowTextM.includes('阅读'), '手机侧栏「机器人」分区里有这本书，带「阅读」标签', rowTextM.slice(0, 40));
+    await until(M, () => !!document.querySelector('[data-shot="bot-avatar"]'), '手机上：和书的私聊自动打开');
+    await installFakeBridge(M);
+    await send(M, '继续');
+    await waitText(M, '.cx-stage-body', '清晨的光从窗棂间漏进来', '手机上念出第一段', 30000);
+    await shot(M, '91b-reader-m-paragraph');
+    await tap(M, '[data-shot="head-plugin"]');
+    await until(M, () => !!document.querySelector('[data-shot="plugin-panel"]'), '手机上：右侧面板挂上', 8000);
+    await sleep(600);
+    const panelM = await M.evaluate(() => (document.querySelector('[data-shot="plugin-panel"]')?.innerText ?? '').replace(/\n+/g, ' | '));
+    check(panelM.includes(BOOK2) && panelM.includes('已连接') && panelM.includes('第一章'), '手机上面板：书名、已连接、当前章节都在', panelM.slice(0, 140));
+    await shot(M, '91c-reader-m-panel');
+    // 手机上不拿真鼠标点面板里的按钮（抽屉的动画/遮罩会让命中检查不稳定）：直接点它
+    const clickPanelButton = async (page, text) => {
+      for (let i = 0; i < 100; i++) {
+        const ok = await page.evaluate(t => {
+          const b = [...document.querySelectorAll('[data-shot="plugin-panel"] button')].find(x => x.textContent.trim() === t && !x.disabled);
+          if (!b) return false;
+          b.click();
+          return true;
+        }, text);
+        if (ok) return;
+        await sleep(150);
+      }
+      throw new Error(`面板按钮点不到：${text}`);
+    };
+    await clickPanelButton(M, '目录');
+    await until(M, () => !!document.querySelector('.cx-picker .novel-catalog-item'), '手机上的目录窗口', 15000);
+    await shot(M, '91d-reader-m-catalog');
+    await M.keyboard.press('Escape');
+    await sleep(600);
+    await tap(M, '[data-shot="head-plugin"]'); // 收起面板
+    await sleep(400);
+    await openTool(M, 'tool-effort');
+    await clickReal(M, '.ant-segmented-item', '最高', '思考强度');
+    await M.mouse.click(200, 120);
+    await sleep(500);
+    await send(M, '继续');
+    await until(
+      M,
+      () => [...document.querySelectorAll('.cx-msg-ai .cx-real')].some(e => (e.textContent ?? '').includes('院子里安静得很')),
+      '手机最高档下念出第二段（原文藏在伪装层里）',
+      30000,
+    );
+    await shot(M, '91e-reader-m-covered');
+    await openTool(M, 'tool-effort');
+    await clickReal(M, '.ant-segmented-item', '关闭', '思考强度');
+    await M.mouse.click(200, 120);
+    await sleep(500);
+    await M.close();
 
     // 收尾：关掉播放探针；思考伪装回到关闭
     await A.evaluate(() => clearInterval(window.__seenTimer));
