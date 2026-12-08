@@ -6065,7 +6065,7 @@ try {
       document.documentElement.dataset.cngpReaderBridge = 'ready';
       document.documentElement.dataset.cngpReaderBridgeVersion = '0.3.8-fake';
       window.postMessage({ channel: 'cngp-reader-ready', version: '0.3.8-fake' }, location.origin);
-      const text = '夜里风大，台里的灯一盏一盏熄下去，只剩机房那一排还亮着。她把外套裹紧了些，沿着熟悉的水泥台阶往上走，心里想的仍是白天没有算完的那一组数据。';
+      const text = '夜里风大，台里的灯一盏一盏熄下去，只剩机房那一排还亮着。她把外套裹紧了些，沿着熟悉的水泥台阶往上走，风从山谷里灌上来，把她的头发吹得散乱。值班室的门虚掩着，桌上摊着一叠没有算完的记录纸，铅笔搁在页边，压着一角被风吹起的信笺。她坐下来，把台灯拧亮了一格，心里想的仍是白天没有算完的那一组数据。';
       window.addEventListener('message', event => {
         if (event.source !== window || event.origin !== location.origin) return;
         const data = event.data;
