@@ -17,7 +17,8 @@ function applyBot(bot: Bot) {
 }
 
 /**
- * 取一次名册。站点没有能用的模型（这个人选不到任何模型）时 enabled 是 false。
+ * 取一次名册。enabled 是「能不能建/用普通的 AI 机器人」（站点有没有能用的模型）——
+ * 没有时普通的机器人不给，但对话方（阅读的书）不依赖模型，照样在列表里，侧栏、标签、播放都照常。
  * has_default：站点有没有默认模型——没有的话建机器人时「模型」就得选。
  */
 export async function refreshBots(): Promise<void> {
@@ -25,15 +26,15 @@ export async function refreshBots(): Promise<void> {
   try {
     const d = await api<{ enabled?: boolean; bots: ApiBot[]; model_name?: string; has_default?: boolean }>('/api/bots');
     if (my !== sessionId()) return;
-    if (!d.enabled) {
-      app.set({ bots: [], botsEnabled: false, hasDefaultModel: false });
-      return;
-    }
     const modelName = d.model_name || '本地模型';
     const bots = (d.bots ?? []).map(toBot);
     // 已经删掉的机器人留下的那段对话还要能画出来，所以那几条「已删除」的资料留着
     const stubs = app.get().bots.filter(b => b.deleted && !bots.some(x => x.id === b.id));
-    app.set({ bots: [...bots, ...stubs], botsEnabled: true, modelName, hasDefaultModel: !!d.has_default });
+    app.set({
+      bots: [...bots, ...stubs],
+      botsEnabled: !!d.enabled,
+      ...(d.enabled ? { modelName, hasDefaultModel: !!d.has_default } : { hasDefaultModel: false }),
+    });
     notePeople(bots.map(b => ({ id: b.id, nickname: b.name, isBot: true, avatar: b.avatar, isTeam: b.isPublic })));
   } catch {
     // 网络不好：下一处用到名册的地方再取
