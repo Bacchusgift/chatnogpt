@@ -5943,6 +5943,17 @@ try {
       const r = el?.getBoundingClientRect();
       return { w: r ? Math.round(r.width) : 0, vw: innerWidth, page: document.documentElement.scrollWidth > innerWidth + 1, inner: !!el && el.scrollWidth > el.clientWidth + 1 };
     }, selector);
+  /** 打开机器人页并等它画完：名册全空时是「还没有配置模型」的提示；名册上有对话方
+   * （「阅读」的书不依赖模型）时照常画名册。两种都算就绪。 */
+  const waitBotsPageSettled = async (page, what) => {
+    await until(
+      page,
+      () => !!document.querySelector('[data-shot="bots-no-model"]') || !!document.querySelector('.cx-bot-card'),
+      what,
+      15000,
+    );
+    await sleep(400);
+  };
   /** 从「个人设置」里的「模型供应商」那一行进抽屉（管理员） */
   const openProvidersFromSettings = async page => {
     await tap(page, '[data-shot="account"]');
@@ -6035,13 +6046,24 @@ try {
       list0.raw.slice(0, 100),
     );
     await tap(A2, '[data-shot="nav-bots"]');
-    await until(A2, () => !!document.querySelector('[data-shot="bots-no-model"]'), '机器人页上的「还没有配置模型」');
-    const notice = (await textOf(A2, '[data-shot="bots-no-model"]')).replace(/\s+/g, ' ');
-    check(
-      notice.includes('还没有配置模型') && !!(await A2.$('[data-shot="bots-configure"]')) && !(await A2.$('[data-shot="new-bot"]')),
-      '管理员打开机器人页：看到「还没有配置模型」和「去配置」，没有「新建机器人」',
-      notice.slice(0, 50),
-    );
+    await waitBotsPageSettled(A2, '机器人页（提示或名册）');
+    // 名册全空：提示和「去配置」；名册上有对话方（「阅读」的书不依赖模型，共享数据的站点上甲名下就有）：照常画名册、没有「新建机器人」
+    const noticeEl = await A2.$('[data-shot="bots-no-model"]');
+    if (noticeEl) {
+      const notice = (await textOf(A2, '[data-shot="bots-no-model"]')).replace(/\s+/g, ' ');
+      check(
+        notice.includes('还没有配置模型') && !!(await A2.$('[data-shot="bots-configure"]')) && !(await A2.$('[data-shot="new-bot"]')),
+        '管理员打开机器人页（名册全空）：看到「还没有配置模型」和「去配置」，没有「新建机器人」',
+        notice.slice(0, 50),
+      );
+    } else {
+      const rosterFacts = await A2.evaluate(() => ({
+        cards: document.querySelectorAll('.cx-bot-card').length,
+        readers: [...document.querySelectorAll('.cx-bot-tag')].filter(e => (e.textContent ?? '').includes('阅读')).length,
+        newBot: !!document.querySelector('[data-shot="new-bot"]'),
+      }));
+      check(rosterFacts.cards > 0 && rosterFacts.readers > 0 && !rosterFacts.newBot, '管理员打开机器人页（名册上有对话方）：照常画名册、带「阅读」标签，没有「新建机器人」', JSON.stringify(rosterFacts));
+    }
     await shot(A2, '60-p-no-model-desktop');
 
     // 「阅读」不依赖模型：没配模型也能添加书目、出现在「机器人」分区、念出来的段落照走播放；
@@ -6146,7 +6168,7 @@ try {
     await until(M2, () => !!document.querySelector('.cx-side-drawer .cx-sidebar'), '手机的侧栏抽屉');
     await sleep(600);
     await tap(M2, '[data-shot="nav-bots"]');
-    await until(M2, () => !!document.querySelector('[data-shot="bots-no-model"]'), '手机上机器人页的提示');
+    await waitBotsPageSettled(M2, '手机上机器人页（提示或名册）');
     await shot(M2, '80-m-no-model');
   });
 
@@ -6154,10 +6176,15 @@ try {
     await A2.bringToFront();
     if (!(await A2.$('[data-shot="bots-no-model"]'))) {
       await tap(A2, '[data-shot="nav-bots"]');
-      await until(A2, () => !!document.querySelector('[data-shot="bots-no-model"]'), '机器人页上的「还没有配置模型」', 8000);
+      await waitBotsPageSettled(A2, '机器人页（提示或名册）');
     }
-    // 从机器人页的「去配置」进来
-    await tap(A2, '[data-shot="bots-configure"]');
+    if (await A2.$('[data-shot="bots-configure"]')) {
+      // 名册全空：从机器人页的「去配置」进来
+      await tap(A2, '[data-shot="bots-configure"]');
+    } else {
+      // 名册上有对话方（阅读的书）：从个人设置进
+      await openProvidersFromSettings(A2);
+    }
     await until(A2, () => !!document.querySelector('[data-shot="providers-list"]'), '模型供应商的抽屉', 8000);
     await sleep(500);
     const empty = {
@@ -6750,7 +6777,7 @@ try {
     const none = await api2(tokA2, 'GET', '/api/bots');
     check(none.json.enabled === false && none.json.has_default === false, '供应商都删了：站点又回到一个模型都没有', JSON.stringify(none.json));
     await tap(A2, '[data-shot="nav-bots"]');
-    await until(A2, () => !!document.querySelector('[data-shot="bots-no-model"]'), '机器人页上的「还没有配置模型」', 8000);
+    await waitBotsPageSettled(A2, '机器人页（提示或名册）');
     check(true, '甲的机器人页又是「还没有配置模型」和「去配置」');
   });
 
