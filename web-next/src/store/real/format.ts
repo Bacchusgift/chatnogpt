@@ -20,6 +20,8 @@ export interface ApiMessage {
   reply_to?: string;
   /** 发送者已经注销（读历史时服务端现查的） */
   sender_deactivated?: boolean;
+  /** 这段正文用哪个网络字体显示（对话方念混淆字体的章节时才有） */
+  font_url?: string;
   /** 聚合好的表情回应（读历史时才有） */
   reactions?: { msg_id?: string; emoji: string; user_id?: string; nickname: string }[];
 }
@@ -80,6 +82,10 @@ export interface ApiBot {
   model_name?: string;
   persona?: string;
   created_at?: number;
+  /** 类别：'' = 普通机器人；'speaker' = 插件提供的对话方（带 plugin / ref） */
+  kind?: string;
+  plugin?: string;
+  ref?: string;
   /** 以下三项只给创建者：自带的模型，和它还在不在供应商的名单里 */
   provider_id?: string;
   model?: string;
@@ -147,6 +153,12 @@ export interface ApiPlugin {
   /** 前端脚本的地址：只有启用着才给 */
   script?: string;
   download?: string;
+  /** 详情页上的动作按钮（基座只渲染，点击发 cngp:plugin-action） */
+  action?: { label: string };
+  /** 这个插件提供的对话方在界面上带的中性小标签文案 */
+  speaker_tag?: string;
+  /** 要装浏览器扩展才能用：桌面端不显示、脚本不注入 */
+  browser_only?: boolean;
 }
 
 // ---------- 变成界面的形状 ----------
@@ -184,6 +196,7 @@ export function toMsg(m: ApiMessage): Msg {
     image: m.image_id ? { src: '', w: imageSize(m.image_id)?.w ?? 4, h: imageSize(m.image_id)?.h ?? 3, alt: '聊天图片', imageId: m.image_id } : undefined,
     ts: m.ts,
     replyTo: m.reply_to || undefined,
+    fontUrl: m.font_url || undefined,
     reactions: toReactions(m.reactions),
     senderDeactivated: !!m.sender_deactivated,
     clientMsgId: m.client_msg_id || undefined,
@@ -202,6 +215,9 @@ export function toBot(b: ApiBot): Bot {
     isPublic: !!b.public,
     model: b.model_name || '本地模型',
     ownerId: b.owner_id,
+    // 类别：'speaker' = 插件提供的对话方（带它属于哪个插件、对应插件存储里的哪个对象）
+    kind: b.kind || undefined,
+    plugin: b.plugin || undefined,
     // 供应商 id 和真正的模型名只有创建者拿得到（别人拿到的资料里没有这两项）
     providerId: b.provider_id || undefined,
     modelId: b.model || undefined,

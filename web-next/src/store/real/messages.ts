@@ -17,6 +17,8 @@ import { notifyIncoming } from './notify';
 import { toast } from '../../lib/toast';
 import { app, listAppend, listPatch, noteListEdit, notePeople, patchConv, sessionId, viewing, uniq, OK, FAIL, findMsg } from './state';
 import { RECALLED, toMsg, type ApiMessage } from './format';
+import { convDetailOf } from './conversations';
+import { emit } from '../../compat/cngp';
 import type { Conv, Gate, HistoryState, Msg } from '../types';
 
 const PAGE = 200;
@@ -612,6 +614,9 @@ export async function sendMessage(text: string): Promise<Gate> {
       ...(now.attachment === att ? { attachment: null } : {}),
       ...(now.replyTo === replyTo ? { replyTo: null } : {}),
     });
+    // 告诉插件「用户在某个会话里发了一句话」（通用事件，cngp:sent；detail 带会话 id、会话详情、文本）。
+    // 「阅读」插件靠它决定念下一段还是翻章。发成功了才发；图片-only 的那条不带文本
+    emit('sent', { convId, conv: convDetailOf(convId), text: trimmed });
     // 新建的会话：打开它（消息已经在里面了）
     if (fresh && targetId) await openFresh(convId, targetId);
     return OK;
@@ -635,6 +640,7 @@ export async function sendQuoteReply(convId: string, msgId: string, text: string
   if (!content) return FAIL('');
   try {
     await dispatch(convId, { content, image_id: '', client_msg_id: newClientId(), reply_to: msgId });
+    emit('sent', { convId, conv: convDetailOf(convId), text: content });
     return OK;
   } catch (e) {
     toast.error(errMsg(e, '没有发出去'));

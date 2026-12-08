@@ -33,15 +33,14 @@
   margin-top: 20px;
 }
 .cx-modal-title-main {
-  font-size: 16px;
+  font-size: var(--cngp-fs-body);
   font-weight: 600;
   line-height: 24px;
-  letter-spacing: -0.2px;
   color: var(--cngp-t1);
 }
 .cx-modal-title-sub {
   margin-top: 2px;
-  font-size: 14px;
+  font-size: var(--cngp-fs-ui);
   line-height: 20px;
   color: var(--cngp-t3);
 }
@@ -59,12 +58,12 @@
   margin-bottom: 18px;
 }
 .cx-form .ant-form-item-label > label {
-  font-size: 14px;
+  font-size: var(--cngp-fs-ui);
   color: var(--cngp-t2);
 }
 .cx-form .ant-form-item-extra {
   margin-top: 5px;
-  font-size: 12px;
+  font-size: var(--cngp-fs-caption);
   color: var(--cngp-t3);
 }
 .cx-form-divider.ant-divider {
@@ -87,7 +86,7 @@
   background: rgba(255, 255, 255, 0.05);
 }
 .cx-search-input.ant-input-affix-wrapper > input.ant-input {
-  font-size: 16px;
+  font-size: var(--cngp-fs-body);
 }
 .cx-pick {
   max-height: min(60vh, 476px);
@@ -97,9 +96,8 @@
 }
 .cx-pick-group {
   padding: 8px 10px 4px;
-  font-size: 12px;
+  font-size: var(--cngp-fs-caption);
   font-weight: 500;
-  letter-spacing: 0.04em;
   color: var(--cngp-t3);
 }
 .cx-pick-row {
@@ -130,15 +128,15 @@
 .cx-pick-name {
   display: flex;
   align-items: center;
-  font-size: 14px;
+  font-size: var(--cngp-fs-ui);
   color: var(--cngp-t1);
 }
 .cx-pick-sub {
-  font-size: 12px;
+  font-size: var(--cngp-fs-caption);
   color: var(--cngp-t3);
 }
 .cx-pick-go {
-  font-size: 16px;
+  font-size: var(--cngp-fs-body);
   color: var(--cngp-t3);
   opacity: 0;
   transition: opacity 0.15s ease-out;
@@ -169,7 +167,7 @@
   padding: 2px 8px 2px 2px;
   border: 0;
   border-radius: 999px;
-  font-size: 14px;
+  font-size: var(--cngp-fs-ui);
   color: var(--cngp-t1);
   background: rgba(255, 255, 255, 0.09);
 }
@@ -187,15 +185,15 @@
 .cx-opt-name {
   display: flex;
   align-items: center;
-  font-size: 14px;
+  font-size: var(--cngp-fs-ui);
   color: var(--cngp-t1);
 }
 .cx-opt-sub {
-  font-size: 12px;
+  font-size: var(--cngp-fs-caption);
   color: var(--cngp-t3);
 }
 .cx-opt-raw {
-  font-size: 14px;
+  font-size: var(--cngp-fs-ui);
   color: var(--cngp-t3);
 }
 .cx-modes.ant-segmented {
@@ -203,7 +201,7 @@
 }
 .cx-modes.ant-segmented .ant-segmented-item {
   padding-inline: 4px;
-  font-size: 14px;
+  font-size: var(--cngp-fs-ui);
 }
 
 /* ================= 机器人资料（新建弹窗和对话右侧的面板共用） ================= */
@@ -219,22 +217,22 @@
   gap: 4px;
 }
 .cx-field-label {
-  font-size: 14px;
+  font-size: var(--cngp-fs-ui);
   color: var(--cngp-t2);
 }
 .cx-field-label em {
   margin-left: 6px;
   font-style: normal;
-  font-size: 12px;
+  font-size: var(--cngp-fs-caption);
   color: var(--cngp-t3);
 }
 .cx-field-desc {
-  font-size: 12px;
+  font-size: var(--cngp-fs-caption);
   line-height: 1.65;
   color: var(--cngp-t3);
 }
 .cx-field-error {
-  font-size: 12px;
+  font-size: var(--cngp-fs-caption);
   color: #f6a6a6;
 }
 /* 选一个形象：十二枚插画风格的预设头像，一行六个、两行，把所在面板的宽度填满——
@@ -273,13 +271,13 @@
   padding: 10px 12px;
   border-radius: 12px;
   background: rgba(255, 255, 255, 0.04);
-  font-size: 12px;
+  font-size: var(--cngp-fs-caption);
   line-height: 1.7;
   color: var(--cngp-t2);
 }
 /* 表单末尾的一句说明（不是一个控件）：它在群里的样子 */
 .cx-form-note {
-  font-size: 12px;
+  font-size: var(--cngp-fs-caption);
   line-height: 1.7;
   color: var(--cngp-t3);
 }
@@ -299,7 +297,7 @@
   padding: 4px 11px;
   border: 1px solid var(--cngp-line-strong);
   border-radius: 8px;
-  font-size: 14px;
+  font-size: var(--cngp-fs-ui);
   color: var(--cngp-t1);
 }
 
@@ -344,18 +342,18 @@
   align-items: center;
   justify-content: center;
   margin-top: 6px;
-  font-size: 20px;
+  font-size: var(--cngp-fs-title);
   font-weight: 600;
   letter-spacing: -0.3px;
   color: var(--cngp-t1);
 }
 .cx-bot-profile-bio {
-  font-size: 14px;
+  font-size: var(--cngp-fs-ui);
   line-height: 1.65;
   color: var(--cngp-t2);
 }
 .cx-bot-profile-owner {
-  font-size: 12px;
+  font-size: var(--cngp-fs-caption);
   color: var(--cngp-t3);
 }
 .cx-bot-panel-foot {
@@ -372,11 +370,11 @@
   gap: 3px;
 }
 .cx-bot-fact-label {
-  font-size: 12px;
+  font-size: var(--cngp-fs-caption);
   color: var(--cngp-t3);
 }
 .cx-bot-fact-value {
-  font-size: 14px;
+  font-size: var(--cngp-fs-ui);
   line-height: 1.65;
   color: var(--cngp-t1);
 }
@@ -421,16 +419,16 @@
 .cx-member-name {
   display: flex;
   align-items: center;
-  font-size: 14px;
+  font-size: var(--cngp-fs-ui);
   color: var(--cngp-t1);
 }
 .cx-member-mark {
   margin-left: 6px;
-  font-size: 12px;
+  font-size: var(--cngp-fs-caption);
   color: var(--cngp-t3);
 }
 .cx-member-sub {
-  font-size: 12px;
+  font-size: var(--cngp-fs-caption);
   color: var(--cngp-t3);
 }
 .cx-member-remove.ant-btn {
@@ -451,13 +449,12 @@
 .cx-member-empty {
   display: block;
   margin-top: 8px;
-  font-size: 12px;
+  font-size: var(--cngp-fs-caption);
 }
 .cx-label {
   margin-bottom: 10px;
-  font-size: 12px;
+  font-size: var(--cngp-fs-caption);
   font-weight: 500;
-  letter-spacing: 0.04em;
   color: var(--cngp-t3);
 }
 
@@ -487,7 +484,7 @@
   background: transparent;
 }
 .cx-search-bar .ant-input {
-  font-size: 16px;
+  font-size: var(--cngp-fs-body);
 }
 .cx-search-results {
   min-height: 136px;
@@ -498,7 +495,7 @@
 .cx-search-hint {
   padding: 40px 16px;
   text-align: center;
-  font-size: 14px;
+  font-size: var(--cngp-fs-ui);
   color: var(--cngp-t3);
 }
 .cx-search-hit {
@@ -519,7 +516,7 @@
   background: rgba(255, 255, 255, 0.07);
 }
 .cx-search-hit-conv {
-  font-size: 12px;
+  font-size: var(--cngp-fs-caption);
   color: var(--cngp-t3);
 }
 .cx-search-hit-who::before {
@@ -527,7 +524,7 @@
   margin: 0 6px;
 }
 .cx-search-hit-text {
-  font-size: 14px;
+  font-size: var(--cngp-fs-ui);
   color: var(--cngp-t1);
 }
 .cx-search-hit-text mark {
@@ -539,16 +536,17 @@
 /* 思考伪装开着：结果里不显示命中的那一句，那一行只写多久以前 */
 .cx-search-note {
   padding: 8px 12px 4px;
-  font-size: 12px;
+  font-size: var(--cngp-fs-caption);
   color: var(--cngp-t3);
 }
 .cx-search-hit-text.is-time {
-  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  font-size: var(--cngp-fs-caption);
   color: var(--cngp-t2);
 }
 .cx-search-hit-go {
   margin-left: 10px;
-  font-size: 12px;
+  font-size: var(--cngp-fs-ui);
   color: var(--cngp-t3);
 }
 .cx-search-foot {
@@ -556,7 +554,7 @@
   gap: 16px;
   padding: 8px 16px;
   border-top: 1px solid var(--cngp-line);
-  font-size: 12px;
+  font-size: var(--cngp-fs-caption);
   color: var(--cngp-t3);
 }
 .cx-search-foot kbd {
@@ -565,7 +563,7 @@
   border: 1px solid var(--cngp-line-strong);
   border-radius: 8px;
   font-family: inherit;
-  font-size: 12px;
+  font-size: var(--cngp-fs-caption);
 }
 .cx-search-count {
   margin-left: auto;
@@ -585,11 +583,11 @@
   flex-direction: column;
 }
 .cx-setting-name {
-  font-size: 14px;
+  font-size: var(--cngp-fs-ui);
   color: var(--cngp-t1);
 }
 .cx-setting-desc {
-  font-size: 12px;
+  font-size: var(--cngp-fs-caption);
   color: var(--cngp-t3);
 }
 .cx-setting-slider {
@@ -599,7 +597,7 @@
 .cx-setting-value {
   width: 40px;
   text-align: center;
-  font-size: 12px;
+  font-size: var(--cngp-fs-caption);
   color: var(--cngp-t2);
 }
 .cx-archive-row {
@@ -610,7 +608,7 @@
 }
 .cx-archive-name {
   flex: 1;
-  font-size: 14px;
+  font-size: var(--cngp-fs-ui);
   color: var(--cngp-t2);
 }
 
@@ -634,13 +632,13 @@
 }
 .cx-page-head h1 {
   margin: 4px 0 2px;
-  font-size: 20px;
+  font-size: var(--cngp-fs-title);
   font-weight: 600;
   letter-spacing: -0.3px;
 }
 .cx-page-head p {
   margin: 0;
-  font-size: 14px;
+  font-size: var(--cngp-fs-ui);
   color: var(--cngp-t3);
 }
 .cx-page-head > .ant-btn:last-child {
@@ -688,9 +686,8 @@
   align-items: baseline;
   gap: 8px;
   margin: 0 0 12px 6px;
-  font-size: 12px;
+  font-size: var(--cngp-fs-caption);
   font-weight: 500;
-  letter-spacing: 0.04em;
   color: var(--cngp-t3);
 }
 .cx-roster-count {
@@ -755,7 +752,7 @@
   display: flex;
   align-items: center;
   gap: 4px;
-  font-size: 16px;
+  font-size: var(--cngp-fs-body);
   font-weight: 600;
   color: var(--cngp-t1);
 }
@@ -768,7 +765,7 @@
   -webkit-line-clamp: 2;
   overflow: hidden;
   min-height: 44px;
-  font-size: 14px;
+  font-size: var(--cngp-fs-ui);
   line-height: 1.6;
   color: var(--cngp-t2);
 }
@@ -779,7 +776,7 @@
   margin-top: auto;
   padding-top: 12px;
   border-top: 1px solid var(--cngp-line);
-  font-size: 12px;
+  font-size: var(--cngp-fs-caption);
   color: var(--cngp-t3);
 }
 .cx-bot-card-last.is-unread {
@@ -793,7 +790,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 12px;
+  font-size: var(--cngp-fs-caption);
   color: var(--cngp-t3);
 }
 /* 它背后用的模型：一个描边小胶囊，只有名字 */
@@ -803,7 +800,7 @@
   padding: 0 7px;
   border: 1px solid var(--cngp-line-strong);
   border-radius: 999px;
-  font-size: 12px;
+  font-size: var(--cngp-fs-caption);
   line-height: 18px;
   color: var(--cngp-t3);
   white-space: nowrap;
@@ -831,7 +828,7 @@
   padding: 20px;
   border: 1px dashed var(--cngp-line-strong);
   border-radius: 20px;
-  font-size: 14px;
+  font-size: var(--cngp-fs-ui);
   line-height: 1.7;
   color: var(--cngp-t3);
   text-align: center;
@@ -840,7 +837,7 @@
   display: inline-flex;
   align-items: center;
   gap: 10px;
-  font-size: 16px;
+  font-size: var(--cngp-fs-body);
   font-weight: 600;
 }
 .cx-plugin-icon {
@@ -856,19 +853,14 @@
 }
 .cx-plugin-desc {
   margin: 0 0 8px;
-  font-size: 14px;
+  font-size: var(--cngp-fs-ui);
   line-height: 1.65;
   color: var(--cngp-t2);
 }
-/* 在新界面里暂时不能用的插件（升级中）：卡片压暗一点，多一行说明 */
-.cx-plugin-card.is-upgrading.ant-card {
-  opacity: 0.72;
-}
-.cx-plugin-upgrading {
+/* 详情页的动作按钮（Meta 里的 Action，比如「添加书目」）。
+   字号随按钮走（主题里小按钮已是 var(--cngp-fs-ui)），说明文字见下面的 .cx-plugin-note */
+.cx-plugin-action {
   margin: 0 0 10px;
-  font-size: 12.5px;
-  line-height: 1.6;
-  color: var(--cngp-t3);
 }
 .cx-plugin-note a {
   color: var(--cngp-t2);
@@ -880,7 +872,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 2px;
-  font-size: 12px;
+  font-size: var(--cngp-fs-caption);
   color: var(--cngp-t3);
 }
 .cx-plugin-modes-label {
@@ -888,20 +880,20 @@
 }
 .cx-plugin-detail.ant-collapse > .ant-collapse-item > .ant-collapse-header {
   padding: 8px 0 !important;
-  font-size: 14px;
+  font-size: var(--cngp-fs-ui);
   color: var(--cngp-t3) !important;
 }
 .cx-plugin-detail.ant-collapse .ant-collapse-content-box {
   padding: 4px 0 0 !important;
 }
 .cx-steps .ant-steps-item-title {
-  font-size: 14px;
+  font-size: var(--cngp-fs-ui);
   line-height: 1.6;
   color: var(--cngp-t2);
 }
 .cx-plugin-note {
   margin: 8px 0 0;
-  font-size: 12px;
+  font-size: var(--cngp-fs-caption);
   line-height: 1.65;
   color: var(--cngp-t3);
 }
@@ -920,7 +912,7 @@
     padding: 4px 16px 20px;
   }
   .cx-bot-profile-name {
-    font-size: 20px;
+    font-size: var(--cngp-fs-title);
   }
   .cx-modal .ant-modal-content {
     padding: 18px 16px 14px;
@@ -952,13 +944,13 @@
   flex-direction: column;
 }
 .cx-prov-title-main {
-  font-size: 16px;
+  font-size: var(--cngp-fs-body);
   font-weight: 600;
   color: var(--cngp-t1);
 }
 .cx-prov-title-sub {
   margin-top: 2px;
-  font-size: 12px;
+  font-size: var(--cngp-fs-caption);
   font-weight: 400;
   color: var(--cngp-t3);
 }
@@ -983,17 +975,17 @@
   background: rgba(255, 255, 255, 0.04);
 }
 .cx-prov-summary-label {
-  font-size: 12px;
+  font-size: var(--cngp-fs-caption);
   color: var(--cngp-t3);
 }
 .cx-prov-summary-value {
-  font-size: 14px;
+  font-size: var(--cngp-fs-ui);
   font-weight: 600;
   color: var(--cngp-t1);
 }
 .cx-prov-summary-note {
   margin-left: 6px;
-  font-size: 12px;
+  font-size: var(--cngp-fs-caption);
   font-weight: 400;
   color: var(--cngp-t3);
 }
@@ -1024,7 +1016,7 @@
   min-width: 0;
 }
 .cx-prov-card-name {
-  font-size: 15px;
+  font-size: var(--cngp-fs-body);
   font-weight: 600;
   color: var(--cngp-t1);
 }
@@ -1043,7 +1035,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 14px;
-  font-size: 12px;
+  font-size: var(--cngp-fs-caption);
   color: var(--cngp-t3);
 }
 .cx-prov-url,
@@ -1075,13 +1067,13 @@
   background: var(--cngp-accent-soft);
 }
 .cx-prov-model-name {
-  font-size: 13px;
+  font-size: var(--cngp-fs-ui);
   color: var(--cngp-t1);
 }
 .cx-prov-model-id {
   flex: 1;
   min-width: 0;
-  font-size: 12px;
+  font-size: var(--cngp-fs-caption);
   color: var(--cngp-t3);
 }
 /* 「设为默认」：鼠标停到这一行才出来（触屏上一直在） */
@@ -1096,13 +1088,13 @@
   opacity: 1;
 }
 .cx-prov-models-empty {
-  font-size: 12px;
+  font-size: var(--cngp-fs-caption);
   color: var(--cngp-t3);
 }
 /* 「测试连接」「获取模型」的结果：就写在那一行下面 */
 .cx-prov-probe {
   margin-top: 4px;
-  font-size: 12px;
+  font-size: var(--cngp-fs-caption);
   line-height: 1.6;
   word-break: break-word;
   color: var(--cngp-t2);
@@ -1121,14 +1113,14 @@
   border-radius: 14px;
 }
 .cx-prov-builtin-name {
-  font-size: 13px;
+  font-size: var(--cngp-fs-ui);
   color: var(--cngp-t2);
 }
 .cx-prov-empty {
   padding: 24px 20px;
   border: 1px dashed var(--cngp-line-strong);
   border-radius: 16px;
-  font-size: 14px;
+  font-size: var(--cngp-fs-ui);
   line-height: 1.7;
   color: var(--cngp-t3);
   text-align: center;
@@ -1183,7 +1175,7 @@
 .cx-prov-model-grid.is-head {
   min-height: 24px;
   padding: 0 6px;
-  font-size: 12px;
+  font-size: var(--cngp-fs-caption);
   background: none;
   color: var(--cngp-t3);
 }
@@ -1192,7 +1184,8 @@
 }
 .cx-prov-model-grid .cx-prov-model-id {
   flex: none;
-  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  font-size: var(--cngp-fs-caption);
   color: var(--cngp-t1);
 }
 /* 「高级」：折叠着的 */
@@ -1203,7 +1196,7 @@
 }
 .cx-prov-advanced.ant-collapse > .ant-collapse-item > .ant-collapse-header {
   padding: 8px 14px;
-  font-size: 13px;
+  font-size: var(--cngp-fs-ui);
   color: var(--cngp-t2);
 }
 .cx-prov-advanced.ant-collapse > .ant-collapse-item > .ant-collapse-content > .ant-collapse-content-box {
@@ -1239,7 +1232,7 @@
   border: 1px solid rgba(246, 166, 166, 0.32);
   border-radius: 12px;
   background: rgba(246, 166, 166, 0.07);
-  font-size: 12px;
+  font-size: var(--cngp-fs-caption);
   line-height: 1.6;
   color: #f6c9c9;
 }
@@ -1269,13 +1262,13 @@
   background: transparent;
 }
 .cx-roster-notice-title {
-  font-size: 18px;
+  font-size: var(--cngp-fs-title);
   font-weight: 600;
   color: var(--cngp-t1);
 }
 .cx-roster-notice p {
   margin: 0;
-  font-size: 14px;
+  font-size: var(--cngp-fs-ui);
   line-height: 1.7;
   color: var(--cngp-t3);
 }

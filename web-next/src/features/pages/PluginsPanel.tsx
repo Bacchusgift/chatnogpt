@@ -3,49 +3,47 @@ import { ArrowLeftOutlined } from '@ant-design/icons';
 import type { PluginMeta } from '../../store/types';
 import { app, openView, togglePlugin } from '../../store/app';
 
-const cls = (...parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join(' ');
-
-/** 在新界面里暂时不能用的插件，卡片上怎么说（插件名 → 那一句） */
-const UPGRADING_NOTE: Record<string, string> = {
-  'novel-reader': '阅读功能升级中：这一版在新界面里先不能用，以后以「阅读」插件的形式回来。',
-};
-
 function PluginCard({ plugin }: { plugin: PluginMeta }) {
   const steps = plugin.detail.filter(d => d.type === 'step').map(d => d.text);
   const notes = plugin.detail.filter(d => d.type === 'note').map(d => d.text);
+  // 详情页的动作按钮（Meta 里的 Action，比如「添加书目」）：基座只渲染，点了发 cngp:plugin-action
+  // （detail 带插件名），做什么由插件的脚本决定。插件没启用时点不了——它的脚本根本不在页面上。
+  const fire = () => window.dispatchEvent(new CustomEvent('cngp:plugin-action', { detail: { plugin: plugin.name } }));
   return (
     <Card
-      hoverable={!plugin.upgrading}
-      className={cls('cx-plugin-card', plugin.upgrading && 'is-upgrading')}
+      hoverable
+      className="cx-plugin-card"
       data-shot={'plugin-' + plugin.name}
       title={
         <span className="cx-plugin-title">
           <span className="cx-plugin-icon" aria-hidden>{plugin.icon}</span>
           {plugin.title}
-          {plugin.upgrading ? <Tag variant="filled" className="cx-mini-tag">升级中</Tag> : null}
+          {plugin.browserOnly ? <Tag variant="filled" className="cx-mini-tag">需浏览器扩展</Tag> : null}
         </span>
       }
       extra={
         <Switch
           size="small"
           checked={plugin.enabled}
-          disabled={!!plugin.upgrading}
           onChange={() => togglePlugin(plugin.name)}
           aria-label={'启用' + plugin.title}
         />
       }
     >
       <p className="cx-plugin-desc">{plugin.desc}</p>
-      {plugin.upgrading ? (
-        // 这个插件没有走门面，直接读写以前旧界面的内部（已经删掉了），这里没法原样跑。以后另做一个走门面的新插件
-        <p className="cx-plugin-upgrading">{UPGRADING_NOTE[plugin.name] || '正在按新界面重做，这一版先不能用。'}</p>
-      ) : null}
-      {plugin.modes?.length && !plugin.upgrading ? (
+      {plugin.modes?.length ? (
         <div className="cx-plugin-modes">
           <span className="cx-plugin-modes-label">对话模式</span>
           {plugin.modes.map(m => (
             <Tag key={m.id} variant="filled" className="cx-mini-tag">{m.label}</Tag>
           ))}
+        </div>
+      ) : null}
+      {plugin.action ? (
+        <div className="cx-plugin-action">
+          <Button size="small" data-shot={'plugin-action-' + plugin.name} disabled={!plugin.enabled} onClick={fire}>
+            {plugin.action.label}
+          </Button>
         </div>
       ) : null}
       {plugin.detail.length ? (

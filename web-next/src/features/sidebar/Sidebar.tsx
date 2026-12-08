@@ -9,7 +9,9 @@ import { Conversations } from '@ant-design/x';
 import {
   app, createProject, isBotChat, moveConversation, openConversation, openView, setArchived, togglePin, toggleProjectOpen,
 } from '../../store/app';
+import { isSpeakerChat } from '../../store/real/conversations';
 import { who } from '../../store/who';
+import { isDesktop } from '../../lib/desktop';
 import type { Conv, Msg } from '../../store/types';
 import { ACCENTS } from '../../theme/tokens';
 import { NOTHING_YET, lastLineOf, lastMessageOf } from '../chat/lastLine';
@@ -159,8 +161,10 @@ export function SidebarBody({ inDrawer = false }: { inDrawer?: boolean }) {
   // 每一组里面按最后一条消息的时间排（和服务端同一个规矩：新的在前；一样新的保持服务端给的先后）。
   // 顺序只照服务端给的话，页面 5 秒才取一次列表：新会话刚发了第一句，那一行要等下一轮才从底下跳到最上面，
   // 跳的那一下还会把它右边的菜单带走。现在自己消息的回声一到（那一行就有了「上一条」），它马上排上去。
+  // 桌面端装不了浏览器扩展：对话方（插件的）的会话一起藏起来，服务器上的数据不动。
   const groups = useMemo(() => {
-    const live = convs.filter(c => !c.archived);
+    const hideSpeakers = isDesktop();
+    const live = convs.filter(c => !c.archived && !(hideSpeakers && isSpeakerChat(c)));
     const byRecency = (list: Conv[]) => [...list].sort((a, b) => (b.lastMsg?.ts ?? 0) - (a.lastMsg?.ts ?? 0));
     return {
       botChats: byRecency(live.filter(c => isBotChat(c))),
@@ -169,7 +173,7 @@ export function SidebarBody({ inDrawer = false }: { inDrawer?: boolean }) {
       loose: byRecency(live.filter(c => c.kind !== 'room' && !c.pinned && !c.projectId && !isBotChat(c))),
       // 置顶了的不再在它的项目里重复出现（一段会话在列表里只出现一次）
       byProject: Object.fromEntries(projects.map(p => [p.id, byRecency(live.filter(c => c.projectId === p.id && !c.pinned))])),
-      archived: convs.filter(c => c.archived),
+      archived: convs.filter(c => c.archived && !(hideSpeakers && isSpeakerChat(c))),
     };
   }, [convs, projects, bots]);
 

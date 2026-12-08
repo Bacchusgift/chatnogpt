@@ -142,10 +142,11 @@ func (s *dbStore) SetSetting(name, value string) error {
 
 func (s *dbStore) CountAccounts() (accounts, bots int) {
 	var a, b int
-	// 账号数不含已注销；封禁的照算。机器人数不含已删除的
+	// 账号数不含已注销；封禁的照算。机器人数不含已删除的，也只数普通机器人
+	// （kind 为空；「阅读」那些对话方 kind=speaker，不算——概览口径，机主定的）
 	_ = s.db.QueryRow(`SELECT
 		(SELECT COUNT(*) FROM users WHERE COALESCE(is_bot,0)=0 AND COALESCE(deactivated_at,0)=0),
-		(SELECT COUNT(*) FROM bots WHERE deleted_at=0)`).Scan(&a, &b)
+		(SELECT COUNT(*) FROM bots WHERE deleted_at=0 AND COALESCE(kind,'')='')`).Scan(&a, &b)
 	return a, b
 }
 

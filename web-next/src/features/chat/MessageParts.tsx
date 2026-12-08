@@ -157,12 +157,27 @@ export function Torch() {
 // ---------- 名字、已思考、引用、图片 ----------
 
 /**
+ * 发送者旁边的那枚描边标签：普通机器人写「机器人」；对话方（插件的）写插件给的中性文案（「阅读」）。
+ * 文案是现查的（名册 + 插件目录都在状态里），用一个小组件包着，谁要用谁挂。
+ */
+export function SpeakerTagInline({ senderId }: { senderId: string }) {
+  const text = app.use(s => {
+    const b = s.bots.find(x => x.id === senderId);
+    if (!b || b.kind !== 'speaker') return '机器人';
+    return s.plugins.find(p => p.name === b.plugin)?.speakerTag || '插件';
+  });
+  return <Tag variant="outlined" className="cx-bot-tag">{text}</Tag>;
+}
+
+/**
  * 一条消息上面那一行：名字（群里带颜色）、机器人的描边标签、时间（悬停才出现）、「已思考 N 秒」。
  * 同一个人连着说话时名字只出现一次：muted 为真时只剩「已思考 N 秒」。
  */
 export function NameRow({
-  nickname, isBot, stamp, thoughtSec, color, muted,
+  senderId, nickname, isBot, stamp, thoughtSec, color, muted,
 }: {
+  /** 谁说的（标签文案按发送者查） */
+  senderId?: string;
   nickname: string;
   isBot?: boolean;
   /** 什么时候发的，HH:mm */
@@ -178,7 +193,7 @@ export function NameRow({
       {muted ? null : (
         <>
           <span className="cx-name-text" style={color ? { color } : undefined}>{nickname}</span>
-          {isBot ? <Tag variant="outlined" className="cx-bot-tag">机器人</Tag> : null}
+          {isBot && senderId ? <SpeakerTagInline senderId={senderId} /> : null}
           {stamp ? <span className="cx-stamp cngp-tabular">{stamp}</span> : null}
         </>
       )}

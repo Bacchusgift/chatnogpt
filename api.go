@@ -470,24 +470,29 @@ func (s *server) handleProjectSub(w http.ResponseWriter, r *http.Request) {
 
 // pluginMeta 目录条目从注册表 Meta 派生（基座不再手写插件清单）。
 type pluginMeta struct {
-	Name      string                  `json:"name"`
-	Title     string                  `json:"title"`
-	Desc      string                  `json:"desc"`
-	Icon      string                  `json:"icon,omitempty"`
-	Download  string                  `json:"download,omitempty"`
-	Script    string                  `json:"script,omitempty"`
-	Detail    []pluginbase.DetailItem `json:"detail,omitempty"`
-	RoomModes []pluginbase.RoomMode   `json:"room_modes,omitempty"`
+	Name        string                  `json:"name"`
+	Title       string                  `json:"title"`
+	Desc        string                  `json:"desc"`
+	Icon        string                  `json:"icon,omitempty"`
+	Download    string                  `json:"download,omitempty"`
+	Script      string                  `json:"script,omitempty"`
+	Detail      []pluginbase.DetailItem `json:"detail,omitempty"`
+	RoomModes   []pluginbase.RoomMode   `json:"room_modes,omitempty"`
+	Action      *pluginbase.MetaAction  `json:"action,omitempty"`
+	SpeakerTag  string                  `json:"speaker_tag,omitempty"`
+	BrowserOnly bool                    `json:"browser_only,omitempty"`
 }
 
 // pluginCatalog 已登记插件目录，全部由注册表 Meta 派生。
 func pluginCatalog() []pluginMeta {
 	out := []pluginMeta{}
 	for _, p := range pluginbase.All() {
+		m := p.Meta()
 		out = append(out, pluginMeta{
-			Name: p.Meta().Name, Title: p.Meta().Title, Desc: p.Meta().Desc,
-			Icon: p.Meta().Icon, Download: p.Meta().Download, Script: p.Meta().Script,
-			Detail: p.Meta().Detail, RoomModes: p.Meta().RoomModes,
+			Name: m.Name, Title: m.Title, Desc: m.Desc,
+			Icon: m.Icon, Download: m.Download, Script: m.Script,
+			Detail: m.Detail, RoomModes: m.RoomModes,
+			Action: m.Action, SpeakerTag: m.SpeakerTag, BrowserOnly: m.BrowserOnly,
 		})
 	}
 	return out
@@ -544,6 +549,7 @@ func (s *server) handlePlugins(w http.ResponseWriter, r *http.Request) {
 			"name": p.Name, "title": p.Title, "desc": p.Desc, "icon": p.Icon,
 			"enabled": !disabled[p.Name], "download": p.Download,
 			"script": script, "detail": p.Detail, "room_modes": p.RoomModes,
+			"action": p.Action, "speaker_tag": p.SpeakerTag, "browser_only": p.BrowserOnly,
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"plugins": out})
@@ -698,7 +704,7 @@ func (s *server) handleConvSub(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		// 与 WS 通道同源：落库 → 广播 → 机器人接话
-		m, err := s.deliverMessage(convID, u.ID, u.Nickname, content, req.ClientMsgID, req.ImageID, req.ReplyTo)
+		m, err := s.deliverMessage(convID, u.ID, u.Nickname, content, req.ClientMsgID, req.ImageID, req.ReplyTo, "")
 		if err != nil {
 			writeErr(w, statusOf(err), err)
 			return

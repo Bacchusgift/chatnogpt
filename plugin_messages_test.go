@@ -44,7 +44,7 @@ func TestPluginMessagesCallback(t *testing.T) {
 	if err != nil {
 		t.Fatalf("add m3 (bot): %v", err)
 	}
-	m4, err := st.AddMessageWithImage(room.ID, u2.ID, "回调乙", "引用着谜面问一句", "", "", m2.ID)
+	m4, err := st.AddMessageWithImage(room.ID, u2.ID, "回调乙", "引用着谜面问一句", "", "", m2.ID, "")
 	if err != nil {
 		t.Fatalf("add m4 (reply): %v", err)
 	}

@@ -5,6 +5,7 @@ package pluginbase
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"sync"
 )
@@ -18,6 +19,12 @@ type DetailItem struct {
 // RoomMode 插件贡献的群聊对话模式（创建房间时可选）。
 type RoomMode struct {
 	ID    string `json:"id"`
+	Label string `json:"label"`
+}
+
+// MetaAction 插件详情页上的一个动作按钮（比如「添加书目」）。基座只负责渲染按钮，
+// 点击时发 cngp:plugin-action 事件（detail 带插件名），做什么由插件的脚本决定。
+type MetaAction struct {
 	Label string `json:"label"`
 }
 
@@ -48,6 +55,12 @@ type Meta struct {
 	// 类型见 sitedef.go）。后台照声明自动生成界面；不声明的插件在后台只有启用 / 停用。
 	Settings   []SettingItem `json:"settings,omitempty"`
 	AssetSlots []AssetSlot   `json:"assets,omitempty"`
+	// Action 可选：详情页上的一个动作按钮。基座渲染按钮，点击发 cngp:plugin-action 事件。
+	Action *MetaAction `json:"action,omitempty"`
+	// SpeakerTag 可选：这个插件提供的对话方（见下方 EnsureSpeaker）在界面上带的中性小标签文案，比如「阅读」。
+	SpeakerTag string `json:"speaker_tag,omitempty"`
+	// BrowserOnly 可选：要装浏览器扩展才能用。桌面端里目录不显示这个插件、脚本也不注入。
+	BrowserOnly bool `json:"browser_only,omitempty"`
 }
 
 // Gate 基座门禁：已完成鉴权与按用户启用检查的处理器包装。
@@ -99,4 +112,38 @@ func WithUser(ctx context.Context, userID string) context.Context {
 func UserIDFrom(ctx context.Context) string {
 	v, _ := ctx.Value(ctxKey{}).(string)
 	return v
+}
+
+// ---- 对话方：插件提供的虚拟说话者（见 web-next/MIGRATION.md 4.1 的「虚拟对话方」）----
+
+// SpeakerBackend 基座实现的对话方登记能力。基座不认识任何具体插件：它只知道
+// 「一个对话方属于哪个插件、对应插件存储里的哪个对象」。
+type SpeakerBackend interface {
+	// EnsureSpeaker 找到（没有就建）一个对话方：属于 plugin、对应插件存储里的 ref、
+	// 显示名 name，只有 owner 用得到。返回它的账号 id。
+	EnsureSpeaker(ownerID, plugin, ref, name string) (string, error)
+}
+
+var (
+	speakerMu      sync.Mutex
+	speakerBackend SpeakerBackend
+)
+
+// RegisterSpeakerBackend 基座启动时登记一次（实现方是服务端）。
+func RegisterSpeakerBackend(b SpeakerBackend) {
+	speakerMu.Lock()
+	defer speakerMu.Unlock()
+	speakerBackend = b
+}
+
+// EnsureSpeaker 插件侧的入口：给插件存储里的对象 ref 找（建）一个对话方。
+// 老数据里没有对话方的对象，插件第一次碰到时调这一下补建。
+func EnsureSpeaker(ownerID, plugin, ref, name string) (string, error) {
+	speakerMu.Lock()
+	b := speakerBackend
+	speakerMu.Unlock()
+	if b == nil {
+		return "", errors.New("对话方登记还没就绪")
+	}
+	return b.EnsureSpeaker(ownerID, plugin, ref, name)
 }

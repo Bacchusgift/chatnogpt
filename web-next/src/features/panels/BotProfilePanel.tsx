@@ -26,6 +26,9 @@ export function BotProfilePanel({ isMobile }: { isMobile: boolean }) {
   const bot = app.use(s => (conv?.kind === 'dm' && conv.peerId ? s.bots.find(b => b.id === conv.peerId) : undefined));
   const me = app.use(s => s.me);
   const { message } = AntApp.useApp();
+  // 基座自己的「机器人设置」只管普通机器人。对话方（插件的）右边那一块是插件登记的面板
+  // （CNGP.drawer.setPanel），这里对它不显示。
+  const isSpeaker = bot?.kind === 'speaker';
 
   const mine = !!bot && bot.ownerId === me.id;
   const editable = mine && !bot?.deleted;
@@ -83,7 +86,7 @@ export function BotProfilePanel({ isMobile }: { isMobile: boolean }) {
 
   return (
     <Drawer
-      open={open && !!bot}
+      open={open && !!bot && !isSpeaker}
       getContainer={false}
       mask={isMobile ? { blur: true } : false}
       push={false}

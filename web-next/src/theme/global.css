@@ -48,6 +48,22 @@
   --cngp-t2: rgba(236, 238, 242, 0.78);
   --cngp-t3: rgba(236, 238, 242, 0.62);
   --cngp-t4: rgba(236, 238, 242, 0.38);
+
+  /*
+   * 字号五档（和 tokens.ts 的 fontSize 一一对应；v2.8.1 起全站文字只用这几档）：
+   *   caption 12 说明——时间戳、徽标、计数、次要说明，可看可不看（对比度 ≥3:1，现状实测 ≥4.3:1）；
+   *   ui      14 界面正文——可点击的行、按钮、菜单项、表单、要读的说明（≥4.5:1）；
+   *   body    16 消息正文、弹窗标题、卡片主名；
+   *   title   20 页面 / 面板大标题（保留 -0.3px 的紧字距，见各处）；
+   *   hero    28 欢迎问候语（保留 -0.4px）。
+   * 手机（≤767px）说明档和界面档整体大一号，见本文件末尾的媒体查询。
+   * 图标的 font-size 不走这套（那是图标尺寸，不是文字排印）。
+   */
+  --cngp-fs-caption: 12px;
+  --cngp-fs-ui: 14px;
+  --cngp-fs-body: 16px;
+  --cngp-fs-title: 20px;
+  --cngp-fs-hero: 28px;
   --cngp-accent: #5b8cff;
   --cngp-accent-soft: rgba(91, 140, 255, 0.14);
   --cngp-accent-line: rgba(91, 140, 255, 0.42);
@@ -99,7 +115,7 @@ body {
   background: var(--cngp-n1);
   color: var(--cngp-t1);
   font-family: var(--cngp-font);
-  font-size: 14px;
+  font-size: var(--cngp-fs-ui);
   line-height: 1.6;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
@@ -139,6 +155,15 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* 手机（≤767px）：说明档和界面档整体大一号，消息正文及以上不动。
+   头像、按钮这些由 antd token 定的字号不受影响（它们走 tokens.ts 的数字）。 */
+@media (max-width: 767px) {
+  :root {
+    --cngp-fs-caption: 13px;
+    --cngp-fs-ui: 15px;
+  }
 }
 
 /* ---------- 动画关键帧：只动 transform 和 opacity ---------- */

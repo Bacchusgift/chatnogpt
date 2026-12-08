@@ -244,13 +244,13 @@ export const PLUGINS: PluginMeta[] = [
     ],
   },
   {
-    // 新界面里先停：标「升级中」，开关点不了（和正式界面一致）
-    name: 'novel-reader', title: '小说阅读', icon: '📖', enabled: true, upgrading: true,
-    desc: '自定义阅读模型：番茄小说链接续读、TXT 上传阅读、章节透视',
+    // 设计稿（假数据）里的「阅读」：走门面的新插件，详情页有动作按钮
+    name: 'novel-reader', title: '阅读', icon: '📖', enabled: true,
+    desc: '把你在番茄 / 晋江登录态下打开的章节，像聊天一样一段一段读给你听（需要浏览器扩展）',
+    action: { label: '添加书目' },
     detail: [
-      { type: 'step', text: '在侧栏「插件」里启用后，模型菜单里可以添加阅读模型。' },
-      { type: 'step', text: '填写小说链接或上传 UTF-8 编码的 TXT（最多 2 MB）。' },
-      { type: 'step', text: '向它发送消息即可按约 800 字一段继续阅读；也可以安装浏览器扩展读取整章。' },
+      { type: 'step', text: '安装浏览器扩展后，在浏览器里打开想读的章节页。' },
+      { type: 'step', text: '和书聊天：每发一句，它念出当前章节的下一段；「下一章」「上一章」「目录」翻章。' },
     ],
   },
 ];

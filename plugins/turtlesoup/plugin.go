@@ -29,7 +29,7 @@ const (
 	Name       = "turtle-soup"
 	Title      = "海龟汤"
 	Desc       = "群聊海龟汤推理：主持人出题，玩家提问，快捷回复「是 / 不是 / 是也不是 / 无关」"
-	FrontendJS = "/plugins/turtle-soup/soup.js?v=2.3.10.5"
+	FrontendJS = "/plugins/turtle-soup/soup.js?v=2.3.10.6"
 )
 
 // WithUser / userIDFrom 为 pluginbase 统一身份契约的薄封装（保留以兼容既有调用）。
@@ -101,9 +101,11 @@ func (p *Plugin) Meta() pluginbase.Meta {
 		Icon:      "🍲",
 		Script:    FrontendJS,
 		RoomModes: []pluginbase.RoomMode{{ID: "turtle-soup", Label: "海龟汤"}},
-		// 设置项（v2.9.0 后台管理）：选故事本时显示不显示别人上传的（读法见 handleStories）
+		// 设置项（v2.9.0 后台管理）：选故事本时显示不显示别人上传的（读法见 handleStories）。
+		// 默认开——原来的行为就是大家都能看到别人上传的（「上传自己的故事本，别人可以拿它玩」），
+		// 这个开关是让管理员想关的时候能关，不是把原来的行为默认关掉。
 		Settings: []pluginbase.SettingItem{
-			{Key: "show_public_stories", Label: "选故事本时显示别人上传的故事本", Type: "switch", Default: false, Desc: "关上就只看到内置的和自己上传的"},
+			{Key: "show_public_stories", Label: "选故事本时显示别人上传的故事本", Type: "switch", Default: true, Desc: "关上就只看到内置的和自己上传的"},
 		},
 		Detail: []pluginbase.DetailItem{
 			{Type: "step", Text: "开启插件后，左侧「Agent Team」点 + 创建群聊室，对话模式选「海龟汤」；"},
@@ -872,10 +874,13 @@ func (p *Plugin) handleSub(w http.ResponseWriter, r *http.Request) {
 func runes(s string) int { return utf8.RuneCountInString(s) }
 
 // showPublicStories 后台的开关「选故事本时显示别人上传的故事本」（v2.9.0）：
-// 声明见 Meta，存储在站点设置里（按插件分开）；没设置过 = 关（只看内置和自己的）。
+// 声明见 Meta，存储在站点设置里（按插件分开）。默认开（原来的行为就是互相看得到）；
+// 管理员设了「关」才只看内置和自己的。
 func showPublicStories() bool {
-	v, ok := pluginbase.CurrentHooks().GetSetting(Name, "show_public_stories")
-	return ok && v == "1"
+	if v, ok := pluginbase.CurrentHooks().GetSetting(Name, "show_public_stories"); ok && v == "0" {
+		return false
+	}
+	return true
 }
 
 func newID() string {

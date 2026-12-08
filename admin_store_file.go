@@ -169,7 +169,8 @@ func (s *fileStore) CountAccounts() (accounts, bots int) {
 			continue
 		}
 		if u.IsBot {
-			if s.botLiveLocked(u.ID) != nil {
+			// 只数普通机器人（kind 为空）；「阅读」那些对话方不算（概览口径，机主定的）
+			if b := s.botLiveLocked(u.ID); b != nil && !isSpeaker(b) {
 				bots++
 			}
 			continue

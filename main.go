@@ -400,6 +400,10 @@ func (s *server) buildRoutes(mux *http.ServeMux) {
 	s.buildAdminRoutes(mux)
 	mux.HandleFunc("/api/plugins", s.handlePlugins)
 	mux.HandleFunc("/downloads/fanqie-extension.zip", s.handleExtensionZip)
+	// 对话方（插件的虚拟说话者）：创建 / 删除 / 替它发消息，都只有创建者可以
+	pluginbase.RegisterSpeakerBackend(speakerBackend{srv: s})
+	mux.HandleFunc("/api/speakers", s.handleSpeakers)
+	mux.HandleFunc("/api/speakers/", s.handleSpeakerSub)
 	mux.HandleFunc("/api/projects", s.handleProjects)
 	mux.HandleFunc("/api/projects/", s.handleProjectSub)
 

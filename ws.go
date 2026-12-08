@@ -306,9 +306,10 @@ func (h *hub) kickUser(userID string) {
 // deliverMessage 是消息进入会话的唯一入口：WebSocket 发送、REST 发送和机器人发言
 // 都走这里——先落库，再向会话广播 msg 事件，最后交给机器人回复器判断谁该接话
 // （机器人自己发的消息不会再触发任何机器人）。clientMsgID / replyTo 原样回显给
-// 发送方，用来把乐观渲染的那条气泡换成真实消息。
-func (s *server) deliverMessage(convID, senderID, nickname, content, clientMsgID, imageID, replyTo string) (*Message, error) {
-	m, err := s.store.AddMessageWithImage(convID, senderID, nickname, content, clientMsgID, imageID, replyTo)
+// 发送方，用来把乐观渲染的那条气泡换成真实消息。fontURL 是这条消息的正文
+// 要用的网络字体（对话方念混淆字体的章节时才带），随消息存档并广播。
+func (s *server) deliverMessage(convID, senderID, nickname, content, clientMsgID, imageID, replyTo, fontURL string) (*Message, error) {
+	m, err := s.store.AddMessageWithImage(convID, senderID, nickname, content, clientMsgID, imageID, replyTo, fontURL)
 	if err != nil {
 		return nil, err
 	}
@@ -323,6 +324,7 @@ func (s *server) deliverMessage(convID, senderID, nickname, content, clientMsgID
 		"ts":            m.TS,
 		"client_msg_id": clientMsgID,
 		"reply_to":      replyTo,
+		"font_url":      m.FontURL,
 	})
 	s.hub.broadcast(convID, payload, nil)
 	s.typing.clear(convID, senderID) // 消息都发出去了，就不算还在输入
@@ -384,7 +386,7 @@ func (cl *wsClient) handleMessage(raw []byte) {
 			return
 		}
 		// 落库 → 广播 → （可能的话）让机器人接话，和 REST 发送、机器人发言是同一条路
-		_, _ = cl.srv.deliverMessage(cl.convID, cl.userID, cl.nickname, content, ev.ClientMsgID, ev.ImageID, ev.ReplyTo)
+		_, _ = cl.srv.deliverMessage(cl.convID, cl.userID, cl.nickname, content, ev.ClientMsgID, ev.ImageID, ev.ReplyTo, "")
 	case "typing":
 		// 登记一下，侧栏的会话列表才知道这个会话里有人在输入；会话里其他人照旧实时收到这个事件
 		cl.srv.typing.touch(cl.convID, cl.userID, typingTTL)

@@ -1,6 +1,7 @@
 /**
- * 插件门面：原样实现旧界面挂在 window 上的 CNGP（契约见 plugins/README.md，版本仍是 3），
- * 五个游戏插件一行不改就能在新界面里跑。
+ * 插件门面：实现旧界面挂在 window 上的 CNGP（契约见 plugins/README.md），五个游戏插件一行不改就能在新界面里跑。
+ * v4 新增（见 plugins/README.md「对话方」一节）：CNGP.speakers（对话方的登记与代发）、
+ * CNGP.textFont（下一段的正文字体）、插件详情页动作（cngp:plugin-action）、用户发言事件（cngp:sent）。
  *
  * 这里只放「不认 React」的那一半：CNGP 对象本身、事件、操作条的登记表、伪装块、面板登记。
  * 面板和选本窗口的壳子是 React 写的（见 host.tsx），它们到这里来取登记的内容。
@@ -59,6 +60,36 @@ export interface Picker {
   close: () => void;
 }
 
+/** 一个对话方（插件提供的虚拟说话者，比如一本书）。 */
+export interface SpeakerInfo {
+  id: string;
+  name: string;
+  /** 属于哪个插件（目录里的插件名） */
+  plugin?: string;
+  /** 对应插件存储里的对象 id（比如书的 id） */
+  ref?: string;
+}
+
+export interface SpeakerCreateSpec {
+  name: string;
+  /** 属于哪个插件；不传时服务端也照收（通用能力），插件应当传自己的名字 */
+  plugin?: string;
+  /** 插件存储里的对象 id；给了就幂等：同一个对象只配一个对话方 */
+  ref?: string;
+}
+
+/**
+ * 对话方的登记与代发。实现由正式数据那一层交进来（bindSpeakers）：落到服务端的
+ * /api/speakers，say 按顺序替对话方把每段发出去（每段一条消息，发到它和当前用户的
+ * 私聊里，没有就先建），只有创建者用得了。textFont() 先登记的正文字体随下一次 say 一起交上去。
+ */
+export interface SpeakersApi {
+  create(spec: SpeakerCreateSpec): Promise<SpeakerInfo & { conversationId?: string }>;
+  list(): Promise<SpeakerInfo[]>;
+  remove(id: string): Promise<void>;
+  say(id: string, segments: string[]): Promise<void>;
+}
+
 export interface CngpApi {
   version: number;
   api: <T = any>(path: string, opts?: { method?: string; body?: unknown }) => Promise<T>;
@@ -72,6 +103,13 @@ export interface CngpApi {
   roomMode: (mode: { id: string; label: string }) => void;
   drawer: { setPanel: (spec: PanelSpec | null) => void; close: () => void; isOpen: () => boolean; refresh: () => void };
   confirm: (opts: ConfirmOptions) => void;
+  /** 对话方：登记（create / list / remove）与代发（say）。见 plugins/README.md */
+  speakers: SpeakersApi;
+  /**
+   * 接下来有一段文字要用这个网络字体显示（woff2 的 https 地址；null = 清掉）。
+   * 只对下一次 speakers.say 生效：字体地址随那几段消息存档，刷新以后那段字还是用同一个字体。
+   */
+  textFont: (url: string | null) => boolean;
 }
 
 declare global {
@@ -88,6 +126,8 @@ let contextSource: () => Record<string, any> | null = () => null;
 let sendHook: ((convId: string, text: string, replyTo: string) => void) | null = null;
 /** 样式化的确认窗口。由 React 那一半交进来（要用 antd 的 modal 实例） */
 let confirmHook: ((opts: ConfirmOptions) => void) | null = null;
+/** 对话方的登记与代发（落到服务端）。由正式数据那一层交进来 */
+let speakersHook: SpeakersApi | null = null;
 
 export const bindContextSource = (fn: () => Record<string, any> | null) => {
   contextSource = fn;
@@ -97,6 +137,9 @@ export const bindPluginSend = (fn: (convId: string, text: string, replyTo: strin
 };
 export const bindConfirm = (fn: (opts: ConfirmOptions) => void) => {
   confirmHook = fn;
+};
+export const bindSpeakers = (fn: SpeakersApi) => {
+  speakersHook = fn;
 };
 
 // ---------- 事件 ----------
@@ -196,6 +239,32 @@ export const noteLoaded = (name: string) => {
 
 /** 现在该画的插件按钮：只认注入过的插件登记的 */
 export const actionSpecs = (): ActionSpec[] => registry.filter(sp => !sp.plugin || loaded.has(sp.plugin));
+
+// ---------- 对话方的正文字体 ----------
+
+/**
+ * textFont() 登记的字体地址：随下一次 speakers.say 一起交上去（存进那几条消息）。
+ * 校验和宽严都跟服务端一致：https 的 woff2 文件、不带用户信息。
+ */
+const FONT_URL_MAX = 512;
+let pendingFontURL: string | null = null;
+
+export const validFontURL = (raw: string | null): boolean => {
+  if (!raw) return true;
+  if (raw.length > FONT_URL_MAX) return false;
+  try {
+    const u = new URL(raw);
+    return u.protocol === 'https:' && !!u.hostname && !u.username && !u.password && u.pathname.endsWith('.woff2');
+  } catch {
+    return false;
+  }
+};
+
+export const takePendingFontURL = (): string | null => {
+  const v = pendingFontURL;
+  pendingFontURL = null;
+  return v;
+};
 
 // ---------- 伪装块 ----------
 
@@ -324,7 +393,7 @@ export function installCngp(openPicker: (title: string) => Picker) {
   // 插件贡献的群聊模式。脚本还没注入的时候就得有这个数组
   window.cngpRoomModes = window.cngpRoomModes || [];
   window.CNGP = {
-    version: 3,
+    version: 4,
     api: (path, opts) => api(path, opts),
     toast: msg => toast.info(String(msg ?? '')),
     send: (text, opts = {}) => {
@@ -357,6 +426,29 @@ export function installCngp(openPicker: (title: string) => Picker) {
       refresh: () => refreshPanel(),
     },
     confirm: opts => confirmHook?.(opts),
+    speakers: {
+      create: async spec => {
+        if (!speakersHook) throw new Error('对话方功能还没就绪');
+        return speakersHook.create(spec);
+      },
+      list: async () => {
+        if (!speakersHook) throw new Error('对话方功能还没就绪');
+        return speakersHook.list();
+      },
+      remove: async id => {
+        if (!speakersHook) throw new Error('对话方功能还没就绪');
+        await speakersHook.remove(id);
+      },
+      say: async (id, segments) => {
+        if (!speakersHook) throw new Error('对话方功能还没就绪');
+        await speakersHook.say(id, segments);
+      },
+    },
+    textFont: url => {
+      if (!validFontURL(url)) return false;
+      pendingFontURL = url || null;
+      return true;
+    },
   };
   // 旧版把它挂在 CNGP 上；契约里没写，但有的插件可能会去看
   (window.CNGP as unknown as { actionsRegistry: ActionSpec[] }).actionsRegistry = registry;

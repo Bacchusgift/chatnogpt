@@ -57,21 +57,23 @@ function ChatHeader({ isMobile }: { isMobile: boolean }) {
     !!peerId && !!conv &&
     ((s.thinking?.convId === conv.id && s.thinking.senderId === peerId) || !!s.messages[conv.id]?.some(m => m.senderId === peerId && m.typing) || busyIn(s, conv.id, peerId)),
   );
-  // 启用着的插件贡献的群聊模式（建群时选的就是这些）。标着「升级中」的插件不加载，模式也不给。
+  // 启用着的插件贡献的群聊模式（建群时选的就是这些）。
   // 目录是跟着加载来的，先拿它；插件脚本注册进 window.cngpRoomModes 的多出来的几种也一并列入
   const modes = useMemo(() => {
-    const catalog = plugins.filter(p => p.enabled && !p.upgrading).flatMap(p => p.modes ?? []);
+    const catalog = plugins.filter(p => p.enabled).flatMap(p => p.modes ?? []);
     const registered = (typeof window !== 'undefined' && window.cngpRoomModes) || [];
     return [...catalog, ...registered.filter(m => !catalog.some(c => c.id === m.id))];
   }, [plugins]);
   if (!conv) return null;
   const isRoom = conv.kind === 'room';
   const panel = hasPanel(conv);
+  // 对话方（插件的）：基座自己的「机器人设置」对它不显示；右边那一块是插件登记的面板
+  const isSpeaker = bot?.kind === 'speaker';
 
   const item = (key: string, icon: React.ReactNode, label: string, extra: { danger?: boolean } = {}): MenuItem => ({ key, icon, label, ...extra });
   const talk: MenuProps['items'] = bot
     ? [
-        item('profile', <RobotOutlined />, meId === bot.ownerId ? '机器人设置' : '机器人资料'),
+        ...(isSpeaker ? [] : [item('profile', <RobotOutlined />, meId === bot.ownerId ? '机器人设置' : '机器人资料')]),
         item('archive', <InboxOutlined />, '归档这段对话'),
         { type: 'divider' },
         item('delete', <DeleteOutlined />, '删除这段对话', { danger: true }),
@@ -142,10 +144,10 @@ function ChatHeader({ isMobile }: { isMobile: boolean }) {
         {bot ? (
           <button
             type="button"
-            className={cls('cx-bot-head', botPanelOpen && 'is-open')}
-            onClick={() => toggleBotPanel()}
-            aria-label="查看机器人资料与设置"
-            aria-expanded={botPanelOpen}
+            className={cls('cx-bot-head', !isSpeaker && botPanelOpen && 'is-open')}
+            onClick={() => (isSpeaker ? toggleDrawer() : toggleBotPanel())}
+            aria-label={isSpeaker ? '展开插件面板' : '查看机器人资料与设置'}
+            aria-expanded={isSpeaker ? drawerOpen : botPanelOpen}
             data-shot="bot-avatar"
           >
             <BotAvatar avatar={bot.avatar} size={40} live={live} />

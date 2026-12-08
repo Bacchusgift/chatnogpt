@@ -1,787 +1,473 @@
 'use strict';
 
-// 降级守卫：基座过旧（无 CNGP 门面）时静默退出，不影响普通聊天
-if (!window.CNGP || !CNGP.api) { window.__novelDegraded = true; }
+/**
+ * 「阅读」插件的前端（只依赖 window.CNGP 门面，契约见 plugins/README.md）。
+ *
+ * 玩法：每一本书是一个「对话方」（kind=speaker 的机器人账号）。启用插件后，详情页上
+ * 「添加书目」建一本书；它出现在侧栏「机器人」分区里，和它聊天——每发一句，
+ * 它把当前章节的下一段念出来（走基座的播放：思考中 → 已思考 → 逐字输出，最高档下是密文）。
+ * 「下一章」「上一章」「目录」是翻章指令；其余任何话都是「往下读一段」。
+ *
+ * 章节正文来自你浏览器里登录着的番茄 / 晋江页面，由浏览器扩展读出来：
+ * 聊天页这侧发 cngp-reader-request，扩展的 chat.js 转给后台，后台用 cngp-reader-response 回来
+ * （扩展那一侧不改）。能不能连上看 html 上有没有 data-cngp-reader-bridge="ready"。
+ *
+ * 章节内容只放在页面内存里（不写 localStorage）；阅读进度（哪一章、第几段）存在插件
+ * 自己的服务端存储里，换设备也能接着读。念出来的段落就是普通的聊天消息。
+ */
 
-// 浏览器扩展只读取来源网站上当前可阅读的章节。登录凭据始终留在来源网站。
-let novelModels = [];
-let novelSources = {};
-let novelHistory = {};
-let novelChapters = {};
-let novelHistorySources = {};
-let novelDialogueBusy = false;
-let novelDialogueGeneration = 0;
-let novelReaderRequest = null;
-const novelFontCache = new Map();
-const novelBridgePending = new Map();
-let novelRevealShape = localStorage.getItem('cngp_reveal_shape') === 'rect' ? 'rect' : 'circle';
-let novelRevealWidth = Math.max(80, Math.min(700, Number(localStorage.getItem('cngp_reveal_width')) || 300));
-let novelRevealHeight = Math.max(80, Math.min(700, Number(localStorage.getItem('cngp_reveal_height')) || 195));
-let novelBridgeAvailable = false;
+(() => {
+  const CNGP = window.CNGP;
+  if (!CNGP || !CNGP.api || !CNGP.speakers) { window.__novelDegraded = true; return; }
+  if (window.__cngpNovelReader) return;
+  window.__cngpNovelReader = true;
 
-window.addEventListener('message', event => {
-  if (event.source !== window || event.origin !== location.origin) return;
-  if (event.data?.channel === 'cngp-reader-ready') { novelBridgeAvailable = true; return; }
-  if (event.data?.channel !== 'cngp-reader-response') return;
-  novelBridgeAvailable = true;
-  const pending = novelBridgePending.get(event.data.id);
-  if (!pending) return;
-  clearTimeout(pending.timer);
-  novelBridgePending.delete(event.data.id);
-  pending.resolve(event.data.response);
-});
+  const PLUGIN = 'novel-reader';
+  const API = '/api/plugins/novel-reader';
 
-async function novelLoad() {
-  try {
-    const d = await api('/api/plugins/novel-reader/models');
-    novelModels = d.models || [];
-    try { novelSources = JSON.parse(localStorage.getItem('cngp_novel_sources_' + state.me.id) || '{}'); } catch { novelSources = {}; }
-    try { novelHistory = JSON.parse(localStorage.getItem('cngp_novel_history_' + state.me.id) || '{}'); } catch { novelHistory = {}; }
-    try { novelChapters = JSON.parse(localStorage.getItem('cngp_novel_chapters_' + state.me.id) || '{}'); } catch { novelChapters = {}; }
-    try { novelHistorySources = JSON.parse(localStorage.getItem('cngp_novel_history_sources_' + state.me.id) || '{}'); } catch { novelHistorySources = {}; }
-    purgeLocalArchives();
-    let changed = false;
-    for (const m of novelModels) {
-      const oldSource = novelHistorySources[m.id];
-      const staleChapter = novelChapters[m.id] && ![m.url, 'txt:' + m.id].includes(novelChapters[m.id].sourceURL);
-      if ((oldSource !== undefined && oldSource !== m.url) || staleChapter) {
-        delete novelChapters[m.id];
-        delete novelHistory[m.id];
-        changed = true;
-      } else if (novelHistory[m.id]?.some(item => item.sourceURL !== undefined && item.sourceURL !== m.url)) {
-        novelHistory[m.id] = novelHistory[m.id].filter(item => item.sourceURL === undefined || item.sourceURL === m.url);
-        changed = true;
-      }
-      if (oldSource !== m.url) { novelHistorySources[m.id] = m.url; changed = true; }
-    }
-    if (changed) novelSave();
-    renderConvList();
-  } catch (e) { toast(e.message); }
-}
+  // ---- 内存里的状态（刷新即重读；正文不落本机存储） ----
 
-function novelSave() {
-  try {
-    localStorage.setItem('cngp_novel_history_' + state.me.id, JSON.stringify(novelHistory));
-    localStorage.setItem('cngp_novel_chapters_' + state.me.id, JSON.stringify(novelChapters));
-    localStorage.setItem('cngp_novel_history_sources_' + state.me.id, JSON.stringify(novelHistorySources));
-  } catch { toast('浏览器存储空间不足，请减少已导入的章节'); }
-}
+  /** speakerId → { id: 书 id, name, url, chapter: {url,title,text,paragraphs,fontURL}, index, saving } */
+  const books = new Map();
+  /** speakerId → 正在进行的那件事（同一本书一次只做一件事：读段落 / 翻章 / 连接） */
+  const busy = new Map();
+  /** speakerId → 排队的那句话（用户连着发时按先后一段一段念） */
+  const queue = new Map();
+  let bridgeAvailable = false;
 
-function novelRenderList(list) {
-  for (const m of novelModels) {
-    if (archivedConvs().has('novel:' + m.id) !== showArchivedConvs) continue;
-    const b = document.createElement('button');
-    b.type = 'button'; b.className = 'conv-item' + (state.cur === 'novel:' + m.id ? ' active' : '');
-    b.textContent = m.name;
-    b.onclick = () => { novelSelect(m); closeSidebarMobile(); };
-    appendConversationListItem(list, b, 'novel:' + m.id);
-  }
-}
+  // ---- 扩展桥（协议照旧：cngp-reader-request / cngp-reader-response） ----
 
-function novelSourceKind(raw) {
-  if (!raw) return '';
-  try {
-    const url = new URL(raw);
-    if (url.protocol !== 'https:') return '';
-    if (url.hostname === 'fanqienovel.com' && /^\/(reader|page)\/\d+$/.test(url.pathname)) return 'fanqie';
-    if ((url.hostname === 'www.jjwxc.net' || url.hostname === 'jjwxc.net') &&
-        url.pathname === '/onebook.php' && /^\d+$/.test(url.searchParams.get('novelid') || '') &&
-        (!url.searchParams.has('chapterid') || /^\d+$/.test(url.searchParams.get('chapterid') || ''))) return 'jinjiang';
-  } catch {}
-  return '';
-}
+  const bridgePending = new Map();
 
-function novelUsingTXT(m) { return !m.url || novelSources[m.id] === 'txt'; }
-function novelSourceKey(m) { return novelUsingTXT(m) ? 'txt:' + m.id : m.url; }
-function novelSourceLabel(m) { return novelUsingTXT(m) ? 'TXT' : novelSourceKind(m.url) === 'jinjiang' ? '晋江' : '番茄'; }
-
-
-function novelSelect(m) {
-  novelDialogueGeneration++;
-  novelDialogueBusy = false;
-  hideTyping();
-  closeSimulationPopover();
-  if (state.ws) { state.ws.close(); state.ws = null; }
-  state.cur = 'novel:' + m.id;
-  state.gen++; state.queue = []; state.animating = false;
-  state.thinkingRow = null;
-  hideTyping();
-  state.curInfo = null;
-  state.lastRenderTS = 0;
-  $('#btnRenameConv').classList.add('hidden');
-  $('#btnGroupMembers').classList.add('hidden');
-  setTarget(m);
-  state.target.custom = true;
-  $('#convTitle').textContent = m.name;
-  const box = $('#messages'); box.innerHTML = '';
-  const controls = document.createElement('div'); controls.className = 'novel-controls';
-  const hint = document.createElement('div'); hint.className = 'novel-hint'; hint.textContent = '你正在和 ' + m.name + ' 智能 Agent 对话'; controls.appendChild(hint);
-  box.appendChild(controls);
-  if (novelUsingTXT(m) || (novelSources[m.id] !== 'other' && novelSourceKind(m.url))) novelReaderPanel(box, m);
-  else if (m.url) { const link = document.createElement('a'); link.href = m.url; link.target = '_blank'; link.rel = 'noopener noreferrer'; link.textContent = '打开来源 ↗'; controls.appendChild(link); }
-  $('#msgScroll').onclick = event => {
-    if (state.cur !== 'novel:' + m.id || event.target.closest('button, a, .novel-browser')) return;
-    novelDialogueNext(m);
-  };
-  for (const item of novelHistory[m.id] || []) {
-    if (item.own) {
-      if (!item.localID) item.localID = crypto.randomUUID();
-      appendOwn(item.text, item.ts, null, item.imageID, item.localID);
-    } else {
-      for (const paragraph of item.text.split(/\n\s*\n/).filter(Boolean)) novelReply(m, paragraph, item.ts, item.fontURL, !!item.dialogue);
-    }
-  }
-  renderConvList(); scrollBottom(true);
-}
-
-function novelBridgeRequest(op, m, target = '') {
-  return new Promise(resolve => {
-    const id = crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + Math.random());
-    const timer = setTimeout(() => {
-      novelBridgePending.delete(id);
-      const injected = document.documentElement.dataset.cngpReaderBridge === 'ready';
-      resolve({ error: injected
-        ? '聊天页未收到扩展回复（桥接版本 ' +
-          (document.documentElement.dataset.cngpReaderBridgeVersion || '未知') + '）；请重新加载扩展并刷新聊天页。'
-        : '扩展脚本尚未进入聊天页；请重新加载扩展并强制刷新聊天页（⌘⇧R）。' });
-    }, novelBridgeAvailable ? 45000 : 2500);
-    novelBridgePending.set(id, { resolve, timer });
-    const current = novelChapters[m.id];
-    const chapterURL = (op === 'next' || op === 'previous' || op === 'catalog' || op === 'jump') && current?.sourceURL === m.url &&
-      novelSourceKind(current.url) === novelSourceKind(m.url)
-      ? current.url : m.url;
-    window.postMessage({ channel: 'cngp-reader-request', id, op, url: chapterURL, target,
-      before: current?.sourceURL === m.url ? { url: current.url, text: current.text } : null }, location.origin);
+  window.addEventListener('message', event => {
+    if (event.source !== window || event.origin !== location.origin) return;
+    if (event.data && event.data.channel === 'cngp-reader-ready') { bridgeAvailable = true; return; }
+    if (!event.data || event.data.channel !== 'cngp-reader-response') return;
+    bridgeAvailable = true;
+    const pending = bridgePending.get(event.data.id);
+    if (!pending) return;
+    clearTimeout(pending.timer);
+    bridgePending.delete(event.data.id);
+    pending.resolve(event.data.response);
   });
-}
 
-function novelReaderPanel(box, m) {
-  const panel = document.createElement('section'); panel.className = 'novel-browser'; panel.dataset.modelId = m.id;
-  const toolbar = document.createElement('div'); toolbar.className = 'novel-browser-toolbar';
-  const title = document.createElement('strong'); title.className = 'novel-browser-title'; title.textContent = '浏览器预览';
-  const previous = document.createElement('button'); previous.type = 'button'; previous.textContent = '上一章';
-  previous.onclick = () => novelReaderControl('previous', m);
-  const next = document.createElement('button'); next.type = 'button'; next.textContent = '下一章';
-  next.onclick = () => novelReaderControl('next', m);
-  const catalog = document.createElement('button'); catalog.type = 'button'; catalog.textContent = '目录';
-  catalog.onclick = () => novelOpenCatalog(m, catalog);
-  const refresh = document.createElement('button'); refresh.type = 'button'; refresh.textContent = '连接 / 刷新';
-  refresh.onclick = () => novelReaderControl('attach', m);
-  const collapse = document.createElement('button'); collapse.type = 'button'; collapse.textContent = '折叠阅读框';
-  collapse.onclick = () => {
-    if (panel.dataset.chapterReady !== '1') { toast('请先连接并读取正文'); return; }
-    panel.classList.add('collapsed', 'dialogue-on');
-    novelDialogueStatus(m);
-  };
-  toolbar.append(title, previous, next, catalog, refresh, collapse);
-  if (!novelUsingTXT(m)) { const source = document.createElement('a'); source.href = m.url; source.target = '_blank'; source.rel = 'noopener noreferrer'; source.textContent = '在浏览器中打开 ↗'; toolbar.appendChild(source); }
-  const status = document.createElement('div'); status.className = 'novel-browser-status';
-  status.textContent = novelUsingTXT(m) ? '上传 TXT 文件后，点击“连接 / 刷新”读取。' : '点击“连接 / 刷新”，读取已登录的' + novelSourceLabel(m) + '标签页。';
-  const content = document.createElement('article'); content.className = 'novel-browser-content';
-  const compact = document.createElement('div'); compact.className = 'novel-compact';
-  const compactLabel = document.createElement('div'); compactLabel.className = 'ai-label';
-  compactLabel.textContent = m.name;
-  const compactBubble = document.createElement('button'); compactBubble.type = 'button';
-  compactBubble.className = 'novel-compact-bubble';
-  compactBubble.textContent = '我们可以从一个简单的问题开始，逐步整理相关信息。';
-  compactBubble.onclick = () => novelDialogueNext(m);
-  const compactActions = document.createElement('div'); compactActions.className = 'novel-compact-actions';
-  const compactCopy = document.createElement('button'); compactCopy.type = 'button';
-  compactCopy.title = '复制'; compactCopy.setAttribute('aria-label', '复制');
-  compactCopy.innerHTML = '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2" stroke="currentColor" stroke-width="1.8"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" stroke="currentColor" stroke-width="1.8"/></svg>';
-  compactCopy.onclick = async () => { try { await navigator.clipboard.writeText(compactBubble.textContent); toast('已复制'); } catch { toast('复制失败'); } };
-  const compactRefresh = document.createElement('button'); compactRefresh.type = 'button';
-  compactRefresh.title = '展开阅读框'; compactRefresh.setAttribute('aria-label', '展开阅读框');
-  compactRefresh.innerHTML = '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M5.5 9A7 7 0 0 1 18 7l2 2M4 15l2 2a7 7 0 0 0 12.5-2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
-  compactRefresh.onclick = () => { panel.classList.remove('collapsed', 'dialogue-on'); novelDialogueStatus(m); };
-  const compactPrevious = document.createElement('button'); compactPrevious.type = 'button';
-  compactPrevious.textContent = '<'; compactPrevious.title = '上一章'; compactPrevious.setAttribute('aria-label', '上一章');
-  compactPrevious.onclick = () => novelReaderControl('previous', m);
-  const compactNext = document.createElement('button'); compactNext.type = 'button';
-  compactNext.textContent = '>'; compactNext.title = '下一章'; compactNext.setAttribute('aria-label', '下一章');
-  compactNext.onclick = () => novelReaderControl('next', m);
-  compactActions.append(compactCopy, compactPrevious, compactNext, compactRefresh);
-  addMessageVotes(compactActions, {});
-  compact.append(compactLabel, compactBubble, compactActions);
-  panel.append(toolbar, status, content, compact);
-  panel.dataset.chapterReady = '0';
-  novelCoverSetup(panel);
-  box.appendChild(panel);
-  const saved = novelChapters[m.id]?.sourceURL === novelSourceKey(m) ? novelChapters[m.id] : null;
-  if (saved?.text) novelReaderRender(m, saved, false);
-}
+  const bridgeReady = () => document.documentElement.dataset.cngpReaderBridge === 'ready';
 
-const novelScienceParagraphs = [
-  '我们每天看到的天空颜色，来自阳光与大气分子的相互作用。太阳光包含多种颜色；波长较短的蓝光更容易被空气散射，因此白天从不同方向进入眼睛的光常带有蓝色。',
-  '到了日落时，阳光穿过的大气路径变长。蓝光在途中被散射得更多，抵达观察者的直射光便更偏向橙色和红色。这也是傍晚云层常显得温暖的原因。',
-  '海洋能够储存大量热量。水的比热容较高，同样吸收一份能量时，它的温度上升幅度通常比陆地小。沿海地区因而常有较温和的昼夜与季节温差。',
-  '植物利用叶绿体进行光合作用，把光能转化为化学能。这个过程还会吸收二氧化碳并释放氧气，是许多生态系统食物和能量的起点。',
-  '人体的生物钟并不是一只真正的钟，而是一套约二十四小时循环的调节系统。光线、进食和活动时间都能影响它，所以规律作息有助于稳定睡眠节律。',
-  '声音需要介质传播。空气里的振动让我们听见说话声，水和固体也能传声；真空中缺少传递振动的粒子，因此普通声音无法穿过真空。',
-  '温度描述的是物体内部粒子运动状态的一个宏观量。热量总会自发地从高温处流向低温处，直到两者逐渐接近平衡。保温材料的作用，是放慢这一过程。',
-  '地球的四季主要由地轴倾斜造成。地球公转时，不同地区接收阳光的角度和时长发生变化。夏季白昼较长、太阳位置较高，地面获得的太阳能也更多。',
-  '互联网传输信息时，会把数据拆成许多小包。每个包带有目标地址，经过网络设备转发后在目的地重新组合。分包方式使网络能够灵活处理不同路径和负载。',
-  '科学解释通常从可检验的问题开始。提出假设后，通过观察或实验收集证据，再根据结果修正认识。一个可靠的结论，也应当经得起其他人重复检验。'
-];
-
-function novelCoverTextFor(key) {
-  return novelScienceParagraphs[coverKeyHash(String(key)) % novelScienceParagraphs.length];
-}
-
-function novelDialogueText(text) {
-  return String(text || '');
-}
-
-function novelCoverSetup(panel) {
-  const cover = document.createElement('div'); cover.className = 'novel-cover';
-  const heading = document.createElement('div'); heading.className = 'novel-cover-heading';
-  heading.textContent = '日常知识 · 科学如何解释身边的现象';
-  const intro = document.createElement('div'); intro.className = 'novel-cover-intro';
-  intro.textContent = '下面从光、声音、生命与地球环境几个角度，了解常见现象背后的原理。';
-  const body = document.createElement('div'); body.className = 'novel-cover-body';
-  for (const paragraph of novelScienceParagraphs) {
-    const p = document.createElement('p'); p.textContent = paragraph; body.appendChild(p);
-  }
-  cover.append(heading, intro, body);
-  panel.appendChild(cover);
-  const outline = document.createElement('div'); outline.className = 'novel-reveal-outline';
-  panel.appendChild(outline);
-  panel.dataset.revealShape = novelRevealShape;
-  panel.dataset.revealMode = 'setup';
-  panel.dataset.revealHasSelection = '0';
-  const setup = document.createElement('div'); setup.className = 'novel-reveal-setup';
-  const prompt = document.createElement('span'); prompt.textContent = '拖动鼠标选择透视范围';
-  const circle = document.createElement('button'); circle.type = 'button'; circle.textContent = '圆形';
-  const rect = document.createElement('button'); rect.type = 'button'; rect.textContent = '矩形';
-  const confirm = document.createElement('button'); confirm.type = 'button'; confirm.textContent = '确认'; confirm.disabled = true;
-  const chooseShape = shape => {
-    novelRevealShape = shape;
-    localStorage.setItem('cngp_reveal_shape', shape);
-    panel.dataset.revealShape = shape;
-    circle.classList.toggle('active', shape === 'circle');
-    rect.classList.toggle('active', shape === 'rect');
-  };
-  circle.onclick = () => chooseShape('circle');
-  rect.onclick = () => chooseShape('rect');
-  chooseShape(novelRevealShape);
-  confirm.onclick = () => {
-    if (panel.dataset.revealHasSelection !== '1') return;
-    panel.dataset.revealMode = 'active';
-  };
-  setup.append(prompt, circle, rect, confirm); panel.appendChild(setup);
-  let dragStart = null;
-  const position = event => {
-    const rect = panel.getBoundingClientRect();
-    const x = Math.max(0, Math.min(rect.width, event.clientX - rect.left));
-    const y = Math.max(0, Math.min(rect.height, event.clientY - rect.top));
-    if (dragStart) {
-      const left = Math.min(x, dragStart.x), top = Math.min(y, dragStart.y);
-      const width = Math.max(40, Math.abs(x - dragStart.x));
-      const height = Math.max(40, Math.abs(y - dragStart.y));
-      novelSetReveal(panel, left + width / 2, top + height / 2,
-        novelRevealShape === 'circle' ? Math.max(width, height) : width,
-        novelRevealShape === 'circle' ? Math.max(width, height) : height);
-    } else if (panel.dataset.revealMode === 'active') {
-      novelSetReveal(panel, x, y, novelRevealWidth,
-        novelRevealShape === 'circle' ? novelRevealWidth : novelRevealHeight);
-    }
-  };
-  panel.addEventListener('pointermove', position);
-  cover.addEventListener('pointerdown', event => {
-    if (!state.coverMode || panel.dataset.revealMode !== 'setup' || event.button !== 0) return;
-    event.preventDefault();
-    const rect = panel.getBoundingClientRect();
-    dragStart = { x: event.clientX - rect.left, y: event.clientY - rect.top };
-    panel.dataset.revealHasSelection = '1';
-    cover.setPointerCapture(event.pointerId);
-    position(event);
-  });
-  cover.addEventListener('pointerup', event => {
-    if (!dragStart) return;
-    position(event);
-    novelRevealWidth = Math.round(parseFloat(panel.style.getPropertyValue('--novel-w')) || novelRevealWidth);
-    novelRevealHeight = Math.round(parseFloat(panel.style.getPropertyValue('--novel-h')) || novelRevealHeight);
-    localStorage.setItem('cngp_reveal_width', String(novelRevealWidth));
-    localStorage.setItem('cngp_reveal_height', String(novelRevealHeight));
-    dragStart = null;
-    confirm.disabled = false;
-  });
-  cover.addEventListener('pointercancel', () => {
-    dragStart = null;
-    panel.dataset.revealHasSelection = '0';
-    confirm.disabled = true;
-  });
-  cover.addEventListener('scroll', () => {
-    const content = panel.querySelector('.novel-browser-content');
-    const limit = cover.scrollHeight - cover.clientHeight;
-    content.scrollTop = limit > 0 ? cover.scrollTop / limit * (content.scrollHeight - content.clientHeight) : 0;
-  });
-}
-
-function novelSetReveal(panel, x, y, width, height) {
-  panel.style.setProperty('--novel-fx', x + 'px');
-  panel.style.setProperty('--novel-fy', y + 'px');
-  panel.style.setProperty('--novel-w', width + 'px');
-  panel.style.setProperty('--novel-h', height + 'px');
-  panel.style.setProperty('--novel-left', (x - width / 2) + 'px');
-  panel.style.setProperty('--novel-top', (y - height / 2) + 'px');
-}
-
-function novelCoverMode(max) {
-  if (max) novelResetRevealSelection();
-  document.querySelectorAll('#messages .novel-ai .novel-disguise-toggle').forEach(button => {
-    const disguised = novelDisguiseActive(button.closest('.novel-ai'));
-    button.title = disguised ? '除去伪装' : '穿上伪装';
-    button.setAttribute('aria-label', button.title);
-  });
-}
-
-function novelDisguiseActive(row) {
-  return row.classList.contains('novel-force-cover') ||
-    (state.coverMode && !row.classList.contains('novel-force-clear'));
-}
-
-function novelResetRevealSelection() {
-  document.querySelectorAll('.novel-browser').forEach(panel => {
-    panel.dataset.revealMode = 'setup';
-    panel.dataset.revealHasSelection = '0';
-    panel.querySelector('.novel-reveal-setup button:last-child').disabled = true;
-    panel.querySelector('.novel-cover').scrollTop = 0;
-  });
-}
-
-function novelCatalogIsCurrent(m, chapter) {
-  const saved = novelChapters[m.id];
-  if (!saved || saved.sourceURL !== novelSourceKey(m)) return false;
-  if (novelUsingTXT(m)) return saved.url === 'txt:' + m.id + ':' + chapter.index;
-  try {
-    const a = new URL(chapter.url), b = new URL(saved.url);
-    if (a.hostname === 'fanqienovel.com' && b.hostname === a.hostname) return a.pathname === b.pathname;
-    if (['jjwxc.net', 'www.jjwxc.net'].includes(a.hostname) && ['jjwxc.net', 'www.jjwxc.net'].includes(b.hostname))
-      return a.pathname === b.pathname && a.searchParams.get('novelid') === b.searchParams.get('novelid') && a.searchParams.get('chapterid') === b.searchParams.get('chapterid');
-  } catch {}
-  return false;
-}
-
-CNGP.on('conv-opened', closeSimulationPopover);
-
-async function novelOpenCatalog(m, anchor) {
-  if (simulationPopover?.anchor === anchor) { closeSimulationPopover(); return; }
-  if (novelReaderRequest) { toast('正在读取章节，请稍候'); return; }
-  const request = {}; novelReaderRequest = request;
-  const currentURL = m.url;
-  const panel = openSimulationPopover(anchor);
-  const message = document.createElement('p'); message.className = 'simulation-note'; message.textContent = '正在读取来源网站目录…';
-  panel.appendChild(message);
-  let result;
-  try { result = novelUsingTXT(m) ? await api('/api/plugins/novel-reader/' + encodeURIComponent(m.id) + '/txt-catalog') : await novelBridgeRequest('catalog', m); } catch (e) { result = { error: e.message }; }
-  finally { if (novelReaderRequest === request) novelReaderRequest = null; }
-  if (!panel.isConnected || state.cur !== 'novel:' + m.id || novelModels.find(x => x.id === m.id)?.url !== currentURL) return;
-  if (result?.error || result?.opened || !Array.isArray(result?.chapters) || !result.chapters.length) {
-    message.textContent = result?.error || result?.message || '来源页面没有可用目录'; return;
-  }
-  message.textContent = '共 ' + result.chapters.length + ' 章';
-  const search = document.createElement('input'); search.type = 'search'; search.placeholder = '搜索分组'; search.setAttribute('aria-label', '搜索分组');
-  const list = document.createElement('div'); list.className = 'simulation-list';
-  const render = () => {
-    list.replaceChildren(); const query = search.value.trim().toLowerCase();
-    for (const chapter of result.chapters) {
-      if (query && !chapter.title.toLowerCase().includes(query)) continue;
-      const button = document.createElement('button'); button.type = 'button'; button.className = 'simulation-item';
-      button.textContent = chapter.title; button.title = chapter.title;
-      if (novelCatalogIsCurrent(m, chapter)) { button.classList.add('active'); button.setAttribute('aria-current', 'true'); button.title = chapter.title + '（当前阅读）'; }
-      button.onclick = () => { closeSimulationPopover(); novelReaderControl('jump', m, novelUsingTXT(m) ? chapter.index : chapter.url); };
-      list.appendChild(button);
-    }
-    if (!list.childElementCount) { const empty = document.createElement('p'); empty.className = 'simulation-note'; empty.textContent = '没有匹配的章节'; list.appendChild(empty); }
-  };
-  search.oninput = render; panel.prepend(search); panel.appendChild(list); render(); search.focus();
-  requestAnimationFrame(() => {
-    if (!panel.isConnected || search.value) return;
-    const current = list.querySelector('.simulation-item.active');
-    if (current) list.scrollTop += current.getBoundingClientRect().top - list.getBoundingClientRect().top;
-  });
-}
-
-async function novelReaderControl(op, m, target = '') {
-  const panel = document.querySelector('.novel-browser[data-model-id="' + CSS.escape(m.id) + '"]');
-  if (!panel || novelReaderRequest) return;
-  const status = panel.querySelector('.novel-browser-status');
-  status.textContent = op === 'jump' ? '正在读取所选章节…' : op === 'next' ? '正在读取下一章…' : op === 'previous' ? '正在读取上一章…' :
-    '正在连接' + novelSourceLabel(m) + '标签页…';
-  const requestedURL = m.url;
-  const requestedSource = novelSourceKey(m);
-  const request = {};
-  novelReaderRequest = request;
-  let progress = null;
-  let timer = null;
-  if (panel.classList.contains('collapsed') && panel.classList.contains('dialogue-on')) {
-    progress = document.createElement('div'); progress.className = 'novel-reader-progress';
-    const progressLabel = document.createElement('div'); progressLabel.className = 'ai-label'; progressLabel.textContent = m.name;
-    const heading = document.createElement('div'); heading.className = 'novel-reader-progress-heading';
-    const spinner = document.createElement('span'); spinner.className = 'novel-reader-spinner';
-    const thinking = document.createElement('span'); thinking.className = 'thinking-text'; thinking.textContent = '思考中';
-    const elapsed = document.createElement('span'); elapsed.className = 'thinking-sec';
-    elapsed.textContent = '1s';
-    const started = Date.now();
-    timer = setInterval(() => { elapsed.textContent = Math.max(1, Math.round((Date.now() - started) / 1000)) + 's'; }, 400);
-    heading.append(spinner, thinking, elapsed);
-    const hint = document.createElement('div'); hint.className = 'novel-reader-progress-hint';
-    hint.textContent = op === 'jump' ? '正在读取所选章节，请稍候…' : op === 'next' ? '正在读取下一章，请稍候…' : op === 'previous' ? '正在读取上一章，请稍候…' : '正在读取当前章节，请稍候…';
-    progress.append(progressLabel, heading, hint);
-    $('#messages').appendChild(progress);
-    scrollFollow();
-  }
-  let result;
-  try {
-    if (novelUsingTXT(m)) {
-      const base = '/api/plugins/novel-reader/' + encodeURIComponent(m.id);
-      const catalog = await api(base + '/txt-catalog');
-      const current = novelChapters[m.id]?.url?.match(/:(\d+)$/);
-      let index = current ? Number(current[1]) : 0;
-      if (op === 'jump') index = Number(target); else if (op === 'next') index++; else if (op === 'previous') index--;
-      if (index < 0 || index >= catalog.chapters.length) result = { error: index < 0 ? '已经是第一章' : '已经是最后一章' };
-      else result = await api(base + '/txt-chapter?index=' + index);
-    } else result = await novelBridgeRequest(op, m, target);
-  } catch (e) { result = { error: e.message }; }
-  finally { if (timer) clearInterval(timer); progress?.remove(); if (novelReaderRequest === request) novelReaderRequest = null; }
-  if (state.cur !== 'novel:' + m.id || novelModels.find(model => model.id === m.id)?.url !== requestedURL || novelSourceKey(m) !== requestedSource) return;
-  if (result?.error) { status.textContent = result.error; toast(result.error); return; }
-  if (result?.opened) { status.textContent = result.message; toast(result.message); return; }
-  if (typeof result?.text !== 'string' || result.text.length < (novelUsingTXT(m) ? 1 : 100)) {
-    status.textContent = novelSourceLabel(m) + '标签页没有可显示的完整章节'; toast(status.textContent); return;
-  }
-  if ((op === 'next' || op === 'previous') && novelChapters[m.id]?.url === result.url && novelChapters[m.id]?.text === result.text) {
-    status.textContent = '来源页面仍是当前章节，请检查来源标签页'; toast(status.textContent); return;
-  }
-  novelReaderRender(m, result, true);
-}
-
-function novelReaderRender(m, chapter, save) {
-  const panel = document.querySelector('.novel-browser[data-model-id="' + CSS.escape(m.id) + '"]');
-  if (!panel) return;
-  const family = novelFontFamily(chapter.fontURL);
-  if (!novelUsingTXT(m) && novelSourceKind(m.url) === 'fanqie' && !family && /[\uE000-\uF8FF]/.test(chapter.text)) {
-    panel.querySelector('.novel-browser-status').textContent = '无法加载番茄章节字体'; return;
-  }
-  panel.querySelector('.novel-browser-title').textContent = chapter.title || '浏览器预览';
-  panel.querySelector('.novel-browser-status').textContent = '已连接 · ' +
-    (chapter.paragraphs || chapter.text.split('\n\n').length) + ' 段';
-  const content = panel.querySelector('.novel-browser-content');
-  content.textContent = chapter.text;
-  content.style.fontFamily = family || '';
-  content.scrollTop = 0;
-  panel.dataset.chapterReady = '1';
-  const changedChapter = !!novelChapters[m.id]?.text &&
-    (novelChapters[m.id].url !== chapter.url || novelChapters[m.id].text !== chapter.text);
-  if (changedChapter) {
-    novelDialogueGeneration++;
-    novelDialogueBusy = false;
-    hideTyping();
-    const box = $('#messages');
-    box.querySelectorAll('.novel-ai').forEach(row => row.remove());
-    novelHistory[m.id] = (novelHistory[m.id] || []).filter(item => item.own);
-    box.querySelectorAll('.time-divider').forEach(divider => {
-      if (!divider.nextElementSibling || divider.nextElementSibling.classList.contains('time-divider')) divider.remove();
+  function bridgeRequest(op, book, target) {
+    return new Promise(resolve => {
+      const id = crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + Math.random());
+      const timer = setTimeout(() => {
+        bridgePending.delete(id);
+        resolve({ error: bridgeReady()
+          ? '聊天页没有等到扩展的回复（桥接版本 ' + (document.documentElement.dataset.cngpReaderBridgeVersion || '未知') +
+            '）；请重新加载扩展并刷新聊天页。'
+          : '还没有连上浏览器扩展：先在插件详情页安装扩展，再到浏览器里打开这本书的章节页，然后点面板上的「连接 / 刷新」。' });
+      }, bridgeAvailable ? 45000 : 2500);
+      bridgePending.set(id, { resolve, timer });
+      const chapterURL = book.chapter && book.chapter.url ? book.chapter.url : book.url;
+      window.postMessage({ channel: 'cngp-reader-request', id, op, url: chapterURL, target: target || '',
+        before: book.chapter && book.chapter.url ? { url: book.chapter.url, text: book.chapter.text } : null },
+        location.origin);
     });
   }
-  if (save) {
-    const prior = novelChapters[m.id];
-    novelChapters[m.id] = { sourceURL: novelSourceKey(m), url: chapter.url, title: chapter.title, text: chapter.text,
-      fontURL: chapter.fontURL, paragraphs: chapter.paragraphs,
-      dialogueIndex: prior?.url === chapter.url && prior.text === chapter.text ? prior.dialogueIndex || 0 : 0 };
-    novelSave();
-  }
-  novelDialogueStatus(m);
-}
 
-function novelDialogueStatus(m) {
-  const panel = document.querySelector('.novel-browser[data-model-id="' + CSS.escape(m.id) + '"]');
-  if (!panel) return;
-  const chapter = novelChapters[m.id];
-  if (!panel.classList.contains('dialogue-on')) {
-    if (chapter?.text) panel.querySelector('.novel-browser-status').textContent = '已连接 · ' +
-      (chapter.paragraphs || chapter.text.split('\n\n').length) + ' 段';
-    return;
-  }
-  const paragraphs = chapter?.text?.split(/\n\s*\n/).map(p => p.trim()).filter(Boolean) || [];
-  panel.querySelector('.novel-browser-status').textContent = '已连接 · ' + paragraphs.length + ' 段';
-}
+  // ---- 来源 ----
 
-async function novelDialogueNext(m) {
-  const panel = document.querySelector('.novel-browser[data-model-id="' + CSS.escape(m.id) + '"]');
-  if (!panel?.classList.contains('dialogue-on') || novelDialogueBusy) return;
-  const chapter = novelChapters[m.id];
-  if (!chapter?.text || chapter.sourceURL !== novelSourceKey(m)) return;
-  const paragraphs = chapter.text.split(/\n\s*\n/).map(p => p.trim()).filter(Boolean);
-  const index = chapter.dialogueIndex || 0;
-  if (index >= paragraphs.length) { novelDialogueStatus(m); return; }
-  novelDialogueBusy = true;
-  const generation = novelDialogueGeneration;
-  const paragraph = novelDialogueText(paragraphs[index]);
-  showTyping(m.name);
-  scrollBottom(true);
-  await new Promise(resolve => setTimeout(resolve, 800));
-  if (generation !== novelDialogueGeneration || state.cur !== 'novel:' + m.id) return;
-  hideTyping();
-  const ts = Math.floor(Date.now() / 1000);
-  const body = novelReply(m, paragraph, ts, chapter.fontURL, true);
-  chapter.dialogueIndex = index + 1;
-  novelRemember(m, { text: paragraph, ts, fontURL: chapter.fontURL, dialogue: true });
-  const row = body.closest('.novel-ai');
-  const glyphs = Array.from(state.coverMode ? novelCoverTextFor(row.dataset.msgKey) : paragraph);
-  const output = state.coverMode ? row.querySelector('.cover-body') : body;
-  if (state.coverMode) row.classList.add('cover-typing');
-  output.textContent = '';
-  const cursor = document.createElement('span'); cursor.className = 'cursor';
-  const typed = document.createTextNode(''); output.append(typed, cursor);
-  for (let i = 0; i < glyphs.length; i += 2) {
-    if (generation !== novelDialogueGeneration || state.cur !== 'novel:' + m.id) return;
-    typed.textContent += glyphs.slice(i, i + 2).join('');
-    if (i % 12 === 0) scrollFollow();
-    await new Promise(resolve => setTimeout(resolve, 25));
-  }
-  cursor.remove();
-  row.classList.remove('cover-typing');
-  novelDialogueBusy = false;
-  scrollFollow();
-}
-
-function novelFontFamily(raw) {
-  if (!raw) return '';
-  let u;
-  try { u = new URL(raw); } catch { return ''; }
-  if (u.protocol !== 'https:' || !/^lf[36]-awef\.bytetos\.com$/.test(u.hostname) ||
-      !u.pathname.endsWith('.woff2')) return '';
-  if (!novelFontCache.has(u.href)) {
-    const family = 'cngp-novel-' + novelFontCache.size;
-    const style = document.createElement('style');
-    style.textContent = '@font-face{font-family:"' + family + '";src:url("' + u.href + '") format("woff2");font-weight:400}';
-    document.head.appendChild(style);
-    novelFontCache.set(u.href, family);
-  }
-  return novelFontCache.get(u.href);
-}
-
-function novelReply(m, text, ts, fontURL = '', dialogueTyping = false) {
-  text = novelDialogueText(text);
-  if (ts) ensureDivider(ts);
-  const { row, realWrap } = appendAIRow(m.name);
-  row.classList.add('msg-real', 'novel-ai');
-  row.dataset.modelId = m.id;
-  row.dataset.lastTs = String(ts || 0);
-  row.dataset.msgKey = msgKeyOf(null, m.name, text);
-  row.dataset.nickname = m.name;
-  if (ts) {
-    const time = document.createElement('div'); time.className = 'msg-ai-time';
-    setRelativeTime(time, ts); time.title = fullStamp(ts); realWrap.appendChild(time);
-  }
-  const body = document.createElement('div'); body.className = 'ai-body';
-  body.textContent = text;
-  if (fontURL) body.style.fontFamily = novelFontFamily(fontURL);
-  realWrap.appendChild(body);
-  row.appendChild(makeCoverLayer());
-  coverTextInto(row);
-  if (state.coverMode) { row.classList.add('covered'); bindFlashlight(row); }
-  if (dialogueTyping) row.classList.add('novel-dialogue-message');
-  const actions = document.createElement('div'); actions.className = 'novel-actions';
-  const copy = document.createElement('button'); copy.type = 'button'; copy.title = '复制';
-  copy.setAttribute('aria-label', '复制');
-  copy.innerHTML = '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2" stroke="currentColor" stroke-width="1.8"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" stroke="currentColor" stroke-width="1.8"/></svg>';
-  copy.onclick = async () => { try { await navigator.clipboard.writeText(body.textContent); toast('已复制'); } catch { toast('复制失败'); } };
-  const previous = document.createElement('button'); previous.type = 'button';
-  previous.textContent = '<'; previous.title = '上一章'; previous.setAttribute('aria-label', '上一章');
-  previous.disabled = !novelUsingTXT(m) && !novelSourceKind(m.url);
-  previous.onclick = () => novelReaderControl('previous', m);
-  const next = document.createElement('button'); next.type = 'button';
-  next.textContent = '>'; next.title = '下一章'; next.setAttribute('aria-label', '下一章');
-  next.disabled = !novelUsingTXT(m) && !novelSourceKind(m.url);
-  next.onclick = () => novelReaderControl('next', m);
-  const disguise = document.createElement('button'); disguise.type = 'button';
-  disguise.className = 'novel-disguise-toggle';
-  disguise.innerHTML = '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M5.5 9A7 7 0 0 1 18 7l2 2M4 15l2 2a7 7 0 0 0 12.5-2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
-  const syncDisguise = () => {
-    disguise.title = novelDisguiseActive(row) ? '除去伪装' : '穿上伪装';
-    disguise.setAttribute('aria-label', disguise.title);
-  };
-  syncDisguise();
-  disguise.onclick = () => {
-    if (novelDisguiseActive(row)) {
-      row.classList.remove('novel-force-cover', 'reveal-active', 'flash');
-      row.classList.add('novel-force-clear');
-    } else {
-      row.classList.remove('novel-force-clear');
-      row.classList.add('novel-force-cover', 'covered');
-      coverTextInto(row);
-      bindFlashlight(row);
-    }
-    syncDisguise();
-  };
-  actions.append(copy, previous, next, disguise);
-  addMessageVotes(actions, {});
-  row.appendChild(actions);
-  return body;
-}
-
-function novelRemember(m, item) {
-  const entries = novelHistory[m.id] || [];
-  const entry = { ...item, localID: item.localID || crypto.randomUUID(), sourceURL: m.url || '' };
-  entries.push(entry);
-  if (entries.length > 80) entries.splice(0, entries.length - 80);
-  novelHistory[m.id] = entries;
-  novelSave();
-  return entry;
-}
-
-function novelUpdateOwnEntry(localID, recall, content) {
-  const id = state.cur.startsWith('novel:') ? state.cur.slice(6) : '';
-  const item = (novelHistory[id] || []).find(entry => entry.own && entry.localID === localID);
-  if (!item) throw new Error('消息已不存在');
-  if (item.text === '消息已撤回' && !item.imageID) throw new Error('消息已撤回');
-  item.text = recall ? '消息已撤回' : content;
-  if (recall) item.imageID = '';
-  novelSave();
-  return { content: item.text, image_id: item.imageID };
-}
-
-async function novelSend(text, imageID = '', draft = input.value) {
-  const m = novelModels.find(x => x.id === state.target.id);
-  if (!m) return;
-  novelDialogueGeneration++;
-  novelDialogueBusy = false;
-  hideTyping();
-  if (state.cur !== 'novel:' + m.id) novelSelect(m);
-  if (input.value === draft) { input.value = ''; autoGrow(); }
-  btnSend.disabled = true;
-  const ts = Math.floor(Date.now() / 1000);
-  const entry = novelRemember(m, { own: true, text, ts, imageID });
-  appendOwn(text, ts, null, imageID, entry.localID);
-  scrollBottom(true);
-  requestAnimationFrame(() => scrollBottom(true));
-  if (!text) return;
-  if (novelUsingTXT(m) || m.url) {
-    if (novelUsingTXT(m) || novelSourceKind(m.url)) {
-      const op = /^(上一章|上章)$/.test(text) ? 'previous' : /^(下一章|下章)$/.test(text) ? 'next' : 'attach';
-      await novelReaderControl(op, m);
-    } else {
-      const reply = '请在来源网站打开这个链接。';
-      const replyTS = Math.floor(Date.now() / 1000);
-      novelReply(m, reply, replyTS); novelRemember(m, { text: reply, ts: replyTS });
-    }
-    return;
-  }
-  try {
-    const d = await api('/api/plugins/novel-reader/' + m.id + '/next', { method: 'POST', body: {} });
-    const replyTS = Math.floor(Date.now() / 1000);
-    novelReply(m, d.content || '已读完', replyTS);
-    novelRemember(m, { text: d.content || '已读完', ts: replyTS });
-  } catch (e) { toast(e.message); }
-}
-
-function novelAddFanqieControls(box, m) {
-  const hint = document.createElement('div'); hint.className = 'novel-hint';
-  hint.textContent = '你正在和 ' + m.name + ' 智能 Agent 对话';
-  box.appendChild(hint);
-}
-
-
-function novelAddToMenu(menu) {
-  for (const m of novelModels) {
-    const row = document.createElement('div'); row.className = 'model-entry';
-    const b = document.createElement('button'); b.type = 'button'; b.className = 'model-item';
-    const title = document.createElement('div'); title.className = 'm-name'; title.textContent = m.name;
-    const desc = document.createElement('div'); desc.className = 'm-desc';
-    desc.textContent = '智能 Agent';
-    b.append(title, desc); b.onclick = () => { novelSelect(m); closeModelMenu(); };
-    const edit = document.createElement('button'); edit.type = 'button'; edit.className = 'model-edit';
-    edit.textContent = '编辑链接'; edit.title = '编辑 ' + m.name + ' 的模型链接';
-    edit.onclick = () => { closeModelMenu(); novelEditURLModal(m); };
-    row.append(b, edit); menu.appendChild(row);
-  }
-  const add = document.createElement('button'); add.type = 'button'; add.className = 'model-item';
-  add.textContent = '＋ 添加自定义模型'; add.onclick = () => { closeModelMenu(); novelCreateModal(); };
-  menu.appendChild(add);
-}
-
-function novelEditURLModal(m) {
-  const root = $('#modalRoot'); root.innerHTML = '';
-  const overlay = document.createElement('div'); overlay.className = 'overlay';
-  const form = document.createElement('form'); form.className = 'modal';
-  const title = document.createElement('h3'); title.textContent = '编辑 ' + m.name + ' 的模型链接';
-  const hint = document.createElement('p'); hint.className = 'modal-sub';
-  hint.textContent = '保存后，点击“连接 / 刷新”读取新链接。';
-  const url = document.createElement('input'); url.type = 'url'; url.placeholder = '模型链接（可选）';
-  url.setAttribute('aria-label', '模型链接'); url.value = m.url || '';
-  const actions = document.createElement('div'); actions.className = 'modal-actions';
-  const cancel = document.createElement('button'); cancel.type = 'button'; cancel.textContent = '取消';
-  cancel.onclick = () => { root.innerHTML = ''; };
-  const save = document.createElement('button'); save.type = 'submit'; save.className = 'btn-primary'; save.textContent = '保存';
-  actions.append(cancel, save); form.append(title, hint, url, actions); overlay.appendChild(form); root.appendChild(overlay);
-  overlay.onclick = event => { if (event.target === overlay) root.innerHTML = ''; };
-  form.onsubmit = async event => {
-    event.preventDefault();
-    const nextURL = url.value.trim();
-    if (nextURL === (m.url || '')) { root.innerHTML = ''; return; }
-    save.disabled = true;
+  function sourceKind(raw) {
+    if (!raw) return '';
     try {
-      await api('/api/plugins/novel-reader/' + encodeURIComponent(m.id) + '/url', {
-        method: 'PUT', body: { url: nextURL },
+      const url = new URL(raw);
+      if (url.protocol !== 'https:') return '';
+      if (url.hostname === 'fanqienovel.com' && /^\/(reader|page)\/\d+$/.test(url.pathname)) return 'fanqie';
+      if ((url.hostname === 'www.jjwxc.net' || url.hostname === 'jjwxc.net') &&
+          url.pathname === '/onebook.php' && /^\d+$/.test(url.searchParams.get('novelid') || '')) return 'jinjiang';
+    } catch {}
+    return '';
+  }
+
+  const sourceLabel = raw => (sourceKind(raw) === 'jinjiang' ? '晋江' : sourceKind(raw) === 'fanqie' ? '番茄' : raw ? '网页' : '未设置来源');
+
+  // ---- 插件自己的存储（书与阅读进度） ----
+
+  async function loadBooks() {
+    let list = [];
+    try {
+      const d = await CNGP.api(API + '/models');
+      list = d.models || [];
+    } catch (e) { CNGP.toast(e && e.message ? e.message : '书目读不出来'); return; }
+    let speakers = [];
+    try { speakers = await CNGP.speakers.list(); } catch { speakers = []; }
+    const byRef = new Map(list.map(m => [m.id, m]));
+    const known = new Set();
+    for (const sp of speakers) {
+      const model = byRef.get(sp.ref);
+      if (!model) continue; // 书被删了：对话方留着也没用
+      known.add(sp.id);
+      const cur = books.get(sp.id) || {};
+      books.set(sp.id, {
+        id: model.id, name: model.name, url: model.url || '',
+        savedChapter: model.chapter_id || '', savedOffset: model.chapter_offset || 0,
+        chapter: cur.chapter || null, index: cur.index || 0,
       });
-      m.url = nextURL;
-      delete novelChapters[m.id];
-      delete novelHistory[m.id];
-      novelHistorySources[m.id] = nextURL;
-      novelSave();
-      root.innerHTML = '';
-      if (state.cur === 'novel:' + m.id) novelSelect(m);
-      toast('模型链接已更新，点击“连接 / 刷新”读取新内容');
-    } catch (err) { toast(err.message); save.disabled = false; }
-  };
-  url.focus();
-}
+    }
+    for (const id of Array.from(books.keys())) if (!known.has(id)) books.delete(id);
+  }
 
-function novelCreateModal() {
-  const root = $('#modalRoot'); root.innerHTML = '';
-  const overlay = document.createElement('div'); overlay.className = 'overlay';
-  const form = document.createElement('form'); form.className = 'modal';
-  const h = document.createElement('h3'); h.textContent = '添加自定义模型';
-  const sub = document.createElement('p'); sub.className = 'modal-sub'; sub.textContent = '创建时选择阅读来源。';
-  const name = document.createElement('input'); name.placeholder = '模型名称 Key'; name.setAttribute('aria-label', '模型名称 Key'); name.maxLength = 40; name.required = true;
-  const modeLabel = document.createElement('label'); modeLabel.textContent = '阅读来源'; modeLabel.htmlFor = 'novelCreateSource';
-  const mode = document.createElement('select'); mode.id = 'novelCreateSource'; mode.setAttribute('aria-label', '阅读来源');
-  for (const [value, label] of [['web', '网页链接'], ['txt', '上传 TXT'], ['other', '其他阅读源']]) { const option = document.createElement('option'); option.value = value; option.textContent = label; mode.appendChild(option); }
-  const url = document.createElement('input'); url.placeholder = '模型链接'; url.setAttribute('aria-label', '模型链接'); url.type = 'url'; url.required = true;
-  const file = document.createElement('input'); file.type = 'file'; file.accept = '.txt,text/plain'; file.setAttribute('aria-label', '选择 TXT 文件'); file.className = 'hidden';
-  const hint = document.createElement('p'); hint.className = 'modal-sub';
-  const syncMode = () => { const txt = mode.value === 'txt'; const other = mode.value === 'other'; url.classList.toggle('hidden', txt); url.required = !txt; url.placeholder = other ? '阅读源链接' : '模型链接'; url.setAttribute('aria-label', url.placeholder); file.classList.toggle('hidden', !txt); file.required = txt; hint.textContent = txt ? '支持 UTF-8 和 GB18030 格式，文件不超过 15 MB。' : other ? '暂时仅保存阅读源链接，书源解析与小说阅读功能尚未接入。' : '输入番茄、晋江或其他网页链接。'; };
-  mode.onchange = syncMode; syncMode();
-  const actions = document.createElement('div'); actions.className = 'modal-actions';
-  const cancel = document.createElement('button'); cancel.type = 'button'; cancel.textContent = '取消'; cancel.onclick = () => { root.innerHTML = ''; };
-  const save = document.createElement('button'); save.type = 'submit'; save.className = 'btn-primary'; save.textContent = '添加';
-  actions.append(cancel, save); form.append(h, sub, name, modeLabel, mode, url, file, hint, actions); overlay.appendChild(form); root.appendChild(overlay);
-  overlay.onclick = e => { if (e.target === overlay) root.innerHTML = ''; };
-  let created = null;
-  form.onsubmit = async e => {
-    e.preventDefault(); save.disabled = true;
-    try {
-      const isTXT = mode.value === 'txt'; let text = '';
-      if (isTXT) {
-        const selected = file.files[0]; if (!selected) throw new Error('请选择 TXT 文件');
-        if (selected.size > 15 * 1024 * 1024) throw new Error('TXT 文件不能超过 15 MB');
-        const bytes = await selected.arrayBuffer();
-        try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
-        catch { text = new TextDecoder('gb18030', { fatal: true }).decode(bytes); }
-        if (!text.trim()) throw new Error('TXT 文件没有可阅读的内容');
+  const bookOfSpeaker = speakerId => books.get(speakerId) || null;
+
+  function speakerOfConv(conv) {
+    const peer = conv && conv.peer_id;
+    if (!peer) return null;
+    for (const [speakerId, book] of books) if (speakerId === peer) return speakerId;
+    return null;
+  }
+
+  function saveProgress(book) {
+    if (!book.chapter) return;
+    // 按书的先后排队（翻章时一前一后两笔进度，后到的要盖住先到的）：接在上一笔后面发
+    const body = { chapter_id: String(book.chapter.url || ''), offset: book.index };
+    book.saving = Promise.resolve(book.saving)
+      .then(() => CNGP.api(API + '/' + encodeURIComponent(book.id) + '/progress', { method: 'PUT', body }))
+      .catch(() => {});
+  }
+
+  // ---- 念段落（经基座替对话方发出去；播放由基座负责） ----
+
+  function say(speakerId, text, fontURL) {
+    CNGP.textFont(fontURL || null);
+    return CNGP.speakers.say(speakerId, [text]);
+  }
+
+  // ---- 章节 ----
+
+  function paragraphsOf(text) {
+    return String(text || '').split(/\n\s*\n/).map(s => s.trim()).filter(Boolean);
+  }
+
+  /** 读一章（op：attach / refresh / next / previous / jump）。成功后记下章节和进度起点。 */
+  async function loadChapter(speakerId, op, target) {
+    const book = bookOfSpeaker(speakerId);
+    if (!book) return { error: '这本书已经不在了' };
+    const res = await bridgeRequest(op || 'attach', book, target);
+    if (res && res.opened) return { opened: true, message: res.message };
+    if (res && res.error) return res;
+    if (!res || typeof res.text !== 'string' || res.text.length < 100) {
+      return { error: sourceLabel(book.url) + '的标签页没有可显示的完整章节' };
+    }
+    if ((op === 'next' || op === 'previous') && book.chapter &&
+        book.chapter.url === res.url && book.chapter.text === res.text) {
+      return { error: '来源页面仍是当前章节，请检查来源标签页' };
+    }
+    const saved = book.savedChapter && book.savedChapter === res.url ? Number(book.savedOffset) || 0 : 0;
+    book.chapter = { url: res.url, title: res.title || '', text: res.text, fontURL: res.fontURL || '', paragraphs: paragraphsOf(res.text) };
+    book.index = Math.min(saved, book.chapter.paragraphs.length);
+    saveProgress(book);
+    CNGP.drawer.refresh();
+    return { ok: true };
+  }
+
+  function noChapterHint(book) {
+    return '还没有读到正文：' + (book.url
+      ? '请在浏览器里打开这本书的章节页，然后点面板上的「连接 / 刷新」。'
+      : '请先在插件详情页安装浏览器扩展，再给这本书填上来源链接（番茄或晋江的章节页）。');
+  }
+
+  /** 往下念一段；本章念完就提示翻章。返回是否说了话。 */
+  async function speakNext(speakerId) {
+    const book = bookOfSpeaker(speakerId);
+    if (!book) return false;
+    if (!book.chapter) {
+      const res = await loadChapter(speakerId, 'attach');
+      if (!res.ok) { await say(speakerId, res.error || noChapterHint(book)); return true; }
+    }
+    const ch = book.chapter;
+    if (book.index >= ch.paragraphs.length) {
+      await say(speakerId, '本章已读完，发送「下一章」继续');
+      return true;
+    }
+    const paragraph = ch.paragraphs[book.index];
+    book.index++;
+    saveProgress(book);
+    await say(speakerId, paragraph, ch.fontURL);
+    CNGP.drawer.refresh();
+    return true;
+  }
+
+  /** 翻章：念出新章节的第一段。 */
+  async function turnChapter(speakerId, op, target) {
+    const book = bookOfSpeaker(speakerId);
+    if (!book) return false;
+    const res = await loadChapter(speakerId, op, target);
+    if (res.opened) { await say(speakerId, res.message); return true; }
+    if (!res.ok) { await say(speakerId, res.error || '没有翻过去，请稍后再试'); return true; }
+    return speakNext(speakerId);
+  }
+
+  /** 目录（bridge 的 catalog）。给面板的目录窗口用。 */
+  async function fetchCatalog(speakerId) {
+    const book = bookOfSpeaker(speakerId);
+    if (!book) return { error: '这本书已经不在了' };
+    const res = await bridgeRequest('catalog', book);
+    if (res && res.opened) return { error: res.message };
+    if (res && res.error) return res;
+    if (!res || !Array.isArray(res.chapters) || !res.chapters.length) return { error: '来源页面没有可用目录' };
+    return res;
+  }
+
+  // ---- 用户发了一句话（cngp:sent） ----
+
+  function enqueue(speakerId, text) {
+    const q = queue.get(speakerId) || [];
+    q.push(text);
+    queue.set(speakerId, q);
+    if (busy.get(speakerId)) return;
+    busy.set(speakerId, (async () => {
+      try {
+        while (true) {
+          const next = queue.get(speakerId);
+          if (!next || !next.length) break;
+          const say0 = next.shift();
+          const t = String(say0 || '').trim();
+          if (/^(下一章|下章)$/.test(t)) await turnChapter(speakerId, 'next');
+          else if (/^(上一章|上章)$/.test(t)) await turnChapter(speakerId, 'previous');
+          else if (/^目录$/.test(t)) { openCatalog(speakerId); }
+          else await speakNext(speakerId);
+        }
+      } catch (e) {
+        try { await say(speakerId, (e && e.message) ? e.message : '没有念出来，请稍后再试'); } catch {}
+      } finally {
+        busy.delete(speakerId);
       }
-      if (!created) { const d = await api('/api/plugins/novel-reader/models', { body: { name: name.value.trim(), url: isTXT ? '' : url.value.trim() } }); created = d.model; name.disabled = true; mode.disabled = true; url.disabled = true; }
-      if (isTXT) await api('/api/plugins/novel-reader/' + encodeURIComponent(created.id) + '/text', { method: 'PUT', body: { text } });
-      await novelLoad(); const model = novelModels.find(m => m.id === created.id) || created;
-      if (isTXT || mode.value === 'other') { novelSources[model.id] = mode.value; try { localStorage.setItem('cngp_novel_sources_' + state.me.id, JSON.stringify(novelSources)); } catch {} }
-      root.innerHTML = ''; novelSelect(model); if (isTXT) await novelReaderControl('attach', model);
-    } catch (err) { toast(err.message); save.disabled = false; }
-  };
-  name.focus();
-}
+    })());
+  }
 
-// 插件自初始化：脚本由基座按启用目录注入，加载完成即渲染阅读模型入口
-if (!window.__novelDegraded) novelLoad().catch(() => { });
+  window.addEventListener('cngp:sent', e => {
+    const d = e.detail || {};
+    const speakerId = speakerOfConv(d.conv);
+    if (!speakerId) return;
+    enqueue(speakerId, d.text);
+  });
+
+  // ---- 右侧面板 ----
+
+  function row(label, value) {
+    const el = document.createElement('div');
+    el.className = 'novel-row';
+    const l = document.createElement('span'); l.className = 'novel-row-label'; l.textContent = label;
+    const v = document.createElement('span'); v.className = 'novel-row-value'; v.textContent = value;
+    el.append(l, v);
+    return el;
+  }
+
+  function openCatalog(speakerId) {
+    const book = bookOfSpeaker(speakerId);
+    if (!book) return;
+    if (busy.get(speakerId)) { CNGP.toast('正在读取章节，请稍候'); return; }
+    const picker = window.openPicker('目录 · ' + book.name);
+    const note = document.createElement('p');
+    note.className = 'novel-note';
+    note.textContent = '正在读取来源网站目录…';
+    picker.panel.appendChild(note);
+    busy.set(speakerId, fetchCatalog(speakerId).then(res => {
+      note.textContent = res && res.chapters ? '共 ' + res.chapters.length + ' 章' :
+        (res && res.error) || '来源页面没有可用目录';
+      if (!res || !res.chapters) return;
+      const list = document.createElement('div');
+      list.className = 'novel-catalog';
+      for (const ch of res.chapters) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'novel-catalog-item';
+        b.textContent = ch.title;
+        b.title = ch.title;
+        if (book.chapter && book.chapter.url === ch.url) b.classList.add('is-current');
+        b.onclick = () => {
+          if (busy.get(speakerId)) { CNGP.toast('正在读取，请稍候'); return; }
+          picker.close();
+          busy.set(speakerId, turnChapter(speakerId, 'jump', ch.url).finally(() => busy.delete(speakerId)));
+        };
+        list.appendChild(b);
+      }
+      picker.panel.appendChild(list);
+    }).finally(() => busy.delete(speakerId)));
+  }
+
+  function renderPanel(el, speakerId) {
+    const book = bookOfSpeaker(speakerId);
+    el.classList.add('novel-panel');
+    if (!book) {
+      const p = document.createElement('p');
+      p.className = 'novel-note';
+      p.textContent = '正在读取书目…';
+      el.appendChild(p);
+      void loadBooks().then(() => CNGP.drawer.refresh());
+      return;
+    }
+    const connected = bridgeReady();
+    const hasChapter = !!(book.chapter && book.chapter.paragraphs.length);
+
+    const head = document.createElement('div');
+    head.className = 'novel-panel-head';
+    const name = document.createElement('strong');
+    name.className = 'novel-panel-name';
+    name.textContent = book.name;
+    head.appendChild(name);
+    el.appendChild(head);
+
+    el.appendChild(row('来源', sourceLabel(book.url)));
+    el.appendChild(row('扩展', connected ? '已连接' : '未连接'));
+    el.appendChild(row('章节', book.chapter ? (book.chapter.title || book.chapter.url) : '还没读到'));
+    el.appendChild(row('进度', hasChapter ? '第 ' + (book.index + 1) + ' 段 / 共 ' + book.chapter.paragraphs.length + ' 段' : '—'));
+
+    const actions = document.createElement('div');
+    actions.className = 'novel-panel-actions';
+    const mk = (label, fn, primary) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = primary ? 'novel-btn is-primary' : 'novel-btn';
+      b.textContent = label;
+      b.onclick = () => { if (busy.get(speakerId)) { CNGP.toast('正在读取，请稍候'); return; } fn(); };
+      actions.appendChild(b);
+      return b;
+    };
+    mk('连接 / 刷新', () => { busy.set(speakerId, loadChapter(speakerId, 'attach').then(() => { busy.delete(speakerId); })); }, true);
+    mk('上一章', () => turnChapter(speakerId, 'previous'));
+    mk('下一章', () => turnChapter(speakerId, 'next'));
+    mk('目录', () => openCatalog(speakerId));
+    el.appendChild(actions);
+
+    if (book.url) {
+      const link = document.createElement('a');
+      link.className = 'novel-note';
+      link.href = book.chapter && book.chapter.url ? book.chapter.url : book.url;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.textContent = '打开来源章节页 ↗';
+      el.appendChild(link);
+    }
+
+    const tip = document.createElement('p');
+    tip.className = 'novel-note';
+    if (!connected) {
+      tip.textContent = '还没有连上浏览器扩展：在插件详情页下载并安装扩展（步骤就在详情页里），' +
+        '然后在浏览器里打开这本书的章节页，回到这里发一句「继续」或点「连接 / 刷新」。';
+    } else if (!hasChapter) {
+      tip.textContent = '扩展已连接：到浏览器里打开这本书的章节页，然后点「连接 / 刷新」或发一句「继续」。';
+    } else {
+      tip.textContent = '发任何一句话念下一段；「下一章」「上一章」「目录」翻章。';
+    }
+    el.appendChild(tip);
+  }
+
+  // ---- 会话打开：认出这是哪本书，挂面板 ----
+
+  function attachPanel(speakerId) {
+    const book = bookOfSpeaker(speakerId);
+    CNGP.drawer.setPanel({
+      title: book ? book.name : '阅读',
+      render: el => renderPanel(el, speakerId),
+    });
+  }
+
+  window.addEventListener('cngp:conv-opened', e => {
+    const d = e.detail || {};
+    const speakerId = speakerOfConv(d.conv);
+    if (speakerId) { attachPanel(speakerId); return; }
+    // 书目列表可能还没取到（脚本刚加载、或是在别的设备上加的书）：先对一遍再挂
+    void loadBooks().then(() => {
+      const again = speakerOfConv(d.conv);
+      if (again) attachPanel(again);
+    });
+  });
+
+  // ---- 详情页的「添加书目」按钮（cngp:plugin-action） ----
+
+  function openAddBook() {
+    const picker = window.openPicker('添加书目');
+    const form = document.createElement('form');
+    form.className = 'novel-form';
+    const name = document.createElement('input');
+    name.type = 'text';
+    name.maxLength = 40;
+    name.required = true;
+    name.placeholder = '书名（比如「三体」）';
+    name.setAttribute('aria-label', '书名');
+    const url = document.createElement('input');
+    url.type = 'url';
+    url.placeholder = '来源链接（番茄或晋江的章节页，可留空）';
+    url.setAttribute('aria-label', '来源链接');
+    const hint = document.createElement('p');
+    hint.className = 'novel-note';
+    hint.textContent = '添加后它会出现在侧栏「机器人」分区里，和它聊天就能读。';
+    const actions = document.createElement('div');
+    actions.className = 'novel-form-actions';
+    const submit = document.createElement('button');
+    submit.type = 'submit';
+    submit.className = 'novel-btn is-primary';
+    submit.textContent = '添加';
+    actions.appendChild(submit);
+    form.append(name, url, hint, actions);
+    picker.panel.appendChild(form);
+    form.onsubmit = async ev => {
+      ev.preventDefault();
+      const bookName = name.value.trim();
+      const src = url.value.trim();
+      if (!bookName) return;
+      if (src) {
+        try {
+          const u = new URL(src);
+          if ((u.protocol !== 'https:' && u.protocol !== 'http:') || !u.hostname || u.username || src.length > 2048) {
+            throw new Error('请输入有效的 http 或 https 链接');
+          }
+        } catch (err) { CNGP.toast(err.message || '链接无效'); return; }
+      }
+      submit.disabled = true;
+      try {
+        const d = await CNGP.api(API + '/models', { body: { name: bookName, url: src } });
+        const model = d.model;
+        // 给书配上它的对话方（幂等：同一本书只配一个）；会话列表随后刷新，侧栏就有了
+        await CNGP.speakers.create({ name: bookName, plugin: PLUGIN, ref: model.id });
+        await loadBooks();
+        picker.close();
+        CNGP.toast('已添加「' + bookName + '」，到侧栏找它开始阅读');
+      } catch (e) {
+        CNGP.toast(e && e.message ? e.message : '没有添加成功');
+        submit.disabled = false;
+      }
+    };
+    name.focus();
+  }
+
+  window.addEventListener('cngp:plugin-action', e => {
+    if ((e.detail || {}).plugin === PLUGIN) openAddBook();
+  });
+
+  // ---- 样式（只管自己面板里的东西；见 plugins/README.md 的样式边界） ----
+
+  const style = document.createElement('style');
+  style.textContent = [
+    '.novel-panel{display:flex;flex-direction:column;gap:10px;font-size:var(--cngp-fs-ui, 14px);line-height:1.6}',
+    '.novel-panel-head{display:flex;align-items:baseline;gap:8px}',
+    '.novel-panel-name{font-size:var(--cngp-fs-ui, 14px);font-weight:600}',
+    '.novel-row{display:flex;gap:10px}',
+    '.novel-row-label{flex:0 0 3.5em;color:var(--cngp-t3, #888)}',
+    '.novel-row-value{flex:1;min-width:0;word-break:break-all;color:var(--cngp-t1, #222)}',
+    '.novel-panel-actions{display:flex;flex-wrap:wrap;gap:8px}',
+    '.novel-btn{padding:4px 12px;border:1px solid rgba(127,127,127,.45);border-radius:999px;background:transparent;color:inherit;cursor:pointer;font-size:var(--cngp-fs-ui, 14px)}',
+    '.novel-btn.is-primary{border-color:transparent;background:var(--cngp-accent, #6b5bd2);color:#fff}',
+    '.novel-btn:disabled{opacity:.5;cursor:default}',
+    '.novel-note{margin:0;font-size:var(--cngp-fs-caption, 12px);font-weight:400;line-height:1.6;color:var(--cngp-t3, #888)}',
+    'a.novel-note{color:var(--cngp-t2, #555)}',
+    '.novel-form{display:flex;flex-direction:column;gap:10px}',
+    '.novel-form input{width:100%;box-sizing:border-box;padding:7px 10px;border:1px solid rgba(127,127,127,.45);border-radius:8px;background:transparent;color:inherit;font-size:var(--cngp-fs-ui, 14px)}',
+    '.novel-form-actions{display:flex;justify-content:flex-end}',
+    '.novel-catalog{display:flex;flex-direction:column;gap:2px;max-height:44vh;overflow:auto}',
+    '.novel-catalog-item{padding:6px 10px;border:0;border-radius:8px;background:transparent;color:inherit;text-align:left;cursor:pointer;font-size:var(--cngp-fs-ui, 14px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+    '.novel-catalog-item:hover{background:rgba(127,127,127,.14)}',
+    '.novel-catalog-item.is-current{color:var(--cngp-accent, #6b5bd2)}',
+  ].join('\n');
+  document.head.appendChild(style);
+
+  // 脚本加载完先把书目对一遍（对话方列表、阅读进度），后面打开会话就不用等
+  void loadBooks();
+})();
