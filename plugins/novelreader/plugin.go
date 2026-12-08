@@ -33,7 +33,7 @@ const (
 	Name       = "novel-reader"
 	Title      = "阅读"
 	Desc       = "把你在番茄 / 晋江登录态下打开的章节，像聊天一样一段一段读给你听（需要浏览器扩展）"
-	FrontendJS = "/plugins/novel-reader/novel.js?v=2.8.2"
+	FrontendJS = "/plugins/novel-reader/novel.js?v=2.8.2.1"
 )
 
 // WithUser / userIDFrom 为 pluginbase 统一身份契约的薄封装（保留以兼容既有调用）。
