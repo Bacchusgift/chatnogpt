@@ -1009,8 +1009,16 @@ func (s *dbStore) AddMessageWithImage(convID, senderID, nickname, content, clien
 			return nil, err
 		}
 	}
+	ts := now()
+	// 同一秒里的消息在数据库后端上按 id 随机排序，先后会颠倒：对话方把几段书一次交上来时
+	// 段落必须按念的顺序落库。这里保证同一会话内 ts 严格递增（跟上一条同秒就 +1 秒；
+	// 时间显示只到分钟，看不出来），机器人连发两条也一并受益。
+	var lastTS int64
+	if err := s.db.QueryRow("SELECT ts FROM messages WHERE conv_id=? ORDER BY ts DESC, id DESC LIMIT 1", convID).Scan(&lastTS); err == nil && ts <= lastTS {
+		ts = lastTS + 1
+	}
 	m := &Message{
-		ID: newID(), SenderID: senderID, Nickname: nickname, Content: content, TS: now(),
+		ID: newID(), SenderID: senderID, Nickname: nickname, Content: content, TS: ts,
 		ClientMsgID: clientMsgID, ImageID: imageID, ReplyTo: replyTo, FontURL: fontURL,
 	}
 	if _, err := s.db.Exec(`INSERT INTO messages (id, conv_id, sender_id, nickname, content, ts, client_msg_id, image_id, reply_to, font_url)
@@ -1832,9 +1840,10 @@ func (s *dbStore) BotByName(name string) (*Bot, bool) {
 }
 
 // SpeakerByRef 找 kind=speaker、属于 plugin、对应插件对象 ref 的对话方。
+// 已删除的也算数：补建入口要靠它分辨「这个对话方被创建者删过，不该复活」。
 func (s *dbStore) SpeakerByRef(plugin, ref string) (*Bot, bool) {
 	b, err := scanBot(s.db.QueryRow(`SELECT `+botCols+` FROM bots b JOIN users u ON u.id=b.id
-		WHERE b.deleted_at=0 AND b.kind=? AND b.plugin=? AND b.ref=? LIMIT 1`, BotKindSpeaker, plugin, ref))
+		WHERE b.kind=? AND b.plugin=? AND b.ref=? LIMIT 1`, BotKindSpeaker, plugin, ref))
 	if err != nil {
 		return nil, false
 	}

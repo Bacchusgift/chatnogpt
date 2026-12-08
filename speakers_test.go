@@ -263,3 +263,35 @@ func TestSpeakerEnsureSpeakerRename(t *testing.T) {
 		t.Fatal("对话方的名字被重复占用成功了，不该发生")
 	}
 }
+
+func TestSpeakerDeletedNotResurrected(t *testing.T) {
+	env, alice, _, aliceID, _, speakerID, _, ref := newSpeakerEnv(t)
+
+	// 创建者删掉对话方以后，插件的老数据补建不许把它复活：同一条 ref 找回的是那个已删除的
+	code, _ := doJSON(t, "DELETE", env.ts.URL+"/api/speakers/"+speakerID, alice, nil)
+	if code != http.StatusOK {
+		t.Fatalf("删除失败: %d", code)
+	}
+	id, err := env.srv.ensureSpeaker(aliceID, "novel-reader", ref, "三体")
+	if err != nil {
+		t.Fatalf("ensureSpeaker: %v", err)
+	}
+	if id != speakerID {
+		t.Fatalf("补建新建了一个对话方（新 id %s），应该原样交还已删除的那个", id)
+	}
+	b, _ := env.srv.store.BotByID(id)
+	if b != nil && b.DeletedAt == 0 {
+		t.Fatal("已删除的对话方被补建复活了")
+	}
+	// 名册上也没有活着的对话方了
+	list := env.srv.store.ListBots(aliceID)
+	for i := range list {
+		if isSpeaker(&list[i]) {
+			t.Fatal("删除后的对话方还在名册里")
+		}
+	}
+	// say 也理所当然地 404（它不再说话）
+	if code, _ := doJSON(t, "POST", env.ts.URL+"/api/speakers/"+speakerID+"/say", alice, map[string]any{"segments": []string{"还在吗"}}); code != http.StatusNotFound {
+		t.Fatalf("删除后的 say 应为 404，得到 %d", code)
+	}
+}

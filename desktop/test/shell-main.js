@@ -361,6 +361,9 @@ async function openShell(url) {
 // 启动：服务器很慢 → 先看到启动画面 → 页面加载完换成主窗口。主窗口里是玻璃测试页。
 async function scenarioStartup(t) {
   const api = await openShell(`${t.servers.origin}/slow?to=%2Fbridge.html`);
+  // 1.2.1 起：壳在建窗口之前把应用主题固定为深色，材质深浅和页面配色都不跟随系统外观（INTEGRATION.md 第 3 节）
+  result.info.themeSource = electron.nativeTheme.themeSource;
+  check('壳把应用主题固定为深色（nativeTheme.themeSource = dark）', electron.nativeTheme.themeSource === 'dark', String(result.info.themeSource));
   const ready = waitEvent(api.events, 'ready');
   await waitFor(() => api.splash.isVisible(), 10000, '启动画面显示出来');
   await wait(600);

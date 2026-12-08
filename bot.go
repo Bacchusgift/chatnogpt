@@ -805,8 +805,10 @@ func (s *server) checkBotAvatar(actorID, imageID string) error {
 }
 
 // handleBots GET 列出我能用的机器人；POST 新建。
-// GET 回的三样：enabled（这个人现在有没有能用的模型：站点有默认，或者有他能选到的；没有时名册也一并不给，
-// 界面当机器人功能关着）、has_default（站点有没有默认模型——没有的话新建机器人时「模型」就得选）、
+// GET 回的三样：enabled（这个人现在有没有能用的模型——语义收窄成「能不能建/用普通的 AI 机器人」：
+// 没有能用的模型时，普通的机器人不出现、也建不了（TestBotFeatureDisabled 盯着），
+// 但对话方（kind=speaker，「阅读」）不依赖任何模型，照样列出、照样能用）；
+// has_default（站点有没有默认模型——没有的话新建机器人时「模型」就得选）；
 // model_name（站点默认模型在界面上叫什么，只有显示名）。
 func (s *server) handleBots(w http.ResponseWriter, r *http.Request) {
 	u := s.authUser(r)
@@ -816,17 +818,18 @@ func (s *server) handleBots(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.Method {
 	case http.MethodGet:
-		if !s.anyModelFor(u) {
-			writeJSON(w, http.StatusOK, map[string]any{"enabled": false, "bots": []any{}, "has_default": false})
-			return
-		}
 		def, hasDef := s.defaultModelChoice()
+		enabled := s.anyModelFor(u)
 		list := s.store.ListBots(u.ID)
 		out := make([]map[string]any, 0, len(list))
 		for i := range list {
-			out = append(out, s.botView(&list[i], u.ID, def, hasDef))
+			b := &list[i]
+			if !enabled && !isSpeaker(b) {
+				continue
+			}
+			out = append(out, s.botView(b, u.ID, def, hasDef))
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"enabled": true, "bots": out, "model_name": modelNameOf(def), "has_default": hasDef})
+		writeJSON(w, http.StatusOK, map[string]any{"enabled": enabled, "bots": out, "model_name": modelNameOf(def), "has_default": hasDef})
 	case http.MethodPost:
 		if !s.anyModelFor(u) {
 			writeErr(w, http.StatusNotFound, ErrBotDisabled)

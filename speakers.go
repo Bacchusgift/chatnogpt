@@ -37,8 +37,13 @@ func speakerView(b *Bot) map[string]any {
 // ensureSpeaker 实现 pluginbase.SpeakerBackend：按 plugin+ref 找对话方，没有就建一个
 // （私有、不带模型、不归机器人引擎管），顺手把它和创建者的私聊建出来（复用 ConvWith：
 // 有了就不再建）。书改名了对话方的名字跟着改。
+// 创建者删过的对话方不复活：插件的老数据补建对「已删除」的按原样交还（它不再说话，
+// 名字也不改）——删了又建、建了又删的僵尸就是这么来的。
 func (s *server) ensureSpeaker(ownerID, plugin, ref, name string) (string, error) {
 	if b, ok := s.store.SpeakerByRef(plugin, ref); ok {
+		if b.DeletedAt != 0 {
+			return b.ID, nil
+		}
 		if b.OwnerID != ownerID {
 			return "", ErrForbidden
 		}

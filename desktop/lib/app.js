@@ -25,6 +25,12 @@ function normalizeURL(input) {
 
 // 启动桌面壳。返回值是给托盘回调和验收脚本用的句柄；没拿到单实例锁（已经开着一个）时返回 null。
 function boot({ url = resolveURL(), material = process.env.CHATNOGPT_MATERIAL || '' } = {}) {
+  // 应用只有深色主题，外观不跟随系统。必须在建任何窗口之前设置：
+  // macOS 上 Electron 会把 NSApp.appearance 固定成 darkAqua（themeSource = system 时置回 nil、跟随系统），
+  // vibrancy 材质跟着窗口的 effectiveAppearance 走——不固定的话，系统外观是浅色时毛玻璃就取了白底（1.2.0 的毛病）；
+  // Windows 上同一件事走 DWM 的深色标记（DWMWA_USE_IMMERSIVE_DARK_MODE 跟着 shouldUseDarkColors 走），亚克力同理。
+  // 页面里的 prefers-color-scheme 也从这里恒定为 dark。
+  nativeTheme.themeSource = 'dark';
   const appURL = normalizeURL(url);
   const origin = new URL(appURL).origin;
   // Windows 上用多尺寸的 ico，任务栏和各种缩放比例下都取到合适的那一张

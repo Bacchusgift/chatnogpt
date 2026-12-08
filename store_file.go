@@ -1578,11 +1578,12 @@ func (s *fileStore) BotByName(name string) (*Bot, bool) {
 }
 
 // SpeakerByRef 找 kind=speaker、属于 plugin、对应插件对象 ref 的对话方（需持锁逐个看）。
+// 已删除的也算数：补建入口要靠它分辨「这个对话方被创建者删过，不该复活」。
 func (s *fileStore) SpeakerByRef(plugin, ref string) (*Bot, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, b := range s.d.Bots {
-		if b.DeletedAt == 0 && isSpeaker(b) && b.Plugin == plugin && b.Ref == ref {
+		if isSpeaker(b) && b.Plugin == plugin && b.Ref == ref {
 			return s.withName(b), true
 		}
 	}

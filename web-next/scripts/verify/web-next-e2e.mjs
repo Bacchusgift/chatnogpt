@@ -5943,6 +5943,17 @@ try {
       const r = el?.getBoundingClientRect();
       return { w: r ? Math.round(r.width) : 0, vw: innerWidth, page: document.documentElement.scrollWidth > innerWidth + 1, inner: !!el && el.scrollWidth > el.clientWidth + 1 };
     }, selector);
+  /** 打开机器人页并等它画完：名册全空时是「还没有配置模型」的提示；名册上有对话方
+   * （「阅读」的书不依赖模型）时照常画名册。两种都算就绪。 */
+  const waitBotsPageSettled = async (page, what) => {
+    await until(
+      page,
+      () => !!document.querySelector('[data-shot="bots-no-model"]') || !!document.querySelector('.cx-bot-card'),
+      what,
+      15000,
+    );
+    await sleep(400);
+  };
   /** 从「个人设置」里的「模型供应商」那一行进抽屉（管理员） */
   const openProvidersFromSettings = async page => {
     await tap(page, '[data-shot="account"]');
@@ -6035,14 +6046,83 @@ try {
       list0.raw.slice(0, 100),
     );
     await tap(A2, '[data-shot="nav-bots"]');
-    await until(A2, () => !!document.querySelector('[data-shot="bots-no-model"]'), '机器人页上的「还没有配置模型」');
-    const notice = (await textOf(A2, '[data-shot="bots-no-model"]')).replace(/\s+/g, ' ');
-    check(
-      notice.includes('还没有配置模型') && !!(await A2.$('[data-shot="bots-configure"]')) && !(await A2.$('[data-shot="new-bot"]')),
-      '管理员打开机器人页：看到「还没有配置模型」和「去配置」，没有「新建机器人」',
-      notice.slice(0, 50),
-    );
+    await waitBotsPageSettled(A2, '机器人页（提示或名册）');
+    // 名册全空：提示和「去配置」；名册上有对话方（「阅读」的书不依赖模型，共享数据的站点上甲名下就有）：照常画名册、没有「新建机器人」
+    const noticeEl = await A2.$('[data-shot="bots-no-model"]');
+    if (noticeEl) {
+      const notice = (await textOf(A2, '[data-shot="bots-no-model"]')).replace(/\s+/g, ' ');
+      check(
+        notice.includes('还没有配置模型') && !!(await A2.$('[data-shot="bots-configure"]')) && !(await A2.$('[data-shot="new-bot"]')),
+        '管理员打开机器人页（名册全空）：看到「还没有配置模型」和「去配置」，没有「新建机器人」',
+        notice.slice(0, 50),
+      );
+    } else {
+      const rosterFacts = await A2.evaluate(() => ({
+        cards: document.querySelectorAll('.cx-bot-card').length,
+        readers: [...document.querySelectorAll('.cx-bot-tag')].filter(e => (e.textContent ?? '').includes('阅读')).length,
+        newBot: !!document.querySelector('[data-shot="new-bot"]'),
+      }));
+      check(rosterFacts.cards > 0 && rosterFacts.readers > 0 && !rosterFacts.newBot, '管理员打开机器人页（名册上有对话方）：照常画名册、带「阅读」标签，没有「新建机器人」', JSON.stringify(rosterFacts));
+    }
     await shot(A2, '60-p-no-model-desktop');
+
+    // 「阅读」不依赖模型：没配模型也能添加书目、出现在「机器人」分区、念出来的段落照走播放；
+    // 受限的只有「新建普通的 AI 机器人」（下面的接口断言）。
+    const BOOK_NM = '没模型也能读';
+    await tap(A2, '[data-shot="nav-plugins"]');
+    await until(A2, () => !!document.querySelector('[data-shot="plugins-page"]'), '没配模型站点上的插件页');
+    await sleep(600);
+    await tap(A2, '[data-shot="plugin-action-novel-reader"]');
+    await until(A2, () => !!document.querySelector('.cx-picker'), '没配模型站点上的添加书目窗口');
+    await fill(A2, '.cx-picker input[aria-label="书名"]', BOOK_NM);
+    await fill(A2, '.cx-picker input[aria-label="来源链接"]', 'https://fanqienovel.com/reader/3001');
+    await tap(A2, '.cx-picker .novel-btn.is-primary');
+    await until(A2, () => !document.querySelector('.cx-picker'), '没配模型站点上添加书目的窗口关掉', 15000);
+    const rowSelNM = `[data-shot="${await waitRow(A2, BOOK_NM, '没配模型时侧栏里出现这本书')}"]`;
+    const rowTextNM = await A2.evaluate(sel => document.querySelector(sel)?.textContent ?? '', rowSelNM);
+    check(rowTextNM.includes(BOOK_NM) && rowTextNM.includes('阅读'), '没配模型：书照常出现在「机器人」分区，带「阅读」标签', rowTextNM.slice(0, 40));
+    await until(A2, () => !!document.querySelector('[data-shot="bot-avatar"]'), '没配模型时也能打开和书的私聊');
+    // 扮演扩展（attach 一个固定章节）+ 播放探针
+    await A2.evaluate(() => {
+      document.documentElement.dataset.cngpReaderBridge = 'ready';
+      document.documentElement.dataset.cngpReaderBridgeVersion = '0.3.8-fake';
+      window.postMessage({ channel: 'cngp-reader-ready', version: '0.3.8-fake' }, location.origin);
+      const text = '夜里风大，台里的灯一盏一盏熄下去，只剩机房那一排还亮着。她把外套裹紧了些，沿着熟悉的水泥台阶往上走，风从山谷里灌上来，把她的头发吹得散乱。值班室的门虚掩着，桌上摊着一叠没有算完的记录纸，铅笔搁在页边，压着一角被风吹起的信笺。她坐下来，把台灯拧亮了一格，心里想的仍是白天没有算完的那一组数据。';
+      window.addEventListener('message', event => {
+        if (event.source !== window || event.origin !== location.origin) return;
+        const data = event.data;
+        if (!data || data.channel !== 'cngp-reader-request' || data.op === 'catalog') return;
+        window.postMessage({ channel: 'cngp-reader-response', id: data.id, response: { url: 'https://fanqienovel.com/reader/3001', title: '第一章 夜班', text, fontURL: 'https://lf3-awef.bytetos.com/obj/fake-chapter.woff2', paragraphs: 1 } }, location.origin);
+      });
+      window.__nmSeen = { thinking: false, typing: false };
+      window.__nmTimer = setInterval(() => {
+        if (document.querySelector('.cx-msg-thinking')) window.__nmSeen.thinking = true;
+        if (document.querySelector('.cx-msg-ai.is-typing')) window.__nmSeen.typing = true;
+      }, 120);
+    });
+    await send(A2, '继续');
+    await waitText(A2, '.cx-stage-body', '夜里风大', '没配模型：念出第一段', 30000);
+    const nmSeen = await A2.evaluate(() => window.__nmSeen);
+    check(nmSeen.thinking && nmSeen.typing, '没配模型：念的段落一样走「思考中 → 已思考 → 逐字输出」', JSON.stringify(nmSeen));
+    await tap(A2, '[data-shot="nav-bots"]');
+    await until(A2, () => !!document.querySelector('[data-shot="bots-page"]'), '没配模型时的机器人名册页');
+    await sleep(700);
+    await shot(A2, '62-p-no-model-reading');
+    await tap(A2, '[aria-label="返回聊天"]');
+    await sleep(500);
+    const nmCreate = await fetch(`${BASE2}/api/bots`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + tokA2 },
+      body: JSON.stringify({ name: '没模型建的' }),
+    });
+    check(nmCreate.status === 404, '没配模型：新建普通的 AI 机器人仍然被拒', String(nmCreate.status));
+    // 清理：把书删掉，后面的供应商步骤还要在「还没有配置模型」的提示上继续（这个窗口开过和书的对话，假字体的拦截已经罩着它）
+    const nmSpeakers = await (await fetch(`${BASE2}/api/speakers`, { headers: { Authorization: 'Bearer ' + tokA2 } })).json();
+    for (const sp of nmSpeakers.speakers ?? []) {
+      await fetch(`${BASE2}/api/speakers/${sp.id}`, { method: 'DELETE', headers: { Authorization: 'Bearer ' + tokA2 } });
+    }
+    await until(A2, () => (document.querySelectorAll('.cx-bot-tag').length === 0 || [...document.querySelectorAll('.cx-bot-tag')].every(e => (e.textContent ?? '').includes('已删除'))), '书删掉了（名册回到「还没有配置模型」的状态）', 15000).catch(() => {});
+    await A2.evaluate(() => clearInterval(window.__nmTimer));
 
     // 别人：没有入口，设置里没有那一行，调管理接口一律 403
     B2 = await newProviderPage('乙·供应商');
@@ -6088,7 +6168,7 @@ try {
     await until(M2, () => !!document.querySelector('.cx-side-drawer .cx-sidebar'), '手机的侧栏抽屉');
     await sleep(600);
     await tap(M2, '[data-shot="nav-bots"]');
-    await until(M2, () => !!document.querySelector('[data-shot="bots-no-model"]'), '手机上机器人页的提示');
+    await waitBotsPageSettled(M2, '手机上机器人页（提示或名册）');
     await shot(M2, '80-m-no-model');
   });
 
@@ -6096,10 +6176,15 @@ try {
     await A2.bringToFront();
     if (!(await A2.$('[data-shot="bots-no-model"]'))) {
       await tap(A2, '[data-shot="nav-bots"]');
-      await until(A2, () => !!document.querySelector('[data-shot="bots-no-model"]'), '机器人页上的「还没有配置模型」', 8000);
+      await waitBotsPageSettled(A2, '机器人页（提示或名册）');
     }
-    // 从机器人页的「去配置」进来
-    await tap(A2, '[data-shot="bots-configure"]');
+    if (await A2.$('[data-shot="bots-configure"]')) {
+      // 名册全空：从机器人页的「去配置」进来
+      await tap(A2, '[data-shot="bots-configure"]');
+    } else {
+      // 名册上有对话方（阅读的书）：从个人设置进
+      await openProvidersFromSettings(A2);
+    }
     await until(A2, () => !!document.querySelector('[data-shot="providers-list"]'), '模型供应商的抽屉', 8000);
     await sleep(500);
     const empty = {
@@ -6692,7 +6777,7 @@ try {
     const none = await api2(tokA2, 'GET', '/api/bots');
     check(none.json.enabled === false && none.json.has_default === false, '供应商都删了：站点又回到一个模型都没有', JSON.stringify(none.json));
     await tap(A2, '[data-shot="nav-bots"]');
-    await until(A2, () => !!document.querySelector('[data-shot="bots-no-model"]'), '机器人页上的「还没有配置模型」', 8000);
+    await waitBotsPageSettled(A2, '机器人页（提示或名册）');
     check(true, '甲的机器人页又是「还没有配置模型」和「去配置」');
   });
 

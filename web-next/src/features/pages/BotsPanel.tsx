@@ -95,10 +95,13 @@ export function BotsPanel() {
   const me = app.use(s => s.me.id);
   const botsEnabled = app.use(s => s.botsEnabled);
   const isAdmin = app.use(s => s.isAdmin);
+  // 名册上有没有活着的东西：对话方（阅读的书）不依赖模型，没配模型时它也在
+  const hasRoster = bots.some(b => !b.deleted);
 
-  // 这个站点还没有能用的模型：管理员看到「还没有配置模型」和「去配置」；
-  // 别人（其实到不了这一页，入口也不给）只看到一句中性的话，不引导任何人去配置
-  if (!botsEnabled) {
+  // 这个站点还没有能用的模型，名册上也什么都没有：管理员看到「还没有配置模型」和「去配置」；
+  // 别人（其实到不了这一页，入口也不给）只看到一句中性的话，不引导任何人去配置。
+  // 有对话方时名册照常画（见下面），「新建机器人」藏起来——建 AI 机器人要先有模型
+  if (!botsEnabled && !hasRoster) {
     return (
       <div className="cx-page cx-roster-page" data-shot="bots-page">
         <header className="cx-page-head" data-app-drag>
@@ -137,16 +140,18 @@ export function BotsPanel() {
           <h1>机器人</h1>
           <p>可以私聊，也可以拉进群聊。你和它的对话只属于你自己。</p>
         </div>
-        <Button
-          type="primary"
-          icon={<PlusOutlined />}
-          className="cx-roster-new"
-          aria-label="新建机器人"
-          data-shot="new-bot"
-          onClick={() => app.set({ modal: { kind: 'botNew' } })}
-        >
-          {isMobile ? null : '新建机器人'}
-        </Button>
+        {botsEnabled ? (
+          <Button
+            type="primary"
+            icon={<PlusOutlined />}
+            className="cx-roster-new"
+            aria-label="新建机器人"
+            data-shot="new-bot"
+            onClick={() => app.set({ modal: { kind: 'botNew' } })}
+          >
+            {isMobile ? null : '新建机器人'}
+          </Button>
+        ) : null}
       </header>
 
       <div className="cx-page-body cngp-scroll">
