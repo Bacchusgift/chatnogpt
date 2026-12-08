@@ -82,13 +82,17 @@
   --cngp-blur: blur(16px);
 
   /*
-   * 壁纸和盖在它上面的两层。最底下是那张深空壁纸（src/assets/wallpaper-space.webp，自己生成的）；
+   * 壁纸和盖在它上面的两层。最底下是那张壁纸：默认是深空（src/assets/wallpaper-space.webp，自己生成的），
+   * 个人设置里可以换内置的其它几套，也可以用自己的图（存在本机，见 theme/wallpaper.ts）。
+   * 地址和自定义壁纸的深色遮罩都由 theme/wallpaper.ts 写进变量：--cngp-wallpaper-src 是图的地址，
+   * --cngp-wallpaper-shade 是自定义壁纸上的那层遮罩（内置的壁纸亮度在生成时就卡住了，不用遮罩）。
    * 侧栏是一块半透明的深蓝黑玻璃（72% 不透明 + 很轻的背景模糊，星星和雾隔着它看得见；手机上的抽屉 80%，见 app.css）；
    * 聊天区遮得更实（84%），欢迎页和思考时放宽到 76%，让壁纸最亮的那一团透出来——那就是界面上那团光晕的来源。
-   * 不透明度不是随手定的：壁纸每一处能有多亮（scripts/wallpaper.mjs 里卡住）、面板遮多少，合起来保证最暗一档的字压在任何一处都还有 4.5:1。
-   * 退回方案见文件末尾。
+   * 不透明度不是随手定的：壁纸每一处能有多亮（scripts/wallpaper.mjs 里卡住；自定义壁纸的遮罩按最亮的一撮像素算，
+   * 上限和内置的是同一个）、面板遮多少，合起来保证最暗一档的字压在任何一处都还有 4.5:1。
+   * 退回方案见文件末尾（那几条把 --cngp-wallpaper 整个设成 none，压得过变量里的地址）。
    */
-  --cngp-wallpaper: var(--cngp-wallpaper-src);
+  --cngp-wallpaper: var(--cngp-wallpaper-shade, none), var(--cngp-wallpaper-src);
   --cngp-glass-side: rgba(26, 29, 42, 0.72);
   --cngp-glass-side-drawer: rgba(26, 29, 42, 0.8);
   --cngp-blur-side: blur(4px) saturate(125%);

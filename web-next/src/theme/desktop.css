@@ -8,6 +8,8 @@
  * 有可用的材质时：不铺整页的壁纸，侧栏变成压了一层暗色的透明面，桌面（系统已经模糊过）从后面透出来；
  * 对话区、内嵌页、弹层照旧是不透明的——要读的字都落在不透明的东西上。
  * 材质不可用（none）、浏览器不支持背景模糊、系统要求减少透明度、低端设备：下面「真正的玻璃」那一段一条都不生效，照常用壁纸。
+ * 选了非默认的壁纸（内置的或自己的，theme/wallpaper.ts 会给 <html> 打 data-wallpaper 标记）：材质那套整个让位，
+ * 按网页的样子铺壁纸、侧栏照旧用网页那块玻璃；恢复默认（标记摘掉）就回到系统材质。
  *
  * 这一块是照着约定写的，没有在桌面壳里实测过（见 MIGRATION.md）。在普通浏览器里可以用
  * ?desktop=acrylic|none 这样的参数把这些标记打上去，看它各自的样子（见 main.tsx）。 */
@@ -42,34 +44,35 @@ html[data-desktop-controls='traffic'] .cx-side-brand {
 }
 
 /* ---- 真正的玻璃 ---- */
+/* 选了非默认壁纸（html[data-wallpaper]）时这一段整段让位：按网页那一套铺壁纸、用网页那块玻璃 */
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   @media (prefers-reduced-transparency: no-preference) {
     /* 侧栏：压了一层暗色的透明面（着色玻璃）。暗色压到 45%：亮壁纸透成浅灰、窗口失去焦点变成中灰时，第三档的字还有 4.9:1 */
-    html.is-desktop:not(.cngp-lite)[data-desktop-material]:not([data-desktop-material='none']) {
+    html.is-desktop:not(.cngp-lite)[data-desktop-material]:not([data-desktop-material='none']):not([data-wallpaper]) {
       --cngp-glass-side: rgba(12, 10, 18, 0.45);
       /* 模糊是系统做过的；页面自己的背景模糊采不到窗口后面，不用再算一遍 */
       --cngp-blur-side: none;
     }
     /* html、body、壳子都不铺底色，材质才透得出来 */
-    html.is-desktop:not(.cngp-lite)[data-desktop-material]:not([data-desktop-material='none']) body,
-    html.is-desktop:not(.cngp-lite)[data-desktop-material]:not([data-desktop-material='none']) .cx-shell {
+    html.is-desktop:not(.cngp-lite)[data-desktop-material]:not([data-desktop-material='none']):not([data-wallpaper]) body,
+    html.is-desktop:not(.cngp-lite)[data-desktop-material]:not([data-desktop-material='none']):not([data-wallpaper]) .cx-shell {
       background: transparent;
     }
     /* 壁纸只画在该不透明的那一块上（侧栏右边的对话区、内嵌页），侧栏背后留空。
        窗口窄到侧栏变成抽屉时，抽屉是盖在整个页面上的，壁纸照旧铺满 */
-    html.is-desktop:not(.cngp-lite)[data-desktop-material]:not([data-desktop-material='none']) .cx-wallpaper {
+    html.is-desktop:not(.cngp-lite)[data-desktop-material]:not([data-desktop-material='none']):not([data-wallpaper]) .cx-wallpaper {
       left: 0;
     }
     @media (min-width: 768px) {
-      html.is-desktop:not(.cngp-lite)[data-desktop-material]:not([data-desktop-material='none']) .cx-wallpaper {
+      html.is-desktop:not(.cngp-lite)[data-desktop-material]:not([data-desktop-material='none']):not([data-wallpaper]) .cx-wallpaper {
         left: 304px;
       }
     }
-    html.is-desktop:not(.cngp-lite)[data-desktop-material]:not([data-desktop-material='none']) .cx-sidebar {
+    html.is-desktop:not(.cngp-lite)[data-desktop-material]:not([data-desktop-material='none']):not([data-wallpaper]) .cx-sidebar {
       border-right-color: rgba(255, 255, 255, 0.06);
     }
     /* macOS 的红绿灯压在侧栏的玻璃上：按钮的符号是浅色的，底下那一条得是不透明的深色才看得清 */
-    html.is-desktop:not(.cngp-lite)[data-desktop-material]:not([data-desktop-material='none'])[data-desktop-controls='traffic'] .cx-side-brand {
+    html.is-desktop:not(.cngp-lite)[data-desktop-material]:not([data-desktop-material='none']):not([data-wallpaper])[data-desktop-controls='traffic'] .cx-side-brand {
       background: #0d0e14;
     }
     /* 登录页本来就是一整块不透明的壁纸，不用改 */

@@ -10,6 +10,7 @@ import { signOut } from '../../store/real/session';
 import { notifDeniedText, notifState, requestNotif, type NotifState } from '../../store/real/notify';
 import { installState, onInstallChange, promptInstall, type InstallState } from '../../lib/install';
 import { convName } from '../chat/display';
+import { WallpaperSection } from '../settings/WallpaperSection';
 
 /** 修改会话标题：只影响自己看到的标题。 */
 export function RenameModal() {
@@ -227,6 +228,11 @@ export function SettingsModal() {
             options={(Object.keys(ACCENTS) as AccentId[]).map(id => ({ label: ACCENTS[id].label, value: id }))}
           />
         </div>
+
+        <Divider className="cx-form-divider" />
+
+        {/* 壁纸：内置几套 + 自己上传（存 IndexedDB，不传服务器）；登录页和桌面端也跟着换 */}
+        <WallpaperSection />
 
         {/* 模型供应商：只有管理员看得到。普通用户那边连这一行都没有（更不会引导谁去配置） */}
         {isAdmin ? (

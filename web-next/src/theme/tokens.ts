@@ -1,5 +1,4 @@
 import { theme } from 'antd';
-import wallpaperUrl from '../assets/wallpaper-space.webp';
 import type { XProvider } from '@ant-design/x';
 
 /** 主题的类型：antd 的 ThemeConfig，再加上 Ant Design X 各组件的 token。 */
@@ -128,8 +127,8 @@ export function applyCssVars(accent: AccentId) {
   root.setProperty('--cngp-accent-text', mix(a.color, '#ffffff', 0.26));
   root.setProperty('--cngp-bubble-bg', a.bubbleBg);
   root.setProperty('--cngp-bubble-text', a.bubbleText);
-  // 壁纸的地址。Vite 对写在 CSS 变量里的 url() 改写不对，所以这里在 JS 里 import 这张图，再把地址写进变量
-  root.setProperty('--cngp-wallpaper-src', `url("${wallpaperUrl}")`);
+  // 壁纸的地址不在这里写：换壁纸、上传自定义壁纸（theme/wallpaper.ts）都动同一个变量，
+  // 跟着强调色一起写会互相覆盖。地址在 JS 里 import 图片再写进变量（Vite 对写在 CSS 里的 url() 改写不对）。
   // 光晕的两个颜色（只写 R, G, B，透明度在样式里给）
   root.setProperty('--cngp-halo-core', a.haloCore);
   root.setProperty('--cngp-halo-edge', a.haloEdge);

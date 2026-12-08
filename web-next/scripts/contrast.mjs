@@ -18,6 +18,8 @@ import puppeteer from 'puppeteer-core';
 
 const BASE = process.env.BASE || 'http://127.0.0.1:5173';
 const ONLY = (process.env.ONLY || '').split(',').filter(Boolean);
+/** 指定后所有场景都铺这张内置壁纸再量（如 WALLPAPER=aurora）；不带参数就量默认那张 */
+const WALLPAPER = process.env.WALLPAPER || '';
 
 const CHROME = [
   'C:/Program Files/Google/Chrome/Application/chrome.exe',
@@ -162,7 +164,7 @@ const COLLECT = () => {
 const HIDE_TEXT = '*, *::before, *::after, *::placeholder { color: transparent !important; -webkit-text-fill-color: transparent !important; }';
 
 async function measure(page, scenario) {
-  await page.goto(`${BASE}/?s=${scenario.s}`, { waitUntil: 'networkidle0' });
+  await page.goto(`${BASE}/?s=${scenario.s}${WALLPAPER ? `&wallpaper=${WALLPAPER}` : ''}`, { waitUntil: 'networkidle0' });
   await page.evaluate(() => document.fonts.ready);
   await new Promise(r => setTimeout(r, 700));
   const texts = await page.evaluate(COLLECT);

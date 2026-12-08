@@ -6,6 +6,7 @@
  * 选了分组、或者思考强度不是默认的那一档时，图标亮起并在右上角点一个小圆点。
  * 点开的菜单内容不变：模型和机器人（群聊里是群成员）、三个项目、三档权限、思考强度那一小块设置。
  * header 插槽放「正在引用谁」的提示条和待发送图片的预览；@ 联想用 Suggestion。
+ * 图片有三个入口，走的是同一条待发送的路：点「+」选、拖进来、在输入框里粘贴（见 onPaste）。
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -108,6 +109,21 @@ function readImage(file: File): Promise<Attachment> {
     img.onerror = () => resolve({ uid: 'att-' + Date.now(), name: file.name, size: file.size, src: url, w: 4, h: 3, file });
     img.src = url;
   });
+}
+
+/**
+ * 剪贴板里的第一张图片：截图、复制的图片、从文件管理器复制的图片文件都算。
+ * 没有图片返回 null——那种粘贴（纯文字）不该被我们碰。
+ */
+function imageFromClipboard(dt: DataTransfer | null): File | null {
+  if (!dt) return null;
+  for (const item of Array.from(dt.items ?? [])) {
+    if (item.kind === 'file' && item.type.startsWith('image/')) {
+      const f = item.getAsFile();
+      if (f) return f;
+    }
+  }
+  return Array.from(dt.files ?? []).find(f => f.type.startsWith('image/')) ?? null;
 }
 
 export function Composer({ compact }: { compact: boolean }) {
@@ -270,6 +286,47 @@ export function Composer({ compact }: { compact: boolean }) {
     } finally {
       sendingRef.current = false;
     }
+  };
+
+  // ---------- 粘贴 ----------
+  /**
+   * 旧界面在输入框上监听 paste：剪贴板里有图就走和选图一样的路，进「待发送」预览。
+   * 新界面迁移时漏了这一段（这次补上）。组件库自己那条 paste 路（onPasteFile）只在
+   * 「剪贴板里没有文字、有文件」时才接手，覆盖不了「图 + 说明文字」的粘贴，也没接到图片上，
+   * 所以这里挂 Sender 的 onPaste 自己处理；不传 onPasteFile，库自己的逻辑对这个事件就是空转。
+   *
+   * - 只有图片（截图、复制的图、文件管理器里复制的图片文件）：进待发送预览；已经有一张时新的替换它，
+   *   和重新选图一样。后面的压缩、上传、随下一条消息发出，都和「+」选图走同一条路。
+   * - 图片和文字同时有（网页上复制的「图 + 说明」）：图片进预览，文字照常粘进输入框。
+   * - 从文件管理器复制的图片文件：剪贴板里的「文字」只是文件名或路径，不当成要输入的内容。
+   * - 只有文字：preventDefault 都不调，和从前完全一样。
+   */
+  const insertAtCaret = (text: string) => {
+    const ta = senderRef.current?.inputElement as HTMLTextAreaElement | null;
+    const cur = valueRef.current;
+    let start = cur.length;
+    let end = cur.length;
+    if (ta) {
+      start = ta.selectionStart ?? cur.length;
+      end = ta.selectionEnd ?? start;
+    }
+    const pos = start + text.length;
+    setCaretValue(cur.slice(0, start) + text + cur.slice(end));
+    setCaret(pos);
+    requestAnimationFrame(() => {
+      ta?.focus();
+      ta?.setSelectionRange(pos, pos);
+    });
+  };
+  const onPaste = (e: React.ClipboardEvent) => {
+    if (readonly) return;
+    const img = imageFromClipboard(e.clipboardData ?? null);
+    if (!img) return;
+    e.preventDefault();
+    void readImage(img).then(setAttachment);
+    const text = e.clipboardData?.getData('text/plain') ?? '';
+    const tail = text.split(/[\\/]/).pop()?.trim() ?? '';
+    if (text.trim() && tail !== img.name.trim()) insertAtCaret(text);
   };
 
   // ---------- 点开的几个面板 ----------
@@ -509,6 +566,7 @@ export function Composer({ compact }: { compact: boolean }) {
               }
             }}
             onSubmit={submit}
+            onPaste={onPaste}
             header={
               attachment || replyTo ? (
                 <div className="cx-sender-head">

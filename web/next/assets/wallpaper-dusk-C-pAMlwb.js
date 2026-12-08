@@ -1,0 +1,1 @@
+var e=`/next/assets/wallpaper-dusk-BArwpnrh.webp`;export{e as default};

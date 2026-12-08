@@ -864,6 +864,37 @@ function sampleImage() {
   if (!fs.existsSync(file)) fs.writeFileSync(file, bmp(96, 72));
   return file;
 }
+
+/** 一张 2000×1200 近白的测试图（BMP）：自定义壁纸的遮罩按图里最亮的一撮像素算，得拿一张亮的才量得出深浅。 */
+function brightImage() {
+  const file = path.join(SHOTS, 'bright-image.bmp');
+  if (fs.existsSync(file)) return file;
+  const w = 2000;
+  const h = 1200;
+  const rowSize = Math.ceil((w * 3) / 4) * 4;
+  const size = 54 + rowSize * h;
+  const buf = Buffer.alloc(size);
+  buf.write('BM', 0, 'ascii');
+  buf.writeUInt32LE(size, 2);
+  buf.writeUInt32LE(54, 10);
+  buf.writeUInt32LE(40, 14);
+  buf.writeInt32LE(w, 18);
+  buf.writeInt32LE(h, 22);
+  buf.writeUInt16LE(1, 26);
+  buf.writeUInt16LE(24, 28);
+  buf.writeUInt32LE(rowSize * h, 34);
+  for (let y = 0; y < h; y++) {
+    const row = 54 + y * rowSize;
+    for (let x = 0; x < w; x++) {
+      const warm = Math.floor((x / w) * 40);
+      buf[row + x * 3] = 255;
+      buf[row + x * 3 + 1] = 248;
+      buf[row + x * 3 + 2] = 235 - warm;
+    }
+  }
+  fs.writeFileSync(file, buf);
+  return file;
+}
 function bmp(w, h) {
   const rowSize = Math.ceil((w * 3) / 4) * 4;
   const size = 54 + rowSize * h;
@@ -1448,6 +1479,105 @@ try {
     await send(A, '按钮发的这一条');
     await waitCount(A, '按钮发的这一条', 1, '按钮发的那条出现', 10000);
     check((await inputText(A)) === '' && (await ownCount(A)) === before5 + 1, '发送按钮照旧能发、发完清空');
+
+    // ---------- 粘贴图片：剪贴板里的图进「待发送」，走的是和「+」选图同一条路 ----------
+    // 以前没测过粘贴（旧界面有、新界面迁移时漏了）。这里用 page.evaluate 派发带 clipboardData 的
+    // ClipboardEvent（type: 'paste'）——和真实粘贴进的是同一个处理函数；只有「纯文字」那种走浏览器的
+    // 默认动作，合成事件不带默认动作，那一小节另用真键盘 Ctrl+V 补一发。
+    const pasteShot = opts =>
+      A.evaluate(async o => {
+        const c = document.createElement('canvas');
+        c.width = 96;
+        c.height = 72;
+        const x = c.getContext('2d');
+        x.fillStyle = '#3b6fd4';
+        x.fillRect(0, 0, 96, 72);
+        x.fillStyle = '#ffffff';
+        x.font = '18px sans-serif';
+        x.fillText('P', 42, 46);
+        const buf = new Uint8Array(await (await fetch(c.toDataURL('image/png'))).arrayBuffer());
+        const dt = new DataTransfer();
+        dt.items.add(new File([buf], 'pasted-shot.png', { type: 'image/png' }));
+        if (o.text) dt.items.add(o.text, 'text/plain');
+        document.querySelector('[data-shot="sender"] textarea').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+      }, opts);
+    const previewState = () =>
+      A.evaluate(() => ({
+        preview: !!document.querySelector('.cx-att .ant-file-card'),
+        img: document.querySelector('.cx-att .ant-file-card img')?.getAttribute('src') ?? '',
+        value: document.querySelector('[data-shot="sender"] textarea')?.value ?? '',
+      }));
+
+    await clearDraft(A);
+    // 只有图片（截图那种）：进待发送预览，输入框不动
+    await pasteShot({});
+    const pv1 = await until(A, () => !!document.querySelector('.cx-att .ant-file-card'), '粘贴后出现待发送的预览', 5000)
+      .then(previewState)
+      .catch(() => null);
+    check(!!pv1?.preview && pv1.value === '', '剪贴板里只有图片（截图）：进待发送预览，输入框不动', JSON.stringify(pv1));
+    await shot(A, '12b-a-image-pasted');
+    // 已经有一张时再粘：新的替换它（和重新选图一样）
+    const pvSrc = (await previewState()).img;
+    await pasteShot({});
+    await sleep(400);
+    const pv2 = await previewState();
+    check(pv2.preview && pv2.img !== pvSrc, '已经有一张再粘：新的替换旧的（预览换成新图）', `src ${pvSrc.slice(0, 24)} → ${pv2.img.slice(0, 24)}`);
+    // 图片 + 说明文字（网页上复制的）：图进预览，文字照常进输入框
+    await pasteShot({ text: '帮我看这张报错截图' });
+    await sleep(400);
+    const pv3 = await previewState();
+    check(pv3.preview && pv3.value === '帮我看这张报错截图', '图片和文字同时有：图进预览，文字照常进输入框', JSON.stringify(pv3));
+    // 从文件管理器复制的图片文件：剪贴板里的「文字」只是文件路径，不能当成输入粘进去
+    await pasteShot({ text: 'C:\\Users\\Administrator\\Pictures\\pasted-shot.png' });
+    await sleep(400);
+    const pv4 = await previewState();
+    check(pv4.preview && pv4.value === '帮我看这张报错截图', '文件管理器里复制的图：只进预览，文件路径没有粘进输入框', JSON.stringify(pv4));
+    // 纯文字：真键盘 Ctrl+V 照常粘进输入框，预览不动
+    {
+      const cdpPaste = await A.createCDPSession();
+      await cdpPaste.send('Browser.grantPermissions', { permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'], origin: BASE });
+      const pvSrc5 = (await previewState()).img;
+      await A.evaluate(() => navigator.clipboard.writeText('，顺便把日志也发我'));
+      await A.focus(inputOf(A));
+      await A.keyboard.down('Control');
+      await A.keyboard.press('v');
+      await A.keyboard.up('Control');
+      await sleep(400);
+      const pv5 = await previewState();
+      check(pv5.value === '帮我看这张报错截图，顺便把日志也发我' && pv5.preview && pv5.img === pvSrc5, '剪贴板里只有文字（真键盘 Ctrl+V）：照常粘进输入框，预览不动', JSON.stringify(pv5));
+    }
+    // 粘进来的图随下一条消息发出去：压缩、上传走的是和「+」选图同一条路，服务端收下了
+    const beforePasteSend = await ownCount(A);
+    await tap(A, '[data-shot="send"]');
+    await until(A, () => [...document.querySelectorAll('.cx-msg-own img')].some(img => img.complete && img.naturalWidth > 0), '粘进来的图随消息发出去', 15000);
+    check((await ownCount(A)) === beforePasteSend + 1, '粘贴的图片随下一条消息发出去（和选图同一条路）');
+    await clearDraft(A);
+
+    // ---------- 一行时文字和左边的图标、右边的按钮在同一条中线上 ----------
+    // 文字行的中线 = 输入框 top + 上内边距 + 半行；图标和按钮的中线 = 各自包围盒的中点。差 ≤0.5px 算齐。
+    const composerLine = page =>
+      page.evaluate(() => {
+        const center = el => {
+          if (!el) return null;
+          const r = el.getBoundingClientRect();
+          return (r.top + r.bottom) / 2;
+        };
+        const ta = document.querySelector('[data-shot="sender"] textarea');
+        const cs = getComputedStyle(ta);
+        const r = ta.getBoundingClientRect();
+        const lh = Number.parseFloat(cs.lineHeight) || Number.parseFloat(cs.fontSize) * 1.6;
+        return {
+          text: r.top + Number.parseFloat(cs.paddingTop) + lh / 2,
+          plus: center(document.querySelector('.cx-sender .ant-sender-prefix')),
+          send: center(document.querySelector('[data-shot="send"]')),
+          pill: center(document.querySelector('[data-shot="model-trigger"]')),
+        };
+      });
+    await typeIn(A, '对齐这一行');
+    const lineD = await composerLine(A);
+    const diffD = Math.max(Math.abs(lineD.text - lineD.plus), Math.abs(lineD.text - lineD.send), Math.abs(lineD.text - lineD.pill));
+    check(diffD <= 0.5, '一行时：文字和「+」、发送键、「模型」键在同一条中线上（差 ≤0.5px）', `文字 ${lineD.text.toFixed(1)}｜+ ${lineD.plus.toFixed(1)}｜发送 ${lineD.send.toFixed(1)}｜模型 ${lineD.pill.toFixed(1)}｜最大差 ${diffD.toFixed(2)}px`);
+    await clearDraft(A);
 
     // ---------- 6 两个窗口互发：乙实时收到甲用回车发的那条 ----------
     await openRow(B, NAME_A);
@@ -3745,6 +3875,100 @@ try {
     await until(A, () => document.querySelector('.cx-work')?.getAttribute('data-effort') === 'off', '设置里关掉', 8000);
     check(sliderShown, '思考伪装：在设置里也能开关，开到最高时多出「透视范围可见度」的滑杆');
 
+    // ---------- 壁纸：内置六套、上传自己的图、恢复默认（theme/wallpaper.ts；选择存本机，登录页、桌面端、手机跟着换） ----------
+    const wallpaperState = page =>
+      page.evaluate(() => ({
+        src: document.documentElement.style.getPropertyValue('--cngp-wallpaper-src'),
+        shade: document.documentElement.style.getPropertyValue('--cngp-wallpaper-shade'),
+        attr: document.documentElement.getAttribute('data-wallpaper'),
+        on: [...document.querySelectorAll('button.cx-wallpaper-thumb.is-on')].map(b => b.getAttribute('data-shot')),
+        reset: !!document.querySelector('[data-shot="wallpaper-reset"]')?.getClientRects().length,
+        thumbs: document.querySelectorAll('.cx-wallpaper-thumb').length,
+      }));
+    let ws = await wallpaperState(A);
+    check(ws.thumbs === 6, '「壁纸」一节：六套内置壁纸的缩略图（深空、极光、暗紫、墨蓝、暖霞、黑曜）', `数到 ${ws.thumbs}`);
+    check(ws.on.includes('wallpaper-space') && !ws.attr && !ws.reset, '默认：深空选中，没有「恢复默认」按钮（本来就选着它）', JSON.stringify(ws.on));
+    check((await rowText(A, 'setting-wallpaper')).includes('只保存在这台设备上'), '「壁纸」一节写明壁纸只保存在本机');
+    // 点「极光」：立即换上，壁纸层的 background-image 变了
+    await tap(A, '[data-shot="wallpaper-aurora"]');
+    await until(A, () => document.documentElement.getAttribute('data-wallpaper') === 'aurora', '选「极光」立即生效', 5000);
+    ws = await wallpaperState(A);
+    const wallImgAurora = await A.evaluate(() => getComputedStyle(document.querySelector('.cx-wallpaper')).backgroundImage);
+    check(ws.src.includes('wallpaper-aurora') && wallImgAurora.includes('wallpaper-aurora'), '点缩略图立即换：壁纸层换成了极光', wallImgAurora.slice(0, 60));
+    check(ws.reset, '选了非默认的：「恢复默认」按钮出来了');
+    await closeSettings(A);
+    await shot(A, '79c-wallpaper-aurora-main');
+    // 再看一张「暖霞」（内置壁纸多截一张，给汇报用），然后刷新：选择存在本机，刷新后还是它
+    await openSettings(A);
+    await tap(A, '[data-shot="wallpaper-dusk"]');
+    await until(A, () => document.documentElement.getAttribute('data-wallpaper') === 'dusk', '选「暖霞」', 5000);
+    await closeSettings(A);
+    await shot(A, '79f-wallpaper-dusk-main');
+    await A.reload({ waitUntil: 'domcontentloaded' });
+    await authed(A);
+    await until(A, () => document.documentElement.getAttribute('data-wallpaper') === 'dusk', '刷新以后还是暖霞', 8000);
+    check((await wallpaperState(A)).src.includes('wallpaper-dusk'), '刷新以后还是这张（选择存在本机这个浏览器里）');
+    // 登录页也跟着换：开一个没有登录态的窗口，把选择放进它的本机存储（真实场景里登录页和主界面是同一个浏览器、同一份）
+    const LW = await newPage('壁·登录');
+    await LW.evaluateOnNewDocument(() => localStorage.setItem('cngp_wallpaper', 'dusk'));
+    await LW.goto(BASE + '/', { waitUntil: 'domcontentloaded' });
+    await until(LW, () => !!document.querySelector('.cx-auth'), '登录页', 8000);
+    const authBg = await until(
+      LW,
+      () => (getComputedStyle(document.querySelector('.cx-auth') ?? document.body).backgroundImage || '').includes('wallpaper-dusk'),
+      '登录页铺的也是选中的那张',
+      8000,
+    ).then(() => LW.evaluate(() => getComputedStyle(document.querySelector('.cx-auth')).backgroundImage)).catch(() => '(none)');
+    check(String(authBg).includes('wallpaper-dusk'), '登录页也铺的是选中的那张', String(authBg).slice(0, 70));
+    await shot(LW, '79d-wallpaper-dusk-auth');
+    await LW.close();
+    // 上传一张刺眼的亮图：缩到 2560、转 WebP、存 IndexedDB（不传服务器），深色遮罩按图里最亮的一撮像素算
+    await openSettings(A);
+    {
+      const input = await A.$('[data-shot="wallpaper-upload-input"]');
+      await input.uploadFile(brightImage());
+      await until(A, () => document.documentElement.getAttribute('data-wallpaper') === 'custom', '自定义壁纸生效', 10000);
+      ws = await wallpaperState(A);
+      const shade = await A.evaluate(() => window.__cngpWallpaperShade ?? null);
+      const idb = await A.evaluate(async () => {
+        const db = await new Promise((res, rej) => {
+          const r = indexedDB.open('cngp-wallpaper', 1);
+          r.onsuccess = () => res(r.result);
+          r.onerror = () => rej(r.error);
+        });
+        const rec = await new Promise((res, rej) => {
+          const q = db.transaction('custom').objectStore('custom').get('image');
+          q.onsuccess = () => res(q.result ?? null);
+          q.onerror = () => rej(q.error);
+        });
+        if (!rec?.blob) return null;
+        const b = await createImageBitmap(rec.blob);
+        const d = { type: rec.blob.type, size: rec.blob.size, w: b.width, h: b.height };
+        b.close();
+        return d;
+      });
+      check(ws.attr === 'custom' && ws.src.includes('blob:') && ws.shade.startsWith('linear-gradient'), '上传后立即生效：blob 地址，深色遮罩写进变量', JSON.stringify({ attr: ws.attr, src: ws.src.slice(0, 28), shade: ws.shade.slice(0, 46) }));
+      check(!!idb && idb.type === 'image/webp' && Math.max(idb.w, idb.h) <= 2560 && idb.size <= 1.5 * 1024 * 1024, 'IndexedDB 里有记录：缩过的 WebP（长边 ≤2560、体积 ≤1.5MB），没有传服务器', JSON.stringify(idb));
+      check(!!shade && shade.alpha >= 0.25 && shade.alpha <= 0.92 && shade.composed <= 0.262, '遮罩深浅按图里最亮的一撮像素算：压完的亮度不超过内置壁纸的同一个上限（0.26）', JSON.stringify(shade));
+      await closeSettings(A);
+      await shot(A, '79e-wallpaper-custom-main');
+      await openSettings(A);
+    }
+    // 恢复默认：回到深空、标记摘掉（图留着，还能再选）；再删掉那张测试图，给后面的段落留干净状态
+    await tap(A, '[data-shot="wallpaper-reset"]');
+    await until(A, () => !document.documentElement.hasAttribute('data-wallpaper'), '恢复默认', 5000);
+    ws = await wallpaperState(A);
+    check(ws.src.includes('wallpaper-space') && !ws.attr && !ws.reset, '恢复默认：回到深空，「恢复默认」按钮收起', JSON.stringify({ src: ws.src.slice(0, 44), attr: ws.attr }));
+    const customStill = await A.evaluate(() => !!document.querySelector('[data-shot="wallpaper-custom"]'));
+    check(customStill, '恢复默认不删图：自定义壁纸的缩略图还在');
+    await tap(A, '[data-shot="wallpaper-custom"]');
+    await until(A, () => document.documentElement.getAttribute('data-wallpaper') === 'custom', '点缩略图换回自己的壁纸', 5000);
+    await tap(A, '[data-shot="wallpaper-custom-remove"]');
+    await until(A, () => !document.querySelector('[data-shot="wallpaper-custom"]'), '删掉自己的壁纸', 5000);
+    await until(A, () => !document.documentElement.hasAttribute('data-wallpaper'), '正在用的删掉了：回到默认', 5000);
+    check(true, '删掉自定义：缩略图消失；正在用时删掉就回到默认');
+    // 设置弹窗不关：下面的「安装到桌面」那一块还要在这个弹窗里继续
+
     // 安装到桌面：浏览器给安装提示之前没有按钮；给了以后点「安装应用」是调浏览器留的那一次
     await A.evaluate(() => {
       const e = new Event('beforeinstallprompt', { cancelable: true });
@@ -3848,6 +4072,32 @@ try {
     await D.evaluate(() => document.querySelector('.cx-page-head .ant-btn')?.click());
     await sleep(600);
     check(s.headPadRight === '136px' && s.vw - s.headRightEdge >= 136, 'Windows 的系统按钮：顶栏右侧让出系统说的宽度（136），自己的按钮不伸进去', `padding-right ${s.headPadRight}，按钮离窗口右边 ${s.vw - s.headRightEdge}`);
+    // ---------- 选了非默认壁纸（内置的或自己的）：材质那套让位，按网页的样子铺壁纸；恢复默认回到系统材质 ----------
+    // 上面那步开着「新建机器人」的窗口：先收掉，别和设置弹窗叠着
+    await D.evaluate(() => document.querySelector('.cx-bot-form')?.closest('.ant-modal')?.querySelector('.ant-modal-close')?.click());
+    await sleep(500);
+    const readWall = () =>
+      D.evaluate(() => ({
+        attr: document.documentElement.getAttribute('data-wallpaper'),
+        wpLeft: getComputedStyle(document.querySelector('.cx-wallpaper')).left,
+        wpImg: getComputedStyle(document.querySelector('.cx-wallpaper')).backgroundImage,
+        side: getComputedStyle(document.querySelector('.cx-sidebar')).backgroundColor,
+      }));
+    await tap(D, '[data-shot="account"]');
+    await clickText(D, '.ant-dropdown-menu-item', '个人设置', '账号菜单');
+    await until(D, () => !!document.querySelector('[data-shot="setting-wallpaper"]'), '桌面端窗口里的个人设置', 8000);
+    await tap(D, '[data-shot="wallpaper-aurora"]');
+    await until(D, () => document.documentElement.getAttribute('data-wallpaper') === 'aurora', '桌面端窗口里选了极光', 5000);
+    const wd = await readWall();
+    check(wd.attr === 'aurora' && wd.wpLeft === '0px' && wd.wpImg.includes('wallpaper-aurora'), '桌面端选了非默认壁纸：壁纸层铺满整个窗口（材质让位）', JSON.stringify({ left: wd.wpLeft, img: wd.wpImg.slice(0, 50) }));
+    check(wd.side === 'rgba(26, 29, 42, 0.72)', '桌面端选了非默认壁纸：侧栏跟着回到网页那块玻璃（72%）', wd.side);
+    await shot(D, '80c-desktop-wallpaper-aurora');
+    await tap(D, '[data-shot="wallpaper-reset"]');
+    await until(D, () => !document.documentElement.hasAttribute('data-wallpaper'), '桌面端窗口里恢复默认', 5000);
+    const wd2 = await readWall();
+    check(wd2.wpLeft === '304px' && wd2.side === 'rgba(12, 10, 18, 0.45)', '恢复默认：回到系统材质（壁纸只在对话区那块，侧栏回到材质玻璃）', JSON.stringify({ left: wd2.wpLeft, side: wd2.side }));
+    await tap(D, '.ant-modal-close');
+    await sleep(500);
     // 壁纸底下垫一张浅色的「桌面」，看得见玻璃的样子
     await D.evaluate(() => {
       document.documentElement.style.background = 'linear-gradient(120deg, #8fb3dd 0%, #e8dfd0 48%, #a9c29a 100%)';
@@ -5417,6 +5667,63 @@ try {
     const row = await rowInfo(P, `[data-shot="conv-${(await rowOf(P, NAME_B))?.replace('conv-', '')}"]`);
   check(!!row && row.time === '今天' && !/\d/.test(row.excerpt), '手机侧栏：相对天数，不显示几点几分', JSON.stringify(row));
     await shot(P, '97c-m-sidebar-conv');
+    // ---------- 手机上也能换壁纸：设置里有同一节；抽屉自己铺的那张壁纸跟着换 ----------
+    await tap(P, '[data-shot="account"]');
+    await clickText(P, '.ant-dropdown-menu-item', '个人设置', '账号菜单');
+    await until(P, () => !!document.querySelector('[data-shot="setting-wallpaper"]'), '手机上的个人设置', 8000);
+    const mThumbs = await P.evaluate(() => document.querySelectorAll('.cx-wallpaper-thumb').length);
+    check(mThumbs === 6, '手机上：「壁纸」一节同样是六套内置的缩略图', `数到 ${mThumbs}`);
+    await tap(P, '[data-shot="wallpaper-dusk"]');
+    await until(P, () => document.documentElement.getAttribute('data-wallpaper') === 'dusk', '手机上选「暖霞」', 5000);
+    const mPaper = await P.evaluate(() => getComputedStyle(document.querySelector('.cx-side-paper') ?? document.body).backgroundImage);
+    check(mPaper.includes('wallpaper-dusk'), '手机侧栏抽屉自己铺的那张壁纸也跟着换', mPaper.slice(0, 60));
+    await tap(P, '.ant-modal-close');
+    await sleep(400);
+    await P.keyboard.press('Escape');
+    await sleep(700);
+    await shot(P, '97e-m-wallpaper-dusk');
+    // 手机上同样的中线（说明那档字号在手机上没变大，数值和电脑是同一套）
+    {
+      await P.focus('[data-shot="sender"] textarea');
+      await P.keyboard.type('对齐这一行');
+      const lineM = await P.evaluate(() => {
+        const center = el => {
+          if (!el) return null;
+          const r = el.getBoundingClientRect();
+          return (r.top + r.bottom) / 2;
+        };
+        const ta = document.querySelector('[data-shot="sender"] textarea');
+        const cs = getComputedStyle(ta);
+        const r = ta.getBoundingClientRect();
+        const lh = Number.parseFloat(cs.lineHeight) || Number.parseFloat(cs.fontSize) * 1.6;
+        return {
+          text: r.top + Number.parseFloat(cs.paddingTop) + lh / 2,
+          plus: center(document.querySelector('.cx-sender .ant-sender-prefix')),
+          send: center(document.querySelector('[data-shot="send"]')),
+          pill: center(document.querySelector('[data-shot="model-trigger"]')),
+        };
+      });
+      const diffM = Math.max(Math.abs(lineM.text - lineM.plus), Math.abs(lineM.text - lineM.send), Math.abs(lineM.text - lineM.pill));
+      check(diffM <= 0.5, '手机上：一行文字和「+」、发送键、「模型」键也在同一条中线上（差 ≤0.5px）', `文字 ${lineM.text.toFixed(1)}｜+ ${lineM.plus.toFixed(1)}｜发送 ${lineM.send.toFixed(1)}｜模型 ${lineM.pill.toFixed(1)}｜最大差 ${diffM.toFixed(2)}px`);
+      await P.evaluate(sel => {
+        const el = document.querySelector(sel);
+        el.focus();
+        el.setSelectionRange(0, el.value.length);
+      }, '[data-shot="sender"] textarea');
+      await P.keyboard.press('Backspace');
+      await sleep(200);
+    }
+    // 恢复默认，给后面留干净状态
+    await tap(P, '[data-shot="menu"]');
+    await until(P, () => !!document.querySelector('.cx-side-drawer .cx-sidebar'), '侧栏抽屉', 5000);
+    await tap(P, '[data-shot="account"]');
+    await clickText(P, '.ant-dropdown-menu-item', '个人设置', '账号菜单');
+    await until(P, () => !!document.querySelector('[data-shot="setting-wallpaper"]'), '手机上的个人设置（第二次）', 8000);
+    await tap(P, '[data-shot="wallpaper-reset"]');
+    await until(P, () => !document.documentElement.hasAttribute('data-wallpaper'), '手机上恢复默认', 5000);
+    check(true, '手机上「恢复默认」：回到深空');
+    await tap(P, '.ant-modal-close');
+    await sleep(400);
     await P.keyboard.press('Escape');
     await sleep(500);
     await P.close();
@@ -5453,7 +5760,8 @@ try {
         return { rect: r ? { x: r.left, y: r.top, w: r.width, h: r.height } : null, vw: innerWidth, vh: innerHeight, bg: paper ? getComputedStyle(paper).backgroundImage : '' };
       });
       await shot(Q, '97d-m-sidebar-paper');
-      check(!!facts.rect && facts.bg.startsWith('url('), '手机抽屉自己铺着壁纸（和桌面同一张）', facts.bg.slice(0, 40));
+      // 自定义壁纸时这里是「遮罩层, 壁纸层」两层，开头是 none, url(...)，所以按 includes 判断
+      check(!!facts.rect && facts.bg.includes('url('), '手机抽屉自己铺着壁纸（和桌面同一张）', facts.bg.slice(0, 40));
       if (facts.rect) {
         const dpr = await Q.evaluate(() => devicePixelRatio);
         const clip = { x: Math.max(0, facts.rect.x), y: Math.max(0, facts.rect.y), width: facts.rect.w, height: Math.min(facts.rect.h, facts.vh - Math.max(0, facts.rect.y)) };

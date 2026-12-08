@@ -5,7 +5,8 @@
 
 /* ================= 壳子 ================= */
 /*
- * 最底下是一张深空的壁纸（src/assets/wallpaper-space.webp，自己生成的，见 scripts/wallpaper.mjs）。
+ * 最底下是一张壁纸：默认是深空那张（src/assets/wallpaper-space.webp，自己生成的，见 scripts/wallpaper.mjs），
+ * 个人设置里可以换内置的另外几套或自己的图（见 theme/wallpaper.ts）。
  * 侧栏是盖在它上面的半透明玻璃；聊天区盖同一张壁纸，但遮得更实，正文对比度有富余。
  * 壁纸按「60% 90%」对齐：它最亮的那一团就在图的这个位置上，所以窗口不管什么比例，这一团总落在视口的 60% × 90%——
  * 桌面布局下正好在输入框后面，就是那团光晕的来源。
@@ -23,7 +24,12 @@
   position: fixed;
   inset: 0;
   z-index: 0;
-  background: var(--cngp-n1) var(--cngp-wallpaper) 60% 90% / cover no-repeat;
+  /* 写成 longhand：--cngp-wallpaper 可能是「遮罩层, 壁纸层」两层，位置和大小要两层都用同一个 */
+  background-color: var(--cngp-n1);
+  background-image: var(--cngp-wallpaper);
+  background-position: 60% 90%;
+  background-size: cover;
+  background-repeat: no-repeat;
   pointer-events: none;
 }
 .cx-sidebar,
@@ -68,7 +74,11 @@
   width: 100vw;
   height: 100vh;
   height: 100dvh;
-  background: var(--cngp-n1) var(--cngp-wallpaper) 60% 90% / cover no-repeat;
+  background-color: var(--cngp-n1);
+  background-image: var(--cngp-wallpaper);
+  background-position: 60% 90%;
+  background-size: cover;
+  background-repeat: no-repeat;
   pointer-events: none;
 }
 .cx-sidebar.is-drawer {
@@ -1266,7 +1276,11 @@
   flex: 1 1 0;
   width: auto;
   min-width: 0;
-  padding: 8px 2px;
+  /* 上下内边距是算出来的：一行时文字那一行（行高 1.6 × 16 = 25.6，半行距 12.8）的中线要和
+     左边图标、右边按钮（36 高，align-self: flex-end，中线在离输入区底边 18px）重合，
+     即内边距 = 18 − 12.8 = 5.2。这样一行时输入框正好 36 高、和图标一样高，贴底对齐就等于居中对齐；
+     多行长高以后图标照旧贴底。字号、行高、左右内边距都不动。 */
+  padding: 5.2px 2px;
   font-size: var(--cngp-fs-body);
   line-height: 1.6;
 }

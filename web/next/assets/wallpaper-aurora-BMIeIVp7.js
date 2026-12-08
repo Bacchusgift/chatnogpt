@@ -1,0 +1,1 @@
+var e=`/next/assets/wallpaper-aurora-Cq_b8ZsB.webp`;export{e as default};

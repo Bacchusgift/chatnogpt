@@ -11,7 +11,12 @@
   justify-content: center;
   gap: 4px;
   padding: 24px;
-  background: var(--cngp-n1) var(--cngp-wallpaper) 60% 90% / cover no-repeat;
+  /* longhand：壁纸变量可能是「遮罩层, 壁纸层」两层（自定义壁纸），两层共用位置和大小 */
+  background-color: var(--cngp-n1);
+  background-image: var(--cngp-wallpaper);
+  background-position: 60% 90%;
+  background-size: cover;
+  background-repeat: no-repeat;
   color: var(--cngp-t1);
 }
 /* 壁纸最亮的那一团正好在卡片后面：压暗一层，卡片的边和字才立得住 */

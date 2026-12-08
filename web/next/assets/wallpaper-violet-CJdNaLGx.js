@@ -1,0 +1,1 @@
+var e=`/next/assets/wallpaper-violet-BlK3A7wy.webp`;export{e as default};

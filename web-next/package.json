@@ -1,7 +1,7 @@
 {
   "name": "chatnogpt-web-next",
   "private": true,
-  "version": "2.8.3",
+  "version": "2.8.4",
   "type": "module",
   "description": "ChatNoGPT 主站前端（React + Ant Design 6 + Ant Design X 2）",
   "scripts": {

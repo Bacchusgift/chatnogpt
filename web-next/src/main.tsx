@@ -21,6 +21,7 @@ import { app, MODE } from './store/app';
 import { boot } from './store/real/session';
 import { initInstall } from './lib/install';
 import { applyCssVars, buildTheme } from './theme/tokens';
+import { initWallpaper } from './theme/wallpaper';
 import './size-probe';
 
 dayjs.locale('zh-cn');
@@ -29,9 +30,13 @@ if (MODE === 'demo') {
   // 设计稿的「场景」：用 ?s=xxx 直接摆好某个界面状态，方便截图和逐个查看。
   const { applyScenario } = await import('./mock/scenarios');
   applyScenario(new URLSearchParams(location.search).get('s'));
+  // 设计稿照默认壁纸出图；对比度脚本要看某张壁纸下的画面时用 ?wallpaper= 指定
+  initWallpaper('demo');
 } else {
   // 正式界面：拿着上次的登录态去认一下这个人；顺便开始听浏览器给不给「安装到桌面」的提示（见 lib/install.ts）
   initInstall();
+  // 上回选的壁纸先套上（登录页也在用这张壁纸，越早越好）
+  initWallpaper('real');
   void boot();
 }
 

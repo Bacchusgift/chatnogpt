@@ -1,0 +1,1 @@
+var e=`/next/assets/wallpaper-ink-VwI07ZJW.webp`;export{e as default};

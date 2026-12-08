@@ -1,0 +1,1 @@
+var e=`/next/assets/wallpaper-obsidian-CahHWOPu.webp`;export{e as default};
