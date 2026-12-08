@@ -263,7 +263,9 @@ export function buildTheme(accent: AccentId): Theme {
         paddingInline: 16,
         paddingInlineSM: 12,
         paddingInlineLG: 20,
-        contentFontSizeSM: fontSize.xs,
+        // v2.8.1 字号审查：small 按钮的字也是「可点击文字」，跟界面档走 14，不再用 12；
+        // 行里放不下靠减内边距（paddingInlineSM 12）解决，不缩字号
+        contentFontSizeSM: 14,
         primaryColor: '#0b1020',
         // 危险按钮同理：红底配深色字（白字在红底上只有 3.7:1）
         dangerColor: '#0b1020',
@@ -305,6 +307,8 @@ export function buildTheme(accent: AccentId): Theme {
       Tag: {
         defaultBg: 'rgba(255,255,255,0.06)',
         defaultColor: ink.t2,
+        // v2.8.1 字号审查：antd Tag 默认带 -0.3px 字距，「私人/团队」这类中文标签不要；
+        // antd 6 的 Tag 组件 token 里没有 letterSpacing 这一格，改在 app.css 的 .cx-*-tag 上清零
       },
       Divider: {
         colorSplit: neutral.line,

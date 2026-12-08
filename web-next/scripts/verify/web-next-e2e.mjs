@@ -433,7 +433,8 @@ const rowOf = (page, name) =>
     return el ? el.getAttribute('data-shot') : null;
   }, name);
 async function waitRow(page, name, what = `侧栏里出现「${name}」`) {
-  for (let i = 0; i < 200; i++) {
+  // 上限 30 秒：列表一轮轮询 5 秒，数据库后端上从建群到这一行出现会更慢一点
+  for (let i = 0; i < 300; i++) {
     const row = await rowOf(page, name);
     if (row) return row;
     await sleep(100);
@@ -4403,19 +4404,24 @@ try {
         covered: s.classList.contains('is-covered'),
         realHidden: getComputedStyle(real).visibility === 'hidden',
         cipher: s.querySelector('.cx-cover').textContent,
-        // 短的秘密内容（一条提问往往就十来个字）密文按原文一行一行截成一样长；更长的用整段文稿。
-        // 所以这里只要求密文把原文盖住：总长不少于原文，而且一个原文的字都不露
-        cipherLongEnough: s.querySelector('.cx-cover').textContent.length >= Array.from(real.textContent).length,
+        realText: real.textContent,
         secretShown: shown.includes(real.textContent.slice(0, 8)),
         answerPlain: !!answer && getComputedStyle(answer).visibility === 'visible',
         x: r.left + Math.min(80, r.width / 2),
         y: r.top + 14,
       };
     });
+    // 短内容的密文按 v2.8.0 起的规矩和原文一样长（9ea5ab1）：待回答里的提问只有十来个字，
+    // 密文也该是十来个字，所以这里不查「密文超过 20 字」，改查「密文长度等于原文、且内容不是原文」；
+    // 盖着、原文藏着、不漏前 8 个字这三条照旧。
     check(
-      cover.covered && cover.realHidden && !cover.secretShown && cover.cipherLongEnough,
+      cover.covered &&
+        cover.realHidden &&
+        !cover.secretShown &&
+        Array.from(cover.cipher).length === Array.from(cover.realText).length &&
+        cover.cipher !== cover.realText,
       '最高档：待回答里的提问原文是密文，圆孔才看得到；面板没有重画，跟着开关走',
-      `密文 ${cover.cipher.length} 字${cover.cipherLongEnough ? '（不少于原文）' : '（比原文短！)'}，开头：${cover.cipher.slice(0, 14)}…`,
+      `原文 ${Array.from(cover.realText).length} 字，密文 ${Array.from(cover.cipher).length} 字`,
     );
     check(cover.answerPlain, '揭晓以后谜底不再用伪装块盖住：明文就在面板上（最高档下也不盖）');
     await shot(A, '83-a-soup-cover');
@@ -4566,7 +4572,9 @@ try {
       '谁是卧底：群里只有 2 个真人时，开局面板出来了，「开始游戏」不可点，面板写着「至少 3 名真人成员才能开局…还差 1 人」',
       (await panelText(A)).slice(0, 150),
     );
-    // 空的群聊有自己的欢迎页：不写「给某某发第一条消息」
+    // 空的群聊有自己的欢迎页：不写「给某某发第一条消息」。欢迎页正文跟着会话马上出来，
+    // 下面的成员头像要等会话详情那一趟回来（数据库后端上慢）：先等它，等不到让下面的检查照实报
+    await until(A, () => document.querySelectorAll('[data-shot="welcome-members"] .ant-avatar').length >= 1, '欢迎页下面的成员头像', 12000).catch(() => undefined);
     const roomWelcome = await A.evaluate(() => ({
       text: (document.querySelector('.cx-welcome.is-room')?.innerText ?? '').replace(/\s+/g, ' '),
       avatars: document.querySelectorAll('[data-shot="welcome-members"] .ant-avatar').length,
