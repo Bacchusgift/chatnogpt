@@ -1,11 +1,7 @@
 {
   "name": "chatnogpt-web-next",
   "base": "/next/",
-<<<<<<< HEAD
-  "version": "2.8.0+635fbb3a035a",
-=======
-  "version": "2.8.1+ff1ae4bbc7e3",
->>>>>>> main
+  "version": "2.8.1+e1cac764bade",
   "sources": {
     "index.html": "ff442bd9a9dbb79ca3f853bdd995db70dad194a9e2c4a15a841e2c0f5550cee1",
     "package-lock.json": "4fe8b7140c137699328a0d430130b7f5448bc1cacef47e099bdd224e07ebc57f",
@@ -110,13 +106,8 @@
     "src/theme/desktop.css": "5a0c108810796ed44465f5d1d093e71e7078b58fa1ea653eeb62c3456f970218",
     "src/theme/global.css": "313a574426378c22559c438aecb8dcb831f8844ba3d825d5afec3566dae41388",
     "src/theme/names.ts": "17f11cdc1ea58793eee2dde50ff8f6d4c0591b6ce199006794b8a7bbf3a4115b",
-<<<<<<< HEAD
-    "src/theme/overlays.css": "ea5f1a183a6e97b90ad31bbd81031d847ad65232da5495a0af5aa4e726494531",
-    "src/theme/tokens.ts": "b32321f4b9e16d7ae063fed68306452ce19d71df59d124774bcb4fbe81b6dac7",
-=======
-    "src/theme/overlays.css": "0d79c9f238fe09bc210ce33ecaadeef089b876b77e8234fc3706e581c113515c",
+    "src/theme/overlays.css": "bb76ed176ad6b8a5406a173ecedaf6024ddaea4d40ba1db4b95ac6f5e195374f",
     "src/theme/tokens.ts": "4ea8e3493c1f35c7d9b6196f2bc8a9dae1b5942ecf182a2f564e2b83907cc121",
->>>>>>> main
     "src/vite-env.d.ts": "6ab538dd1e4f8dafcac26960449f8b9c9e65ea0a570717e535ca5bd77356459b",
     "tsconfig.json": "1aa3953fdedeb70d669b8fc6f64686d417b9a81fe704262104215a477f3ecb30",
     "vite.config.ts": "9d7636d0962771d29493734780db2a256be6ef02c7cf1d1eccf6de3871a48567"
@@ -176,21 +167,12 @@
     "assets/dayjs.min-CYIZXYt0.js": "2f91c8337821314a3d3fe9d99e08dce6af0c04c642fd4f03b55fa1d155927404",
     "assets/dayjs.min-CYIZXYt0.js.br": "974f73384f82c86e1c2f8092bdb95e3734fd52ecbb9e3143598785b1ad7c77c8",
     "assets/dayjs.min-CYIZXYt0.js.gz": "0faeadc1a7e290dc6182bb4e73be7ee767381acefa85e12feec507d7456c8dd2",
-<<<<<<< HEAD
-    "assets/index-CK6NoEV2.css": "58574f45e064f14bd51dcc4fc843525b11282e7aabf1041d2e75320314be296b",
-    "assets/index-CK6NoEV2.css.br": "5018995b59dbfd8b5882623c9ad59b8a169056bc8b06ee50c3f720a076ac0718",
-    "assets/index-CK6NoEV2.css.gz": "ac8baf47f5daddd19c8af45333e7a38a95b3e61efc4e18d843b94c9b9514ad70",
-    "assets/index-yneE7wqF.js": "3c3698d5a76030c8683a24bdbc098c52a876fc215d26109f4db96217d17c1bd1",
-    "assets/index-yneE7wqF.js.br": "1f0726090c08b1160e9d76919deedf11b62e25c0f970a6036461d7e3dbcc10f8",
-    "assets/index-yneE7wqF.js.gz": "d5988c22de1d53158e89e69f9b3f3798f3e80bef75b0f0558c3ecb23a263b40e",
-=======
-    "assets/index-BZPOZkss.css": "5073a7c049a0ac7760e9810021a96057b7b987a758060aa099d200a7c45edfd4",
-    "assets/index-BZPOZkss.css.br": "fdca9be05b4e3398906885251113fb310f3c6d993ca94b3a31261c6dd19bf296",
-    "assets/index-BZPOZkss.css.gz": "eabf94ccd7b6713ffacdfa9355b1d1396834cb7267105f9cfffe9cdcb8d79f9e",
-    "assets/index-JVgReky3.js": "3ab3e1b3425df9123720257ddffc3d172cab93d65c99c31fba220f94dd59c67a",
-    "assets/index-JVgReky3.js.br": "dc3ea0d3654ced314317385dd3d1a8c519683b60252f85cb413bf83acfced350",
-    "assets/index-JVgReky3.js.gz": "52ca9566a8a898ca20ac89d4268d3a674d6e290e7326ece58027c9646edeb7c3",
->>>>>>> main
+    "assets/index-Cv8s5pUc.js": "15c2bf9eb4e436aa9bd7c9f9f0354856f3bfa5f523064a07bc983165b127ae6a",
+    "assets/index-Cv8s5pUc.js.br": "063ca53869c9a9e5100a790be04d51a6081ffb5e7d7a320667d5e6f3f13af200",
+    "assets/index-Cv8s5pUc.js.gz": "baa969db5c9940ce42cdc1385c40510b73d131ea00d96b6b195c149e63184b18",
+    "assets/index-Da3P9I-T.css": "05083b60aa9e03a22d511ca1ab5831641cebe07349eae711e673b14d7fab7a10",
+    "assets/index-Da3P9I-T.css.br": "7a055b3228a0cffaa8058dd7c50c5c1a26ae0bdc237f9e26ee2f5c61363283c9",
+    "assets/index-Da3P9I-T.css.gz": "819be27b8f52d700748c3aee553e695bb68e18497613e4bbd0d54c8a3eb1f439",
     "assets/inter-latin-ext-wght-normal-DO1Apj_S.woff2": "34b9c504cab7a73e37b746343a449132e56cf7b5481af2cb81dc74dcff25c956",
     "assets/inter-latin-wght-normal-Dx4kXJAl.woff2": "3100e775e8616cd2611beecfa23a4263d7037586789b43f035236a2e6fbd4c62",
     "assets/noto-sans-sc-100-wght-normal-DluiXYzi.woff2": "2c5ddf9cdfad73afb5235e06bc8ed3b5c627849200d673978148700c78f84160",
@@ -307,15 +289,9 @@
     "assets/who-BUgvkLtF.js": "e5e89a9daa3eb076d28b67099bd6b967ccfd68e3edc2c078196e7f80de43349b",
     "assets/who-BUgvkLtF.js.br": "8db15a04edeadda8f2b113720d93e9b9e40665e9a22862ec1508fa36e67d6515",
     "assets/who-BUgvkLtF.js.gz": "4afa8911e4f2e0b5a05d913f2dd3fb520a3f9d2ce89b99ede4e9b32813076af5",
-<<<<<<< HEAD
-    "index.html": "873915f4b7dfe5f48f606af02fd0d64d41b372f3242b615190d0b44c5e76d9c9",
-    "index.html.br": "7188b6b73a8169a0c66e60dc270c807d7a4fc5da922ed06b07f55b7ba2541bf6",
-    "index.html.gz": "0178ea02d0d09e5a2d7884d1daf1261824da9a6babbad4bc11af193a1c4e29c8",
-=======
-    "index.html": "35f6181826b0c58e3613ce878711ba7ddddb79e5eef49d8229d27e187eb8e82a",
-    "index.html.br": "2124ad44f94184d82c4d30fc3d35d16e600ca33b290e1733e5038a121883bdcb",
-    "index.html.gz": "effd76d0ce9073b0ae5a7eaf92217edca7a7806835201e36591c19612c075607",
->>>>>>> main
+    "index.html": "3db63816c059caa1434842fc3b97681beb4d5b571cdfa15b99fe0b6348070461",
+    "index.html.br": "7f2528562c34900c299fa7260f248ce411bdaa7adf5186191b6987bca4a77824",
+    "index.html.gz": "76934f1d3730b307dd8650b9bce3eaceb9577d3597ffab32d27179e07e7f66af",
     "samples/hotpot.svg": "c47e5bcaa06a6947c574c0655bae257a5c7f50fb6b9550e9ec99770543123f45",
     "samples/hotpot.svg.br": "f01337e1853affd28d1b5b06e4cf1c83d04b7198ba3909dc356c0c0ca9cdd852",
     "samples/hotpot.svg.gz": "bbd544d913b6ca5f7ed05e563639d133cf1b1c2860652d415eb93aa2bd1a6490",
@@ -328,14 +304,8 @@
     "samples/sunrise.svg": "c34425a26d058eedfa26e7a80d0aee39379aa589182b3844e77a432414278851",
     "samples/sunrise.svg.br": "1b4fc697c3baff9c950a92194a2368cb81af68337503b8e24752953a10939f35",
     "samples/sunrise.svg.gz": "e2a64309993c85c362f8b3010efb05253ab4c23ba2ae0a756950e2d769047cf2",
-<<<<<<< HEAD
-    "sw.js": "1aa62c0b25c1caccdab8619394bb3c6ee0c07b15ce417a3420d888677229e994",
-    "sw.js.br": "22870cadb236a9bacb9875a7e68639491e4be7b961480132867134cfd12d8856",
-    "sw.js.gz": "b65969a79ffa6c08a211aa9a4f4d7943b77bea806a17c506580ee3d96774fbb9"
-=======
-    "sw.js": "284a971764ae82a4381950d9cc9b5f36522f490969c3ee882c215d6057bffbd6",
-    "sw.js.br": "0b2ea42dc0da189fe9d3983cf42baa3119dae3bc523b72f163b9b05619e83da0",
-    "sw.js.gz": "14aa14779620d03d51fa78abbcc2a1fa0b95e5bd573cdbcae8ef1ba7007e827b"
->>>>>>> main
+    "sw.js": "20f5b740d65336ca3fe8c3b5d17c7ef6c055779795eb09400b1848237ce302a4",
+    "sw.js.br": "4d319a04fd46f540be5a0c23aeb7651c98935a470b0c636bcecf45478757e914",
+    "sw.js.gz": "e214b83783d0b62bf871271f4e03f52a8e66fb1c7255a91aef246d01ae328e46"
   }
 }
