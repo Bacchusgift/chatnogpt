@@ -1,11 +1,11 @@
 {
   "name": "chatnogpt-web-admin",
   "base": "/admin/",
-  "version": "2.9.0+6e699dd11614",
+  "version": "2.9.1+6e699dd11614",
   "sources": {
     "index.html": "5b3cc1040de7b0d998755afee81d716ff9f57f92f493d76ce0e3a9c83e1f1ee7",
-    "package-lock.json": "5cea2df7399f578f4c4c7576390437fc3f048836135dd3a3965f25289c8e2716",
-    "package.json": "bcb738db9a169e7c110314be4b05323bce43edee57bfcb11d8c5367fcbd9a3da",
+    "package-lock.json": "f2fc0297909cab4b8be8533d169da762f3501814a0f553626dcff71cc211d67f",
+    "package.json": "ecb6ee56b34a9507553068c8b41168eb9bdd21ba31866f2c9d017c8e9cd55dbb",
     "scripts/build-admin.mjs": "b6f2c2c054b7560dd8a29b753c39d278e37cc55b371811bb335804db0672c715",
     "src/App.tsx": "ed0dbf5864d0cf1f76ec4fa42aa803cb0bb96095db16d31a298f0ee5030c08f8",
     "src/api.ts": "f3795ddd36ea0126640c234a9a0a591f74b3aa02e09fd1205b673b23a95cc1a0",
