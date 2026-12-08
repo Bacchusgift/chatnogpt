@@ -695,6 +695,8 @@ func (p *Plugin) handleStart(w http.ResponseWriter, r *http.Request, user string
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
+	// 一局开始（v2.9.0 后台管理的用量统计）
+	pluginbase.CurrentHooks().RecordPlay(Name, user, req.ConvID)
 	v, _ := p.View(req.ConvID, user)
 	writeJSONOK(w, v)
 }

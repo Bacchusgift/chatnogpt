@@ -20,6 +20,54 @@
   background: var(--cngp-n1);
   color: var(--cngp-t1);
 }
+/* 公告条开着的时候：外壳降到视口里公告条下面的那一截 */
+.cx-viewport {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  height: 100dvh;
+}
+.cx-viewport .cx-shell {
+  flex: 1;
+  min-height: 0;
+  height: auto;
+}
+/* 站点公告（管理员在后台开的）：中性、安静，可关闭 */
+.cx-announce {
+  flex: none;
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 14px;
+  background: var(--cngp-n2);
+  border-bottom: 1px solid var(--cngp-line, rgba(128, 128, 128, 0.18));
+  color: var(--cngp-t2);
+  font-size: var(--cngp-fs-caption);
+  line-height: 1.5;
+}
+.cx-announce-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.cx-announce-close {
+  flex: none;
+  border: 0;
+  background: none;
+  color: var(--cngp-t3);
+  font-size: var(--cngp-fs-ui);
+  line-height: 1;
+  padding: 2px 6px;
+  cursor: pointer;
+  border-radius: 6px;
+}
+.cx-announce-close:hover {
+  color: var(--cngp-t1);
+  background: var(--cngp-n3, rgba(128, 128, 128, 0.12));
+}
 .cx-wallpaper {
   position: fixed;
   inset: 0;

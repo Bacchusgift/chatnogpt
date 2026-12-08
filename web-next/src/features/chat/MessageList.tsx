@@ -199,7 +199,7 @@ export function MessageList({ convId }: { convId: string }) {
     const head = (m: Msg) => (
       <NameRow
         senderId={m.senderId}
-        nickname={m.nickname}
+        nickname={m.senderDeactivated ? '已注销的模型' : m.nickname}
         isBot={m.isBot ?? who(m.senderId)?.isBot}
         stamp={fmtClock(m.ts)}
         thoughtSec={m.thoughtSec}

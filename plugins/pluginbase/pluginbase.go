@@ -51,6 +51,10 @@ type Meta struct {
 	Download  string       `json:"download,omitempty"`   // 可选附件下载 URL（如浏览器扩展包）
 	Detail    []DetailItem `json:"detail,omitempty"`     // 插件详情页内容（服务端下发）
 	RoomModes []RoomMode   `json:"room_modes,omitempty"` // 贡献的对话模式（文档性；前端以运行时注册为准）
+	// Settings、AssetSlots 声明本插件在后台管理里的设置项和素材槽位（v2.9.0 起，
+	// 类型见 sitedef.go）。后台照声明自动生成界面；不声明的插件在后台只有启用 / 停用。
+	Settings   []SettingItem `json:"settings,omitempty"`
+	AssetSlots []AssetSlot   `json:"assets,omitempty"`
 	// Action 可选：详情页上的一个动作按钮。基座渲染按钮，点击发 cngp:plugin-action 事件。
 	Action *MetaAction `json:"action,omitempty"`
 	// SpeakerTag 可选：这个插件提供的对话方（见下方 EnsureSpeaker）在界面上带的中性小标签文案，比如「阅读」。

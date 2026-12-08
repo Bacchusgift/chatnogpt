@@ -519,6 +519,7 @@ function gate(): Gate {
   const s = app.get();
   const conv = s.activeId ? s.convs.find(c => c.id === s.activeId) : null;
   if (conv?.peerBotDeleted) return FAIL('这个机器人已删除，不会再回应');
+  if (conv?.peerDeactivated) return FAIL('对方已注销，这段对话只读');
   if (!conv && !s.targetId) return FAIL('请先选择一个模型');
   return OK;
 }

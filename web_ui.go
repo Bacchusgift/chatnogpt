@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	// web/next/assets/ 下的文件名带内容哈希，可以缓存一年；其余（入口页、sw.js、图标）仍然 no-cache
+	// web/next/assets/（和 web/admin/assets/）下的文件名带内容哈希，可以缓存一年；其余（入口页、sw.js、图标）仍然 no-cache
 	nextAssetsCache = "public, max-age=31536000, immutable"
 )
 
@@ -46,6 +46,20 @@ func (s *server) serveFrontend(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusMovedPermanently)
 	case strings.HasPrefix(p, "/next/"):
 		serveNextFile(w, r, "next/"+strings.TrimPrefix(p, "/next/"))
+	case r.URL.Path == "/admin/":
+		// 后台管理（v2.9.0）：入口页。注意不能用 path.Clean 过的 p 判（"/admin/" 会被清成 "/admin"）
+		serveAdminFile(w, r, "admin/index.html")
+	case r.URL.Path == "/admin" || r.URL.Path == "/admin/index.html":
+		// 入口页不按文件名对外：301 到所在的目录（查询参数带上，和主站一个做法）
+		to := "/admin/"
+		if q := r.URL.RawQuery; q != "" {
+			to += "?" + q
+		}
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("Location", to)
+		w.WriteHeader(http.StatusMovedPermanently)
+	case strings.HasPrefix(p, "/admin/"):
+		serveAdminFile(w, r, "admin/"+strings.TrimPrefix(p, "/admin/"))
 	default:
 		// 图标、manifest.json、/sw.js 在 web/ 根下
 		w.Header().Set("Cache-Control", "no-cache")
@@ -71,6 +85,23 @@ func isMainEntry(p string) bool {
 
 // serveNextFile 发 web/next 里的一个文件。name 相对 web/，而且已经是干净的路径（"next/assets/index-abc.js"）。
 func serveNextFile(w http.ResponseWriter, r *http.Request, name string) {
+	if name == "next/sw.js" {
+		// sw.js 在 /next/ 下，但要接管整个站点（页面在 / 下）；没有这个头，浏览器只许它的作用域是 /next/
+		w.Header().Set("Service-Worker-Allowed", "/")
+	}
+	serveEmbeddedFile(w, r, "next", name)
+}
+
+// serveAdminFile 发 web/admin 里的一个文件（后台管理，v2.9.0）。name 相对 web/（"admin/index.html"）。
+// 没有的文件就是 404：后台用的是 hash 路由，不会出现要回退到入口页的子路径。
+func serveAdminFile(w http.ResponseWriter, r *http.Request, name string) {
+	serveEmbeddedFile(w, r, "admin", name)
+}
+
+// serveEmbeddedFile 是主站和后台共用的出文件逻辑：预压缩副本按 Accept-Encoding 发，
+// assets/ 下的带哈希文件长缓存，其余 no-cache。dir 是缓存规则用的前缀（"next"、"admin"），
+// name 是相对 web/ 的干净路径。
+func serveEmbeddedFile(w http.ResponseWriter, r *http.Request, dir, name string) {
 	h := w.Header()
 	if strings.HasSuffix(name, ".br") || strings.HasSuffix(name, ".gz") {
 		http.NotFound(w, r) // 预压缩的副本只按 Accept-Encoding 发，不单独对外
@@ -81,14 +112,10 @@ func serveNextFile(w http.ResponseWriter, r *http.Request, name string) {
 		return
 	}
 
-	if strings.HasPrefix(name, "next/assets/") {
+	if strings.HasPrefix(name, dir+"/assets/") {
 		h.Set("Cache-Control", nextAssetsCache)
 	} else {
 		h.Set("Cache-Control", "no-cache")
-	}
-	if name == "next/sw.js" {
-		// sw.js 在 /next/ 下，但要接管整个站点（页面在 / 下）；没有这个头，浏览器只许它的作用域是 /next/
-		h.Set("Service-Worker-Allowed", "/")
 	}
 
 	// 预压缩：构建时给文本类文件生成了 .br / .gz，Accept-Encoding 要哪个就发哪个副本（br 更小，优先）。

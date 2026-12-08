@@ -111,6 +111,7 @@
     gs.conv = (detail && detail.id) || curConv();
     gs.view = null; gs.members = null; gs.key = null; gs.panel = false; gs.pickCard = null; gs.draft = '';
     if (!isGroup() || curConv() !== gs.conv) return;
+    void ensureDeck(); // 牌库清单：进房间时对一遍（后台中途传图也能跟上）
     dxRefresh();
     gs.timer = setInterval(() => {
       if (isGroup() && curConv() === gs.conv) dxRefresh();
@@ -183,8 +184,53 @@
   }
 
   // ---- 卡牌 ----
-  // 牌号来自接口，只当数字用
-  function cardArt(card, w) { return window.dixitCardArt(Number(card) || 0, w); }
+  // 牌号来自接口，只当数字用。后台管理上传了「牌库」素材时（v2.9.0），有图的牌用图，没图的牌照旧用矢量卡面。
+  // 图片只能登录以后取（接口走门面的鉴权头，令牌不在地址里），取回来是 dataURL，缓存在内存里。
+  const deckCards = new Set(); // 有图的牌号（接口的清单）
+  const deckImgs = new Map(); // 牌号 → dataURL（取到才放）
+  const deckPending = new Set(); // 正在取的牌号
+  let deckListed = false;
+  async function ensureDeck() {
+    try {
+      const d = await CNGP.api(API + '/deck');
+      deckListed = true;
+      deckCards.clear();
+      for (const c of d.cards || []) deckCards.add(Number(c) || 0);
+    } catch (e) {
+      deckListed = true; // 取不到清单：全部照旧矢量，不再反复问
+    }
+  }
+  // 取一张牌的图；这一批全取完就重画一次面板（换上图）
+  async function fetchDeckImg(card) {
+    if (deckImgs.has(card) || deckPending.has(card)) return;
+    deckPending.add(card);
+    try {
+      const d = await CNGP.api(API + '/deck/' + card);
+      if (d && d.src) deckImgs.set(card, d.src);
+    } catch (e) { /* 没取到：这张照旧矢量 */ }
+    deckPending.delete(card);
+    if (!deckPending.size) CNGP.drawer.refresh();
+  }
+  // 画面板时对眼前出现的牌号触发取图（清单还没取就先取清单）
+  function requestDeck(cards) {
+    if (!deckListed) {
+      void ensureDeck().then(() => requestDeck(cards));
+      return;
+    }
+    for (const c of cards) {
+      const n = Number(c) || 0;
+      if (n > 0 && deckCards.has(n) && !deckImgs.has(n) && !deckPending.has(n)) void fetchDeckImg(n);
+    }
+  }
+  function cardArt(card, w) {
+    const n = Number(card) || 0;
+    const url = deckImgs.get(n);
+    if (url) {
+      const h = Math.round(w * 1.45);
+      return '<img src="' + url + '" alt="牌 ' + n + '" style="width:100%;height:auto;display:block;border-radius:6px"/>';
+    }
+    return window.dixitCardArt(n, w);
+  }
   // 桌面上的暗牌（出牌阶段不下发牌面）：一张固定的牌背
   function cardBack(w) {
     const h = Math.round(w * 1.45);
@@ -245,6 +291,12 @@
     // 开局时不在群里的人：没有手牌，只能看
     const inGame = !!(g.me && typeof g.me.idx === 'number');
     const iAmStory = !!(inGame && g.me.is_story);
+    // 眼前出现的牌号（手牌 + 桌上亮开的）：后台传了图的先去取，取到重画换图
+    const visible = [];
+    if (g.table) for (const t of g.table) if (t.card) visible.push(t.card);
+    if (g.me && g.me.hand) visible.push(...g.me.hand);
+    if (gs.pickCard != null) visible.push(gs.pickCard);
+    requestDeck(visible);
     wrap.appendChild(el('span', 'dx-tag', '🎴 只言片语 · 第 ' + g.round + ' 轮 · ' + phaseLabel(g)));
     wrap.appendChild(el('div', 'dx-riddle', phaseText(g, inGame)));
     if (g.phase !== 'story' && g.clue) wrap.appendChild(el('div', 'dx-clue', '讲者的描述：「' + g.clue + '」'));

@@ -286,6 +286,23 @@ func (h *hub) removeUser(convID, userID string) {
 	}
 }
 
+// kickUser 把一个账号在全部会话里的活跃连接都踢下线（后台封禁、注销立刻掉线用）。
+func (h *hub) kickUser(userID string) {
+	h.mu.Lock()
+	var clients []*wsClient
+	for _, room := range h.rooms {
+		for cl := range room {
+			if cl.userID == userID {
+				clients = append(clients, cl)
+			}
+		}
+	}
+	h.mu.Unlock()
+	for _, cl := range clients {
+		cl.close()
+	}
+}
+
 // deliverMessage 是消息进入会话的唯一入口：WebSocket 发送、REST 发送和机器人发言
 // 都走这里——先落库，再向会话广播 msg 事件，最后交给机器人回复器判断谁该接话
 // （机器人自己发的消息不会再触发任何机器人）。clientMsgID / replyTo 原样回显给

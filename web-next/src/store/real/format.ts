@@ -18,6 +18,8 @@ export interface ApiMessage {
   client_msg_id?: string;
   image_id?: string;
   reply_to?: string;
+  /** 发送者已经注销（读历史时服务端现查的） */
+  sender_deactivated?: boolean;
   /** 这段正文用哪个网络字体显示（对话方念混淆字体的章节时才有） */
   font_url?: string;
   /** 聚合好的表情回应（读历史时才有） */
@@ -37,6 +39,7 @@ export interface ApiConvSummary {
   peer_nickname?: string;
   project_id?: string;
   peer_bot_deleted?: boolean;
+  peer_deactivated?: boolean;
   title_custom?: boolean;
   pinned_at?: number;
   last_msg_id?: string;
@@ -64,6 +67,7 @@ export interface ApiConvDetail {
   peer_nickname?: string;
   peer_bot?: boolean;
   peer_bot_deleted?: boolean;
+  peer_deactivated?: boolean;
   members: ApiMember[];
 }
 
@@ -194,6 +198,7 @@ export function toMsg(m: ApiMessage): Msg {
     replyTo: m.reply_to || undefined,
     fontUrl: m.font_url || undefined,
     reactions: toReactions(m.reactions),
+    senderDeactivated: !!m.sender_deactivated,
     clientMsgId: m.client_msg_id || undefined,
     // 撤回是服务端把内容换成占位的那一句；别人撤回的也长这样，照原样显示
     recalled: mine && m.content === RECALLED && !m.image_id,

@@ -17,10 +17,14 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"bytes"
+	"encoding/base64"
 
 	"chatnogpt/plugins/pluginbase"
 )
@@ -30,7 +34,7 @@ const (
 	Name       = "dixit"
 	Title      = "只言片语"
 	Desc       = "Dixit 桌游：讲者出暗牌并描述，其他人出牌猜谜，经典计分"
-	FrontendJS = "/plugins/dixit/dixit.js?v=2.5.0.5"
+	FrontendJS = "/plugins/dixit/dixit.js?v=2.5.0.6"
 )
 
 // 阶段：story=讲者出牌待描述 pick=成员选牌 vote=投票 reveal=结算展示
@@ -46,6 +50,8 @@ const (
 	DeckSize   = 60
 	MinPlayers = 3                   // 2 个人猜不了（讲者之外只剩一票）
 	MaxPlayers = DeckSize / HandSize // 每人 10 张，一副牌 60 张
+	// DeckSlot 后台管理里声明（Meta 的 AssetSlots）和存取素材用的槽位名。
+	DeckSlot = "deck"
 )
 
 // WithUser / userIDFrom 为 pluginbase 统一身份契约的薄封装（与门禁注入一致）。
@@ -119,6 +125,10 @@ func (p *Plugin) Meta() pluginbase.Meta {
 		Icon:      "🎴",
 		Script:    FrontendJS,
 		RoomModes: []pluginbase.RoomMode{{ID: Name, Label: "只言片语"}},
+		// 牌库素材槽位（v2.9.0 后台管理）：牌号对应的图存了就用图，没存的牌照旧用矢量卡面（见 web/dixit.js 的取图）
+		AssetSlots: []pluginbase.AssetSlot{
+			{Key: DeckSlot, Label: "牌库", Kind: "image", Max: DeckSize, Desc: "牌号 1 起按顺序对应；没传图的牌照旧用矢量卡面"},
+		},
 		Detail: []pluginbase.DetailItem{
 			{Type: "step", Text: "建房时对话模式选「只言片语」，群里要有 3–6 名真人成员（机器人不参与）；"},
 			{Type: "step", Text: "任一成员在右侧的「只言片语」面板点「开始游戏」：每人发 10 张手牌，点的人是第一位讲者；"},
@@ -802,8 +812,49 @@ func (p *Plugin) handleStart(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, dxErrStatus(err), err)
 		return
 	}
+	// 一局开始（v2.9.0 后台管理的用量统计）：概览里「各插件今天被玩了几局」就是它
+	pluginbase.CurrentHooks().RecordPlay(Name, user, req.ConvID)
 	v, _ := p.View(req.ConvID, user)
 	writeJSONOK(w, v)
+}
+
+// handleDeck 牌库素材（v2.9.0 后台管理上传的）：cardNo=0 是清单（哪些牌号有图），
+// cardNo=N 给第 N 张图的 dataURL。走 gate（已完成登录 + 启用检查），令牌不出现在地址里；
+// 后台没传图的牌照旧用前端的矢量卡面，游戏逻辑两边一致。
+func (p *Plugin) handleDeck(w http.ResponseWriter, r *http.Request, cardNo int) {
+	hooks := pluginbase.CurrentHooks()
+	assets := hooks.ListAssets(Name, DeckSlot)
+	if cardNo == 0 {
+		cards := make([]int, 0, len(assets))
+		for i := range assets {
+			cards = append(cards, i+1) // 槽位顺序 = 牌号（1 起）
+		}
+		writeJSONOK(w, map[string]any{"cards": cards})
+		return
+	}
+	if cardNo > len(assets) {
+		http.NotFound(w, r)
+		return
+	}
+	data, err := hooks.ReadAsset(Name, assets[cardNo-1].ID)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	mime := "image/png"
+	switch assets[cardNo-1].Ext {
+	case "jpg":
+		mime = "image/jpeg"
+	case "gif":
+		mime = "image/gif"
+	case "webp":
+		mime = "image/webp"
+	}
+	var buf bytes.Buffer
+	enc := base64.NewEncoder(base64.StdEncoding, &buf)
+	_, _ = enc.Write(data)
+	_ = enc.Close()
+	writeJSONOK(w, map[string]any{"src": "data:" + mime + ";base64," + buf.String()})
 }
 
 func (p *Plugin) handleSub(w http.ResponseWriter, r *http.Request) {
@@ -812,6 +863,24 @@ func (p *Plugin) handleSub(w http.ResponseWriter, r *http.Request) {
 	parts := strings.Split(rest, "/")
 	if len(parts) == 1 && parts[0] == "stories" {
 		p.handleStoriesMeta(w, r)
+		return
+	}
+	// 牌库素材（v2.9.0 后台管理）：GET /deck 列有哪些牌号有图，GET /deck/<牌号> 给那张图
+	if parts[0] == "deck" && r.Method == http.MethodGet {
+		cardNo := 0
+		if len(parts) == 2 {
+			n, err := strconv.Atoi(parts[1])
+			if err != nil || n < 1 {
+				http.NotFound(w, r)
+				return
+			}
+			cardNo = n
+		}
+		if len(parts) > 2 {
+			http.NotFound(w, r)
+			return
+		}
+		p.handleDeck(w, r, cardNo)
 		return
 	}
 	if len(parts) == 1 && parts[0] == "rooms" && (r.Method == http.MethodPost || r.Method == http.MethodPut) {

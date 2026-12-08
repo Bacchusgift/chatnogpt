@@ -2,19 +2,30 @@
 package murdermystery
 
 import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"strings"
+
 	"chatnogpt/plugins/pluginbase"
 	_ "embed"
-	"net/http"
 )
 
 const (
 	Name       = "murder-mystery"
-	FrontendJS = "/plugins/murder-mystery/murder-mystery.js?v=1.0.0"
+	FrontendJS = "/plugins/murder-mystery/murder-mystery.js?v=1.0.1"
+	Prefix     = "/api/plugins/murder-mystery"
 )
 
-type Plugin struct{}
+type Config struct {
+	// Members 由基座注入：userID 是 convID 这个群的成员时返回 nil；不是成员或不是群聊时报错。
+	// 没有配置时组局接口一律拒绝。
+	Members func(convID, userID string) error
+}
 
-func New() *Plugin { return &Plugin{} }
+type Plugin struct{ cfg Config }
+
+func New(cfg Config) *Plugin { return &Plugin{cfg: cfg} }
 
 func (p *Plugin) Meta() pluginbase.Meta {
 	return pluginbase.Meta{
@@ -34,10 +45,49 @@ func (p *Plugin) Meta() pluginbase.Meta {
 //go:embed web/murder-mystery.js
 var frontendJS string
 
-func (p *Plugin) Mount(mux *http.ServeMux, _ pluginbase.Gate) {
+func (p *Plugin) Mount(mux *http.ServeMux, gate pluginbase.Gate) {
 	mux.HandleFunc("/plugins/murder-mystery/murder-mystery.js", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
 		w.Header().Set("Cache-Control", "public, max-age=300")
 		_, _ = w.Write([]byte(frontendJS))
 	})
+	// 组局登记（v2.9.0）：一局开始记一次用量，概览里「各插件今天被玩了几局」就是它。
+	// 走 gate（已完成登录 + 启用检查）；是不是这个群的成员由 Members 回调判。
+	mux.HandleFunc(Prefix+"/rooms", gate(p.handleRoom))
+}
+
+// handleRoom 组局登记：POST {conv_id}。登记成功 = 一局开始。
+func (p *Plugin) handleRoom(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	user := pluginbase.UserIDFrom(r.Context())
+	var req struct {
+		ConvID string `json:"conv_id"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
+		http.Error(w, "请求无效", http.StatusBadRequest)
+		return
+	}
+	req.ConvID = strings.TrimSpace(req.ConvID)
+	if req.ConvID == "" {
+		http.Error(w, "conv_id 不能为空", http.StatusBadRequest)
+		return
+	}
+	if p.cfg.Members == nil {
+		http.Error(w, "组局没有接好成员校验", http.StatusForbidden)
+		return
+	}
+	if err := p.cfg.Members(req.ConvID, user); err != nil {
+		http.Error(w, "无权访问该群聊", http.StatusForbidden)
+		return
+	}
+	pluginbase.CurrentHooks().RecordPlay(Name, user, req.ConvID)
+	writeOK(w)
+}
+
+func writeOK(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	_, _ = w.Write([]byte(`{"ok":true}`))
 }

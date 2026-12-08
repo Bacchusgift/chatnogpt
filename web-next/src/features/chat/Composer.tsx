@@ -208,7 +208,7 @@ export function Composer({ compact }: { compact: boolean }) {
     };
   }, []);
 
-  const readonly = !!conv?.peerBotDeleted;
+  const readonly = !!conv?.peerBotDeleted || !!conv?.peerDeactivated;
   const isRoom = conv?.kind === 'room';
   const target = targetId ? who(targetId) : null;
   const covered = effort === 'max';
@@ -462,7 +462,13 @@ export function Composer({ compact }: { compact: boolean }) {
     </div>
   );
 
-  const placeholder = readonly ? '机器人已删除，这段对话只读' : !conv && target ? `给 ${target.nickname} 发送消息` : '询问任何问题';
+  const placeholder = readonly
+    ? conv?.peerDeactivated
+      ? '对方已注销，这段对话只读'
+      : '机器人已删除，这段对话只读'
+    : !conv && target
+      ? `给 ${target.nickname} 发送消息`
+      : '询问任何问题';
   // 待发送图片的预览（给 Attachments 的名单：没有图片时一直是同一个空数组，理由见 NO_FILES）
   const attItems = useMemo(
     () =>
@@ -602,6 +608,8 @@ export function Composer({ compact }: { compact: boolean }) {
                   items={NO_FILES}
                   getDropContainer={() => senderRef.current?.nativeElement ?? null}
                   beforeUpload={file => {
+                    // 只读（对方注销）优先：拖进来的图和选的文件都不生效
+                    if (readonly) return Upload.LIST_IGNORE;
                     readImage(file).then(setAttachment);
                     return Upload.LIST_IGNORE;
                   }}

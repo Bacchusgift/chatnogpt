@@ -58,6 +58,11 @@ func (s *server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusMethodNotAllowed, errors.New("method not allowed"))
 		return
 	}
+	// 站点关闭注册时（后台管理设的，v2.9.0）一律拒绝；登录页照实提示（/api/site 的 register_open）
+	if !s.registerOpen() {
+		writeErr(w, http.StatusForbidden, ErrRegisterClosed)
+		return
+	}
 	var req struct {
 		Name     string `json:"name"` // 模型名称（新流程）
 		Password string `json:"password"`
@@ -124,6 +129,10 @@ func (s *server) handleMe(w http.ResponseWriter, r *http.Request) {
 	}
 	enabled := make([]string, 0, len(pluginCatalog()))
 	for _, p := range pluginCatalog() {
+		// 全站停用的（后台管理设的）不在任何人的插件清单里
+		if s.pluginSiteDisabled(p.Name) {
+			continue
+		}
 		disabled := false
 		for _, name := range u.DisabledPlugins {
 			if name == p.Name {
@@ -527,7 +536,11 @@ func (s *server) handlePlugins(w http.ResponseWriter, r *http.Request) {
 		disabled[name] = true
 	}
 	out := []map[string]any{}
-	for _, p := range pluginCatalog() {
+	// 目录顺序：后台管理排的（plugin_order 设置）在前，没排到的按注册顺序；全站停用的不出现
+	for _, p := range s.pluginOrder() {
+		if s.pluginSiteDisabled(p.Name) {
+			continue
+		}
 		script := p.Script
 		if disabled[p.Name] {
 			script = ""

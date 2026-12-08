@@ -143,6 +143,39 @@ CREATE TABLE IF NOT EXISTS site_settings (
   name VARCHAR(64) PRIMARY KEY,
   value MEDIUMTEXT NOT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS admin_ops (
+  id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  admin_id CHAR(12) NOT NULL,
+  admin_name VARCHAR(64) NOT NULL DEFAULT '',
+  action VARCHAR(64) NOT NULL,
+  target VARCHAR(120) NOT NULL DEFAULT '',
+  detail VARCHAR(512) NOT NULL DEFAULT '',
+  ok TINYINT NOT NULL DEFAULT 1,
+  created_at BIGINT NOT NULL,
+  KEY idx_ops_time (created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS plugin_plays (
+  id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  plugin VARCHAR(64) NOT NULL,
+  user_id CHAR(12) NOT NULL DEFAULT '',
+  conv_id CHAR(12) NOT NULL DEFAULT '',
+  day CHAR(10) NOT NULL,
+  created_at BIGINT NOT NULL,
+  KEY idx_plays_day (day, plugin)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS assets (
+  id CHAR(12) PRIMARY KEY,
+  plugin VARCHAR(64) NOT NULL,
+  slot VARCHAR(64) NOT NULL,
+  ext VARCHAR(8) NOT NULL DEFAULT '',
+  note VARCHAR(255) NOT NULL DEFAULT '',
+  source VARCHAR(255) NOT NULL DEFAULT '',
+  size BIGINT NOT NULL DEFAULT 0,
+  sort BIGINT NOT NULL DEFAULT 0,
+  created_by CHAR(12) NOT NULL DEFAULT '',
+  created_at BIGINT NOT NULL,
+  KEY idx_assets_slot (plugin, slot)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 `
 
 // dbMigrations 老库升级用的语句。只有加列（新表在 storeSchema 里，用 CREATE TABLE IF NOT EXISTS 建），一律不减不改：
@@ -164,6 +197,10 @@ var dbMigrations = []struct{ what, sql string }{
 	{"机器人用的模型", "ALTER TABLE bots ADD COLUMN model VARCHAR(200) NOT NULL DEFAULT ''"},
 	// v2.8.0：第几个注册的。「最早注册的账号是管理员」靠它定（注册时间只记到秒）。自增：老程序插账号不点这一列，照样写
 	{"注册顺序", "ALTER TABLE users ADD COLUMN signup_seq BIGINT NOT NULL AUTO_INCREMENT UNIQUE"},
+	// v2.9.0：后台管理的封禁、注销、管理员标记（admin.go）
+	{"封禁时刻", "ALTER TABLE users ADD COLUMN banned_at BIGINT NOT NULL DEFAULT 0"},
+	{"注销时刻", "ALTER TABLE users ADD COLUMN deactivated_at BIGINT NOT NULL DEFAULT 0"},
+	{"管理员标记", "ALTER TABLE users ADD COLUMN is_admin TINYINT NOT NULL DEFAULT 0"},
 	// v2.8.2：插件提供的对话方（kind=speaker）——它属于哪个插件、对应插件存储里的哪个对象
 	{"对话方类别", "ALTER TABLE bots ADD COLUMN kind VARCHAR(16) NOT NULL DEFAULT ''"},
 	{"对话方属于哪个插件", "ALTER TABLE bots ADD COLUMN plugin VARCHAR(64) NOT NULL DEFAULT ''"},
@@ -214,7 +251,7 @@ func (s *dbStore) Dir() string { return s.dir }
 
 // Fresh empties every table; used by the test harness between servers.
 func (s *dbStore) Fresh() error {
-	for _, table := range []string{"messages", "conv_members", "convs", "custom_models", "images", "tokens", "bots", "users", "model_providers", "site_settings"} {
+	for _, table := range []string{"messages", "conv_members", "convs", "custom_models", "images", "tokens", "bots", "users", "model_providers", "site_settings", "admin_ops", "plugin_plays", "assets"} {
 		if _, err := s.db.Exec("DELETE FROM " + table); err != nil {
 			return err
 		}
@@ -327,6 +364,7 @@ func (s *dbStore) SearchUsers(q, excludeUserID string) []UserBrief {
 		COALESCE(b.avatar_preset,0), COALESCE(b.avatar_image,'')
 		FROM users u LEFT JOIN bots b ON b.id=u.id AND b.deleted_at=0
 		WHERE u.id<>? AND (u.nickname_lc LIKE ? OR u.username_lc LIKE ?)
+		  AND (COALESCE(u.is_bot,0)=1 OR (COALESCE(u.banned_at,0)=0 AND COALESCE(u.deactivated_at,0)=0))
 		  AND (COALESCE(u.is_bot,0)=0 OR (b.id IS NOT NULL AND COALESCE(b.kind,'')<>? AND (b.is_public<>0 OR b.owner_id=?)))
 		ORDER BY u.nickname_lc LIMIT 8`, excludeUserID, pattern, pattern, BotKindSpeaker, excludeUserID)
 	if err != nil {
@@ -418,19 +456,28 @@ func (s *dbStore) Login(name, password string) (*User, string, error) {
 	key := strings.ToLower(strings.TrimSpace(name))
 	var u User
 	var disabled sql.NullString
-	row := s.db.QueryRow(`SELECT id, username, nickname, salt, hash, created_at, COALESCE(disabled_plugins,''), COALESCE(is_bot,0) FROM users
+	var bannedAt, deactivatedAt int64
+	row := s.db.QueryRow(`SELECT id, username, nickname, salt, hash, created_at, COALESCE(disabled_plugins,''), COALESCE(is_bot,0), banned_at, deactivated_at, COALESCE(is_admin,0) FROM users
 		WHERE nickname_lc=? OR username_lc=? LIMIT 1`, key, key)
-	if err := row.Scan(&u.ID, &u.Username, &u.Nickname, &u.Salt, &u.Hash, &u.CreatedAt, &disabled, &u.IsBot); err != nil {
+	if err := row.Scan(&u.ID, &u.Username, &u.Nickname, &u.Salt, &u.Hash, &u.CreatedAt, &disabled, &u.IsBot, &bannedAt, &deactivatedAt, &u.IsAdmin); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, "", ErrBadAccount
 		}
 		return nil, "", err
 	}
+	u.BannedAt, u.DeactivatedAt = bannedAt, deactivatedAt
 	if u.IsBot {
 		return nil, "", ErrIsBot
 	}
 	if !verifyPassword(password, u.Salt, u.Hash) {
 		return nil, "", ErrBadAccount
+	}
+	// 密码对了才说账号的状态：封禁、注销各有一句（不让拿密码试账号状态的人探出来）
+	switch {
+	case u.DeactivatedAt != 0:
+		return nil, "", ErrDeactivated
+	case u.BannedAt != 0:
+		return nil, "", ErrBanned
 	}
 	u.DisabledPlugins = decodeDisabled(disabled)
 	token, err := s.insertToken(u.ID)
@@ -443,14 +490,16 @@ func (s *dbStore) Login(name, password string) (*User, string, error) {
 func (s *dbStore) UserByToken(token string) *User {
 	var u User
 	var disabled sql.NullString
-	err := s.db.QueryRow(`SELECT u.id, u.username, u.nickname, u.salt, u.hash, u.created_at, COALESCE(u.disabled_plugins,''), COALESCE(u.is_bot,0)
+	var bannedAt, deactivatedAt int64
+	err := s.db.QueryRow(`SELECT u.id, u.username, u.nickname, u.salt, u.hash, u.created_at, COALESCE(u.disabled_plugins,''), COALESCE(u.is_bot,0), u.banned_at, u.deactivated_at, COALESCE(u.is_admin,0)
 		FROM tokens t JOIN users u ON u.id=t.user_id WHERE t.token=?`, token).
-		Scan(&u.ID, &u.Username, &u.Nickname, &u.Salt, &u.Hash, &u.CreatedAt, &disabled, &u.IsBot)
+		Scan(&u.ID, &u.Username, &u.Nickname, &u.Salt, &u.Hash, &u.CreatedAt, &disabled, &u.IsBot, &bannedAt, &deactivatedAt, &u.IsAdmin)
 	if err != nil {
 		return nil
 	}
-	if u.IsBot {
-		return nil // 机器人没有会话：即使库里被手工塞了 token 也一律视为未登录
+	u.BannedAt, u.DeactivatedAt = bannedAt, deactivatedAt
+	if u.IsBot || hiddenAccount(&u) {
+		return nil // 机器人没有会话；封禁、注销的账号令牌一律作废：即使库里还留着也视为未登录
 	}
 	u.DisabledPlugins = decodeDisabled(disabled)
 	return &u
@@ -524,22 +573,25 @@ func (s *dbStore) JoinConv(u *User, code, title string) (convBrief, error) {
 }
 
 // peerOf returns the other member of a 1:1 conversation (empty for groups),
-// plus whether that peer is a bot and, if so, whether the bot has been deleted.
-func (s *dbStore) peerOf(convID, userID string, memberCount int) (pid, nick string, isBot, botDeleted bool) {
+// plus whether that peer is a bot and, if so, whether the bot has been deleted,
+// and whether a human peer has been deactivated.
+func (s *dbStore) peerOf(convID, userID string, memberCount int) (pid, nick string, isBot, botDeleted, peerDeactivated bool) {
 	if memberCount != 2 {
-		return "", "", false, false
+		return "", "", false, false, false
 	}
+	var deactivatedAt int64
 	err := s.db.QueryRow(`SELECT cm.user_id, COALESCE(u.nickname,''), COALESCE(u.is_bot,0),
-		CASE WHEN COALESCE(u.is_bot,0)=1 AND (b.id IS NULL OR b.deleted_at<>0) THEN 1 ELSE 0 END
+		CASE WHEN COALESCE(u.is_bot,0)=1 AND (b.id IS NULL OR b.deleted_at<>0) THEN 1 ELSE 0 END,
+		COALESCE(u.deactivated_at,0)
 		FROM conv_members cm
 		LEFT JOIN users u ON u.id=cm.user_id
 		LEFT JOIN bots b ON b.id=cm.user_id
 		WHERE cm.conv_id=? AND cm.user_id<>? LIMIT 1`,
-		convID, userID).Scan(&pid, &nick, &isBot, &botDeleted)
+		convID, userID).Scan(&pid, &nick, &isBot, &botDeleted, &deactivatedAt)
 	if err != nil {
-		return "", "", false, false
+		return "", "", false, false, false
 	}
-	return pid, nick, isBot, botDeleted
+	return pid, nick, isBot, botDeleted, !isBot && deactivatedAt != 0
 }
 
 func (s *dbStore) ListConvs(userID string) []convSummary {
@@ -578,9 +630,10 @@ func (s *dbStore) ListConvs(userID string) []convSummary {
 			TitleCustom: r.title != r.origTitle})
 	}
 	for i := range out {
-		var botDeleted bool
-		out[i].PeerID, out[i].PeerNickname, _, botDeleted = s.peerOf(out[i].ID, userID, out[i].MemberCount)
+		var botDeleted, peerDeactivated bool
+		out[i].PeerID, out[i].PeerNickname, _, botDeleted, peerDeactivated = s.peerOf(out[i].ID, userID, out[i].MemberCount)
 		out[i].PeerBotDeleted = botDeleted
+		out[i].PeerDeactivated = peerDeactivated
 	}
 	at := make(map[string]int, len(out)) // 消息 id → 列表里对应的会话（一条消息只属于一个会话）
 	for i := range out {
@@ -768,7 +821,7 @@ func (s *dbStore) ConvDetail(convID, userID string) (convOut, error) {
 		out.Members = append(out.Members, pm)
 	}
 	sort.Slice(out.Members, func(i, j int) bool { return out.Members[i].JoinedAt < out.Members[j].JoinedAt })
-	out.PeerID, out.PeerNickname, out.PeerBot, out.PeerBotDeleted = s.peerOf(convID, userID, out.MemberCount)
+	out.PeerID, out.PeerNickname, out.PeerBot, out.PeerBotDeleted, out.PeerDeactivated = s.peerOf(convID, userID, out.MemberCount)
 	return out, nil
 }
 
@@ -787,10 +840,11 @@ var conversationTitles = []string{"需求与方案", "技术讨论", "问题排�
 func (s *dbStore) convWith(aID, bID string, createNew bool) (convBrief, error) {
 	// 先确认对方现在还能不能选，再找旧的那段：改回「私人」的机器人，别人连以前的对话也打不开了
 	var aBot, bBot int
+	var bBanned, bDeactivated int64
 	if err := s.db.QueryRow("SELECT COALESCE(is_bot,0) FROM users WHERE id=?", aID).Scan(&aBot); err != nil {
 		return convBrief{}, ErrUserNotFound
 	}
-	if err := s.db.QueryRow("SELECT COALESCE(is_bot,0) FROM users WHERE id=?", bID).Scan(&bBot); err != nil {
+	if err := s.db.QueryRow("SELECT COALESCE(is_bot,0), COALESCE(banned_at,0), COALESCE(deactivated_at,0) FROM users WHERE id=?", bID).Scan(&bBot, &bBanned, &bDeactivated); err != nil {
 		return convBrief{}, ErrUserNotFound
 	}
 	if aID == bID {
@@ -798,6 +852,10 @@ func (s *dbStore) convWith(aID, bID string, createNew bool) (convBrief, error) {
 	}
 	if aBot != 0 {
 		return convBrief{}, ErrForbidden // 机器人不会自己发起会话
+	}
+	// 注销、封禁的真人当它不存在：跟它开不了新对话（老对话按 peer_deactivated / 名册不出现各自处理）
+	if bBot == 0 && (bBanned != 0 || bDeactivated != 0) {
+		return convBrief{}, ErrUserNotFound
 	}
 	if bBot != 0 {
 		if err := s.botPickAllowed(aID, bID); err != nil {
@@ -877,7 +935,8 @@ func (s *dbStore) ListModels(exceptUserID string) []modelInfo {
 	rows, err := s.db.Query(`SELECT u.id, u.nickname, COALESCE(u.is_bot,0), COALESCE(b.emoji,''), COALESCE(b.bio,''),
 		b.id, b.owner_id, COALESCE(b.is_public,0), COALESCE(b.avatar_preset,0), COALESCE(b.avatar_image,''), COALESCE(b.kind,'')
 		FROM users u LEFT JOIN bots b ON b.id=u.id AND b.deleted_at=0
-		WHERE u.id<>? ORDER BY u.nickname`, exceptUserID)
+		WHERE u.id<>? AND (COALESCE(u.is_bot,0)=1 OR (COALESCE(u.banned_at,0)=0 AND COALESCE(u.deactivated_at,0)=0))
+		ORDER BY u.nickname`, exceptUserID)
 	if err != nil {
 		return []modelInfo{}
 	}
@@ -920,6 +979,17 @@ func (s *dbStore) AddMessageWithImage(convID, senderID, nickname, content, clien
 			return nil, ErrNotFound
 		}
 		return nil, err
+	}
+	// 一对一的会话对方注销了：这段对话只读（消息保留）
+	var peers int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM conv_members cm JOIN users u ON u.id=cm.user_id
+		WHERE cm.conv_id=? AND cm.user_id<>? AND COALESCE(u.is_bot,0)=0 AND COALESCE(u.deactivated_at,0)<>0`,
+		convID, senderID).Scan(&peers); err == nil && peers > 0 {
+		var kind, members int
+		if err := s.db.QueryRow(`SELECT kind, (SELECT COUNT(*) FROM conv_members x WHERE x.conv_id=?) FROM convs WHERE id=?`, convID, convID).Scan(&kind, &members); err == nil &&
+			kind == 0 && members == 2 {
+			return nil, ErrConvReadOnly
+		}
 	}
 	if imageID != "" {
 		var owner string
@@ -1149,7 +1219,41 @@ func (s *dbStore) HistoryMessages(convID, userID string, afterTS, beforeTS int64
 		out[i], out[j] = out[j], out[i]
 	}
 	s.attachMeta(convID, out)
+	s.markDeactivatedSenders(out)
 	return out, nil
+}
+
+// markDeactivatedSenders 给发送者已经注销的消息带上标记（前端显示成「已注销的模型」）。
+func (s *dbStore) markDeactivatedSenders(msgs []*Message) {
+	if len(msgs) == 0 {
+		return
+	}
+	seen := map[string]bool{}
+	ids := make([]any, 0, len(msgs))
+	for _, m := range msgs {
+		if !seen[m.SenderID] {
+			seen[m.SenderID] = true
+			ids = append(ids, m.SenderID)
+		}
+	}
+	rows, err := s.db.Query(`SELECT id FROM users WHERE COALESCE(is_bot,0)=0 AND COALESCE(deactivated_at,0)<>0
+		AND id IN (`+strings.TrimRight(strings.Repeat("?,", len(ids)), ",")+")", ids...)
+	if err != nil {
+		return
+	}
+	defer rows.Close()
+	gone := map[string]bool{}
+	for rows.Next() {
+		var id string
+		if rows.Scan(&id) == nil {
+			gone[id] = true
+		}
+	}
+	for _, m := range msgs {
+		if gone[m.SenderID] {
+			m.SenderDeactivated = true
+		}
+	}
 }
 
 // ---- rooms (multi-person group chat) ----
@@ -1169,8 +1273,10 @@ func (s *dbStore) CreateRoom(ownerID, title string, inviteNames []string) (convB
 		}
 		var id string
 		var isBot int
-		err := s.db.QueryRow("SELECT id, COALESCE(is_bot,0) FROM users WHERE nickname_lc=? OR username_lc=? LIMIT 1", name, name).Scan(&id, &isBot)
-		if err != nil || invited[id] || (isBot != 0 && s.botPickAllowed(ownerID, id) != nil) {
+		var bannedAt, deactivatedAt int64
+		err := s.db.QueryRow("SELECT id, COALESCE(is_bot,0), COALESCE(banned_at,0), COALESCE(deactivated_at,0) FROM users WHERE nickname_lc=? OR username_lc=? LIMIT 1", name, name).Scan(&id, &isBot, &bannedAt, &deactivatedAt)
+		// 封禁、注销的真人当它不存在：名字进 missing，拉不进群
+		if err != nil || invited[id] || (isBot == 0 && (bannedAt != 0 || deactivatedAt != 0)) || (isBot != 0 && s.botPickAllowed(ownerID, id) != nil) {
 			missing = append(missing, strings.TrimSpace(raw))
 			continue
 		}
@@ -1216,10 +1322,12 @@ func (s *dbStore) AddRoomMember(convID, actorID, name string) error {
 	name = strings.ToLower(strings.TrimSpace(name))
 	var id string
 	var isBot int
-	if err = tx.QueryRow(`SELECT id, COALESCE(is_bot,0) FROM users WHERE nickname_lc=? OR username_lc=? LIMIT 1`, name, name).Scan(&id, &isBot); err != nil {
+	var bannedAt, deactivatedAt int64
+	if err = tx.QueryRow(`SELECT id, COALESCE(is_bot,0), COALESCE(banned_at,0), COALESCE(deactivated_at,0) FROM users WHERE nickname_lc=? OR username_lc=? LIMIT 1`, name, name).Scan(&id, &isBot, &bannedAt, &deactivatedAt); err != nil {
 		return ErrNotFound
 	}
-	if isBot != 0 && s.botPickAllowed(actorID, id) != nil {
+	// 封禁、注销的真人当它不存在
+	if (isBot == 0 && (bannedAt != 0 || deactivatedAt != 0)) || (isBot != 0 && s.botPickAllowed(actorID, id) != nil) {
 		return ErrNotFound
 	}
 	if isBot != 0 {

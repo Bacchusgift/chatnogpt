@@ -152,6 +152,8 @@ func (p *Plugin) handle(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			g = &Game{ConvID: id, Setter: user, Players: members, Phase: "setup", Low: 1, High: 100, Last: "等待出题人设置秘密数字。"}
+			// 一局开始（v2.9.0 后台管理的用量统计）
+			pluginbase.CurrentHooks().RecordPlay(Name, user, id)
 		case "reset":
 			if g == nil || g.Phase != "result" {
 				writeError(w, "本局尚未结束", 400)
@@ -162,6 +164,7 @@ func (p *Plugin) handle(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			g = &Game{ConvID: id, Setter: user, Players: members, Phase: "setup", Low: 1, High: 100, Last: "等待出题人设置秘密数字。"}
+			pluginbase.CurrentHooks().RecordPlay(Name, user, id)
 		case "set":
 			if g == nil || g.Phase != "setup" || g.Setter != user {
 				writeError(w, "只有本局出题人可以设置数字", 403)

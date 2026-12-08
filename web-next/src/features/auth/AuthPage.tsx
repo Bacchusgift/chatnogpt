@@ -7,6 +7,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { App as AntApp, Button, Input, Segmented, Spin, Tooltip } from 'antd';
 import { LockOutlined, RobotOutlined, SyncOutlined } from '@ant-design/icons';
+import { api } from '../../api/http';
 import { login, register, retryEnter, sessionInfo, signOut, suggestName } from '../../store/real/session';
 import { askNotifPermission } from '../../store/real/notify';
 
@@ -22,6 +23,20 @@ export function AuthPage() {
   const [busy, setBusy] = useState(false);
   const [rolling, setRolling] = useState(false);
   const [error, setError] = useState('');
+  // 站点开没开着注册（管理员在后台设的）。null = 还没问到（问了再说，问不到就按开着算）
+  const [registerOpen, setRegisterOpen] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    api<{ register_open?: boolean }>('/api/site')
+      .then(d => {
+        if (alive) setRegisterOpen(d.register_open !== false);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   const reroll = async () => {
     setRolling(true);
@@ -44,6 +59,7 @@ export function AuthPage() {
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (busy) return;
+    if (tab === 'register' && registerOpen === false) return setError('站点已关闭注册，暂时不能创建新账号');
     const filled = name.trim();
     if (!filled) return setError('请先填一个模型名称');
     if (tab === 'register' && Array.from(filled).length > 30) return setError('模型名称最多 30 个字');
@@ -116,7 +132,7 @@ export function AuthPage() {
               }}
               options={[
                 { label: '登录', value: 'login' },
-                { label: '注册', value: 'register' },
+                { label: registerOpen === false ? '注册（已关闭）' : '注册', value: 'register' },
               ]}
             />
             <form className="cx-auth-form" onSubmit={submit} noValidate>
@@ -171,9 +187,9 @@ export function AuthPage() {
                 block
                 className="cx-auth-submit"
                 loading={busy}
-                disabled={!name.trim() || password.length < 6}
+                disabled={isRegister && registerOpen === false ? true : !name.trim() || password.length < 6}
               >
-                {isRegister ? '创建并进入' : '进入'}
+                {isRegister ? (registerOpen === false ? '注册已关闭' : '创建并进入') : '进入'}
               </Button>
             </form>
           </>

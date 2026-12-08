@@ -1,0 +1,27 @@
+{
+  "name": "chatnogpt-web-admin",
+  "private": true,
+  "version": "2.9.1",
+  "type": "module",
+  "description": "ChatNoGPT 后台管理前端（React + Ant Design 6 + Vite），打进 /admin/，只有管理员能进",
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "build": "tsc --noEmit -p tsconfig.json && vite build",
+    "build:web": "node scripts/build-admin.mjs"
+  },
+  "dependencies": {
+    "@ant-design/icons": "6.3.4",
+    "antd": "6.7.2",
+    "dayjs": "1.11.23",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "typescript": "5.9.3",
+    "vite": "8.4.1"
+  }
+}

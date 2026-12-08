@@ -80,6 +80,7 @@ function ConvLabel({ conv }: { conv: Conv }) {
       <span className="cx-conv-line">
         <span className="cx-conv-name cngp-ellipsis">{name}</span>
         {bot ? (conv.peerBotDeleted ? <Tag variant="outlined" className="cx-bot-tag is-private">已删除</Tag> : <BotTag bot={bot} />) : null}
+        {!bot && conv.peerDeactivated ? <Tag variant="outlined" className="cx-bot-tag is-private">已注销</Tag> : null}
         <span className="cx-conv-time cngp-tabular">{line.time}</span>
       </span>
       <span className="cx-conv-line">
