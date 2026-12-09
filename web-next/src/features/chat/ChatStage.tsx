@@ -136,7 +136,7 @@ function ChatHeader({ isMobile }: { isMobile: boolean }) {
   };
 
   return (
-    <header className="cx-head" data-app-drag>
+    <header className={cls('cx-head', !isMobile && panel && 'is-panel-pinned')} data-app-drag>
       <div className="cx-head-inner cx-column">
         {isMobile ? (
           <Button type="text" shape="circle" className="cx-head-btn" icon={<MenuOutlined />} aria-label="打开会话列表" data-shot="menu" onClick={() => app.set({ mobileSidebar: true })} />

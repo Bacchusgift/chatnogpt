@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { App as AntApp, AutoComplete, Avatar, Button, Drawer, Popconfirm, Tag, Tooltip, Typography } from 'antd';
-import { CloseOutlined } from '@ant-design/icons';
+import { App as AntApp, AutoComplete, Avatar, Button, Drawer, Popconfirm, Tag, Typography } from 'antd';
 import { who } from '../../store/who';
 import { addMember, app, MODE, removeMember, searchUsers } from '../../store/app';
 import { candidatesOf } from '../../store/real/directory';
@@ -123,17 +122,10 @@ export function MembersDrawer() {
     <Drawer
       open={open && !!conv}
       onClose={() => app.set({ modal: null })}
-      closable={false}
       afterOpenChange={o => { if (!o) setQuery(''); }}
       size={400}
       title={
         <span className="cx-drawer-title">群成员</span>
-      }
-      extra={
-        // 关闭按钮放在标题栏最右边（和插件面板的壳子一致）
-        <Tooltip title="关闭">
-          <Button type="text" size="small" shape="circle" icon={<CloseOutlined />} aria-label="关闭群成员面板" onClick={() => app.set({ modal: null })} />
-        </Tooltip>
       }
       classNames={{ header: 'cx-drawer-head', body: 'cx-drawer-body' }}
     >

@@ -5262,13 +5262,13 @@ try {
     check(full.w >= full.vw - 1 && full.x <= 1 && full.h >= full.vh - 1 && full.y <= 1 && full.title === '猜数字', '手机上打开一个带面板的群：插件面板铺满整屏，不是挤在右边一条', JSON.stringify(full));
     await sleep(700);
     await shot(MQ, '89b-m-plugin-panel');
-    await tap(MQ, '.cx-plugin-drawer .cx-drawer-close');
+    await tap(MQ, '.cx-plugin-drawer .ant-drawer-close');
     await until(MQ, () => !document.querySelector('[data-shot="plugin-panel"]')?.getClientRects().length, '手机上：面板收起', 5000);
     const chatBack = await MQ.evaluate(() => ({
       title: document.querySelector('[data-shot="head-title"]')?.textContent.trim() ?? '',
       composer: !!document.querySelector('[data-shot="sender"] textarea')?.getClientRects().length,
     }));
-    check(chatBack.title === '猜一局' && chatBack.composer, '点面板右上角的「×」（收起插件面板）：面板收起，回到对话', JSON.stringify(chatBack));
+    check(chatBack.title === '猜一局' && chatBack.composer, '点面板左上角的「×」：面板收起，回到对话', JSON.stringify(chatBack));
     await tap(MQ, '[data-shot="head-more"]');
     await until(MQ, () => [...document.querySelectorAll('.ant-dropdown-menu-item')].some(e => e.getClientRects().length && e.textContent.includes('展开插件面板')), '手机上「…」里的菜单', 5000);
     await clickReal(MQ, '.ant-dropdown-menu-item', '展开插件面板', '手机上「…」菜单');
@@ -5284,7 +5284,7 @@ try {
       [ucID, '谁是卧底', /谁是卧底 · 第/, '89c-m-uc-panel'],
       [dxID, '只言片语', /只言片语 · 第/, '89d-m-dx-panel'],
     ]) {
-      await tap(MQ, '.cx-plugin-drawer .cx-drawer-close');
+      await tap(MQ, '.cx-plugin-drawer .ant-drawer-close');
       await until(MQ, () => !document.querySelector('[data-shot="plugin-panel"]')?.getClientRects().length, '手机上：面板收起', 5000);
       await tap(MQ, '[data-shot="menu"]');
       await until(MQ, () => !!document.querySelector('.cx-side-drawer .cx-sidebar'), '手机上的侧栏抽屉');
@@ -5303,7 +5303,7 @@ try {
       await shot(MQ, file);
     }
     // 顺手看一眼手机上的群聊顶栏和侧栏：人数、分组旁的数量、登录名都不写
-    await tap(MQ, '.cx-plugin-drawer .cx-drawer-close');
+    await tap(MQ, '.cx-plugin-drawer .ant-drawer-close');
     await until(MQ, () => !document.querySelector('[data-shot="plugin-panel"]')?.getClientRects().length, '手机上：面板收起', 5000);
     const mqHead = await MQ.evaluate(() => ({ title: document.querySelector('[data-shot="head-title"]')?.textContent.trim() ?? '', meta: document.querySelectorAll('.cx-head-meta').length }));
     check(mqHead.title === '讲个故事' && mqHead.meta === 0, '手机上的群聊顶栏：只有群名和「…」，不写人数', JSON.stringify(mqHead));

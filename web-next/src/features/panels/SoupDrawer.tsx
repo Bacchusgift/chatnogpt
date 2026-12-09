@@ -5,7 +5,7 @@
  */
 
 import { Button, Drawer, Tag, Tooltip } from 'antd';
-import { CloseOutlined, EyeOutlined, LockOutlined, ReloadOutlined, StopOutlined } from '@ant-design/icons';
+import { EyeOutlined, LockOutlined, ReloadOutlined, StopOutlined } from '@ant-design/icons';
 import { ME, SOUP_GAME, who } from '../../mock/data';
 import { app, sendQuoteReply, toggleDrawer } from '../../store/app';
 import { CoverStack, coverTextFor } from '../chat/MessageParts';
@@ -42,7 +42,6 @@ export function SoupDrawer({ isMobile }: { isMobile: boolean }) {
       placement="right"
       size={isMobile ? '100%' : 340}
       onClose={() => toggleDrawer(false)}
-      closable={false}
       rootClassName="cx-plugin-drawer"
       classNames={{ header: 'cx-drawer-head', body: 'cx-drawer-body' }}
       styles={{ mask: { background: 'rgba(8,8,7,0.5)' } }}
@@ -54,15 +53,9 @@ export function SoupDrawer({ isMobile }: { isMobile: boolean }) {
         </span>
       }
       extra={
-        // 收起按钮固定在这一行最右边（和正式界面 PluginDrawer 一致）
-        <span className="cx-drawer-extra">
-          <Tooltip title="刷新面板">
-            <Button type="text" size="small" shape="circle" icon={<ReloadOutlined />} aria-label="刷新面板" />
-          </Tooltip>
-          <Tooltip title="收起插件面板">
-            <Button type="text" size="small" shape="circle" className="cx-drawer-close" icon={<CloseOutlined />} aria-label="收起插件面板" onClick={() => toggleDrawer(false)} />
-          </Tooltip>
-        </span>
+        <Tooltip title="刷新面板">
+          <Button type="text" size="small" shape="circle" icon={<ReloadOutlined />} aria-label="刷新面板" />
+        </Tooltip>
       }
       footer={
         <Button block icon={<StopOutlined />} data-shot="soup-end">

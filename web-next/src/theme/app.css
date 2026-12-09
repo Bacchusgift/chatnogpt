@@ -738,6 +738,18 @@
   color: var(--cngp-t1);
   background: rgba(255, 255, 255, 0.1) !important;
 }
+/* 挂插件面板的会话（桌面宽度）：顶栏右侧的两枚按钮钉在对话区右缘，不跟着内容栏一起居中——
+   面板收起时它们留在原地，不再往左跳出一大段（机主反馈）。
+   展开时对话区让出 340，右缘就是抽屉的左缘，钉在这儿正好贴合上；普通会话的顶栏照旧居中不动。 */
+.cx-head.is-panel-pinned .cx-head-inner {
+  padding-right: 96px;
+}
+.cx-head.is-panel-pinned .cx-head-actions {
+  position: absolute;
+  right: 16px;
+  top: 50%;
+  transform: translateY(-50%);
+}
 
 /* 和机器人的对话：顶栏左边是它的大头像和名字（照「伙伴」参考图），点一下展开右侧的机器人设置 */
 .cx-bot-head {
@@ -1682,12 +1694,6 @@
 }
 .cx-drawer-icon {
   font-size: 16px;
-}
-/* 标题栏最右边那串按钮（收起在最右，插件自己的操作按钮在它左边） */
-.cx-drawer-extra {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
 }
 .cx-plugin-drawer .cx-drawer-body.ant-drawer-body {
   padding: 16px;
