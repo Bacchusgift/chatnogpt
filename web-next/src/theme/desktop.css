@@ -29,9 +29,11 @@ html.is-desktop .cx-auth-drag {
 html[data-desktop-controls='overlay'] .cx-head {
   padding-right: calc(100vw - env(titlebar-area-width, var(--cngp-titlebar-width, 0px)));
 }
-/* 挂面板会话钉在右缘的那两枚按钮同样要让开系统按钮 */
-html[data-desktop-controls='overlay'] .cx-head.is-panel-pinned .cx-head-actions {
-  right: calc(100vw - env(titlebar-area-width, var(--cngp-titlebar-width, 0px)) + 16px);
+/* 钉在右缘的顶栏按钮（电脑宽度）同样要让开系统按钮 */
+@media (min-width: 768px) {
+  html[data-desktop-controls='overlay'] .cx-head .cx-head-actions {
+    right: calc(100vw - env(titlebar-area-width, var(--cngp-titlebar-width, 0px)) + 16px);
+  }
 }
 /* 机器人设置、插件面板挂在右边时，窗口的右上角是它的标题栏：关闭按钮要让开 */
 html[data-desktop-controls='overlay'] .cx-bot-panel .ant-drawer-header,

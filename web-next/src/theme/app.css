@@ -738,17 +738,19 @@
   color: var(--cngp-t1);
   background: rgba(255, 255, 255, 0.1) !important;
 }
-/* 挂插件面板的会话（桌面宽度）：顶栏右侧的两枚按钮钉在对话区右缘，不跟着内容栏一起居中——
-   面板收起时它们留在原地，不再往左跳出一大段（机主反馈）。
-   展开时对话区让出 340，右缘就是抽屉的左缘，钉在这儿正好贴合上；普通会话的顶栏照旧居中不动。 */
-.cx-head.is-panel-pinned .cx-head-inner {
-  padding-right: 96px;
-}
-.cx-head.is-panel-pinned .cx-head-actions {
-  position: absolute;
-  right: 16px;
-  top: 50%;
-  transform: translateY(-50%);
+/* 顶栏右侧那串按钮（插件面板 / 「…」）：电脑宽度下钉在对话区右缘 16px，不跟着 792px 居中内容栏走——
+   面板展开时对话区让出 340，右缘就是抽屉的左缘；收起、或切到别的会话，按钮都不挪窝（机主定的，所有会话都这样）。
+   手机宽度不钉（菜单键在左、标题居中的那套布局不动，验收量的是 12）。 */
+@media (min-width: 768px) {
+  .cx-head .cx-head-inner {
+    padding-right: 96px;
+  }
+  .cx-head .cx-head-actions {
+    position: absolute;
+    right: 16px;
+    top: 50%;
+    transform: translateY(-50%);
+  }
 }
 
 /* 和机器人的对话：顶栏左边是它的大头像和名字（照「伙伴」参考图），点一下展开右侧的机器人设置 */
