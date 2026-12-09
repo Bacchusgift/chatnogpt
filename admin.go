@@ -33,7 +33,7 @@ import (
 )
 
 // appVersion 程序版本，概览里显示；要和 web-next/package.json 的 version 一致（admin_test.go 盯着）。
-const appVersion = "2.9.1"
+const appVersion = "2.9.2"
 
 // ---- 站点设置的键名（一个名字一个值，存在 site_settings / data.json 的 settings 里）----
 

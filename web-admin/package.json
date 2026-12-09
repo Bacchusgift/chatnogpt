@@ -1,7 +1,7 @@
 {
   "name": "chatnogpt-web-admin",
   "private": true,
-  "version": "2.9.1",
+  "version": "2.9.2",
   "type": "module",
   "description": "ChatNoGPT 后台管理前端（React + Ant Design 6 + Vite），打进 /admin/，只有管理员能进",
   "scripts": {

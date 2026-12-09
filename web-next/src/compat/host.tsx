@@ -7,7 +7,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { App as AntApp, Button, Drawer, Modal, Tooltip } from 'antd';
-import { ReloadOutlined } from '@ant-design/icons';
+import { CloseOutlined, ReloadOutlined } from '@ant-design/icons';
 import { app } from '../store/app';
 import { bindConfirm, closePanel, context, installCngp, panelSpecOf, refreshPanel, type Picker } from './cngp';
 
@@ -39,14 +39,21 @@ export function PluginDrawer({ isMobile }: { isMobile: boolean }) {
       placement="right"
       size={isMobile ? '100%' : 340}
       onClose={closePanel}
+      closable={false}
       rootClassName="cx-plugin-drawer"
       classNames={{ header: 'cx-drawer-head', body: 'cx-drawer-body' }}
       styles={{ mask: { background: 'rgba(8,8,7,0.5)' } }}
       title={<span className="cx-drawer-title">{panel?.title ?? '面板'}</span>}
       extra={
-        <Tooltip title="刷新面板">
-          <Button type="text" size="small" shape="circle" icon={<ReloadOutlined />} aria-label="刷新面板" onClick={refreshPanel} />
-        </Tooltip>
+        // 收起按钮固定在这一行最右边（机主要求）：左边是标题，插件自己的操作按钮（如海龟汤的刷新）排在它左边
+        <span className="cx-drawer-extra">
+          <Tooltip title="刷新面板">
+            <Button type="text" size="small" shape="circle" icon={<ReloadOutlined />} aria-label="刷新面板" onClick={refreshPanel} />
+          </Tooltip>
+          <Tooltip title="收起插件面板">
+            <Button type="text" size="small" shape="circle" className="cx-drawer-close" icon={<CloseOutlined />} aria-label="收起插件面板" onClick={closePanel} />
+          </Tooltip>
+        </span>
       }
     >
       <div ref={setBody} className="cx-plugin-body" data-shot="plugin-panel" />

@@ -1683,6 +1683,12 @@
 .cx-drawer-icon {
   font-size: 16px;
 }
+/* 标题栏最右边那串按钮（收起在最右，插件自己的操作按钮在它左边） */
+.cx-drawer-extra {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
 .cx-plugin-drawer .cx-drawer-body.ant-drawer-body {
   padding: 16px;
 }

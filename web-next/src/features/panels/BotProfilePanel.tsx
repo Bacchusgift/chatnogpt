@@ -4,8 +4,8 @@
  */
 
 import { useEffect, useState } from 'react';
-import { App as AntApp, Button, Drawer, Popconfirm } from 'antd';
-import { DeleteOutlined } from '@ant-design/icons';
+import { App as AntApp, Button, Drawer, Popconfirm, Tooltip } from 'antd';
+import { CloseOutlined, DeleteOutlined } from '@ant-design/icons';
 import { who } from '../../store/who';
 import { BOT_VISIBILITY } from '../../store/types';
 import { app, deleteBot, saveBot, toggleBotPanel } from '../../store/app';
@@ -93,9 +93,16 @@ export function BotProfilePanel({ isMobile }: { isMobile: boolean }) {
       placement="right"
       size={isMobile ? '100%' : 360}
       onClose={close}
+      closable={false}
       rootClassName="cx-bot-panel"
       classNames={{ header: 'cx-drawer-head', body: 'cx-drawer-body' }}
       title={<span className="cx-drawer-title">{editable ? '机器人设置' : '机器人资料'}</span>}
+      extra={
+        // 关闭按钮放在标题栏最右边（和插件面板的壳子一致）
+        <Tooltip title="关闭">
+          <Button type="text" size="small" shape="circle" icon={<CloseOutlined />} aria-label="关闭机器人面板" onClick={close} />
+        </Tooltip>
+      }
       footer={
         editable ? (
           <div className="cx-bot-panel-foot">

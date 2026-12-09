@@ -5,8 +5,8 @@
  */
 
 import { useEffect, useState } from 'react';
-import { App as AntApp, Button, Checkbox, Collapse, Drawer, Grid, Input, InputNumber, Popconfirm, Radio, Switch, Tag } from 'antd';
-import { ApiOutlined, DeleteOutlined, EditOutlined } from '@ant-design/icons';
+import { App as AntApp, Button, Checkbox, Collapse, Drawer, Grid, Input, InputNumber, Popconfirm, Radio, Switch, Tag, Tooltip } from 'antd';
+import { ApiOutlined, CloseOutlined, DeleteOutlined, EditOutlined } from '@ant-design/icons';
 import { errMsg } from '../../api/http';
 import { app } from '../../store/app';
 import { modelLabel } from '../../store/real/format';
@@ -524,11 +524,18 @@ export function ProvidersDrawer() {
     <Drawer
       open={open}
       onClose={() => app.set({ modal: null })}
+      closable={false}
       placement="right"
       size={isMobile ? '100%' : 600}
       mask={{ blur: true }}
       rootClassName="cx-prov-drawer"
       classNames={{ header: 'cx-drawer-head', body: 'cx-drawer-body' }}
+      extra={
+        // 关闭按钮放在标题栏最右边（和插件面板的壳子一致）
+        <Tooltip title="关闭">
+          <Button type="text" size="small" shape="circle" icon={<CloseOutlined />} aria-label="关闭模型供应商" onClick={() => app.set({ modal: null })} />
+        </Tooltip>
+      }
       title={
         <span className="cx-drawer-title">
           <span className="cx-prov-title-main">{title}</span>
